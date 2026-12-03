@@ -13,8 +13,12 @@ works only on public data (EDGAR filings and public market-cap data).
 - **No LLM in the rejection path.** The rule engine is ordered substring
   rules plus a market-cap band. Every reject is reproducible from
   `RULES.md`.
-- **Miss loudly, never silently.** Anything the engine can't parse is routed
-  to human review instead of being dropped.
+- **Miss loudly, never silently.** A filing whose body can't be fetched, or
+  that passes the content rules but has no market cap available, is surfaced
+  as a candidate for human review instead of being dropped. A hit whose
+  metadata can't be parsed into a ticker and CIK does not reach review; it is
+  stored in a side table (`meta_unparseable_hits`) with its raw search result
+  so it can be recovered.
 - **No fabricated data.** Downstream analysis has to cite sources verbatim.
   `scripts/verify_claims.py` greps every registered claim against the source
   corpus and exits with status 1 if any claim can't be found. It is run by
