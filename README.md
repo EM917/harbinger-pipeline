@@ -17,7 +17,8 @@ works only on public data (EDGAR filings and public market-cap data).
   to human review instead of being dropped.
 - **No fabricated data.** Downstream analysis has to cite sources verbatim.
   `scripts/verify_claims.py` greps every registered claim against the source
-  corpus, and a claim it can't find blocks the report.
+  corpus and exits with status 1 if any claim can't be found. It is run by
+  hand and is not part of the weekly scan.
 
 ## The funnel
 
@@ -49,7 +50,7 @@ scripts/
   rule_engine.py       deterministic reject rules
   fetch_market_cap.py  market-cap lookup for the cap band
   init_funnel_log.py   creates the SQLite triage log
-  verify_claims.py     verbatim-source verification gate
+  verify_claims.py     verbatim-source claim check
 config/sic_filters.yaml
 data/funnel_schema.sql
 data/funnel_log.db     the real triage log from the first twelve scans
