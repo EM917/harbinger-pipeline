@@ -56,7 +56,7 @@ Output:
     signals/cache/edgar_monitor_{UTC-timestamp}.log  (run log; gitignored)
 
 Engineering preservations from scripts/fetch_sec_public_data.py (canonical):
-- EDGAR_USER_AGENT verbatim
+- EDGAR_USER_AGENT format (the contact is a placeholder in this public copy)
 - SEC_RATE_LIMIT_SLEEP = 0.15 between paginated calls
 - Accept-Encoding: gzip, deflate
 - sys.stdout.reconfigure(encoding="utf-8", errors="replace") in main()
@@ -97,7 +97,8 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 EDGAR_FTS_URL = "https://efts.sec.gov/LATEST/search-index"
 
 # SEC fair-access policy: User-Agent must include contact info.
-EDGAR_USER_AGENT = "event-driven-research-lab/0.1 (william.mei0917@gmail.com)"
+# Replace the address below with your own contact before running.
+EDGAR_USER_AGENT = "event-driven-research-lab/0.1 (your-contact@example.com)"
 
 # Politeness sleep between paginated calls (SEC publishes 10 req/sec ceiling).
 SEC_RATE_LIMIT_SLEEP = 0.15

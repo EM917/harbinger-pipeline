@@ -13,11 +13,16 @@ works only on public data (EDGAR filings and public market-cap data).
 - **No LLM in the rejection path.** The rule engine is ordered substring
   rules plus a market-cap band. Every reject is reproducible from
   `RULES.md`.
-- **Miss loudly, never silently.** Anything the engine can't parse is routed
-  to human review instead of being dropped.
+- **Miss loudly, never silently.** A filing whose body can't be fetched, or
+  that passes the content rules but has no market cap available, is surfaced
+  as a candidate for human review instead of being dropped. A hit whose
+  metadata can't be parsed into a ticker and CIK does not reach review; it is
+  stored in a side table (`meta_unparseable_hits`) with its raw search result
+  so it can be recovered.
 - **No fabricated data.** Downstream analysis has to cite sources verbatim.
   `scripts/verify_claims.py` greps every registered claim against the source
-  corpus, and a claim it can't find blocks the report.
+  corpus and exits with status 1 if any claim can't be found. It is run by
+  hand and is not part of the weekly scan.
 
 ## The funnel
 
@@ -49,7 +54,7 @@ scripts/
   rule_engine.py       deterministic reject rules
   fetch_market_cap.py  market-cap lookup for the cap band
   init_funnel_log.py   creates the SQLite triage log
-  verify_claims.py     verbatim-source verification gate
+  verify_claims.py     verbatim-source claim check
 config/sic_filters.yaml
 data/funnel_schema.sql
 data/funnel_log.db     the real triage log from the first twelve scans
@@ -73,3 +78,7 @@ alongside the committed `data/funnel_log.db`.
 
 SEC requires a descriptive User-Agent with contact details on EDGAR
 requests. Set yours in `scripts/edgar_monitor.py` before running.
+
+## License
+
+Released under the [MIT License](LICENSE).
