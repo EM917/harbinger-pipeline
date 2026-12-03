@@ -73,3 +73,7 @@ alongside the committed `data/funnel_log.db`.
 
 SEC requires a descriptive User-Agent with contact details on EDGAR
 requests. Set yours in `scripts/edgar_monitor.py` before running.
+
+## License
+
+Released under the [MIT License](LICENSE).
