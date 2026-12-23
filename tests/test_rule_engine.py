@@ -696,6 +696,18 @@ def test_the_number_of_a_list_entry_does_not_hide_a_contract(first, second, tag,
     assert {t.tag for t in result.tags if t.group == "commercial"} == {tag} - {None}
 
 
+@pytest.mark.parametrize("contract", [
+    "sells its output under a Renewable Energy | Credit Agreement for ten years", "signed a Carbon | Credit Agreement with Example Airlines",
+    "builds a data | center in Ohio, and signed a Lease Agreement with Example Cloud as the tenant",
+    "signed an Insurance | Underwriting Agreement with Example Re",
+    "signed a Subscription Agreement for software with Example Cloud. It will hold a conference call for | investors",
+])
+@pytest.mark.parametrize("gap", [" ", "\n2\n", "\n- 2 -\nTable of Contents\n", "\u200b"])
+def test_a_page_number_does_not_turn_a_contract_into_noise(contract, gap):
+    result = triage("Item 1.01 The Company " + contract.replace(" | ", gap))
+    assert (result.surfaced, result.reason) == (True, "no_tag")
+
+
 def test_a_page_number_inside_a_noise_name_holds_nothing_back():
     assert triage("Item 1.01 The Company signed a Credit\n2\nAgreement.").reason == "no_tag"
 

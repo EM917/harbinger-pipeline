@@ -326,7 +326,7 @@ def _without(pattern: re.Pattern[str], text: str, positions: Sequence[int]) -> t
 
 
 def _readings(body_text: str) -> list[tuple[str, list[int]]]:
-    """The ways to read the text, the plain one first. All leave out the hidden characters.
+    """The ways to read the text. All leave out the hidden characters.
 
     A zero-width space can stand inside a word, or be the only gap between two words. A number
     on a line of its own can be a page number inside a name, or the number of the next entry
@@ -341,26 +341,26 @@ def _readings(body_text: str) -> list[tuple[str, list[int]]]:
 def find_tags(body_text: str) -> tuple[Tag, ...]:
     """Every agreement type named in the text, each at its first mention, in text order.
 
-    A commercial name counts if any reading of the text has it, a noise name only if the plain
-    one has it. So a doubtful reading can surface a filing, but never hold one back.
+    A commercial name counts if any reading of the text has it, a noise name only if all of
+    them have it. So "Renewable Energy", page number, "Credit Agreement" is no loan, although
+    the reading with the number in it has a "Credit Agreement" on its own.
 
     A noise name counts only behind the first heading like "Item 1.01", if there is one. The
     cover page in front of it lists the company's securities, such as "8.50% Senior Notes".
     A filing about a data center gets no lease tag: the other side is often a customer."""
     readings = _readings(body_text)
-    plain = readings[0][0]
-    heading = _ITEM_HEADING.search(plain)
-    cover_end = heading.start() if heading else 0
+    headings = [_ITEM_HEADING.search(text) for text, _ in readings]
+    data_center = any(_DATA_CENTER.search(text) for text, _ in readings)
     found = []
     for tag, (group, _) in _TAGS.items():
-        if tag == "lease" and _DATA_CENTER.search(plain):
+        if tag == "lease" and data_center:
             continue
         mentions = []
-        for text, positions in readings if group == COMMERCIAL else readings[:1]:
-            m = _COMPILED[tag].search(_hide_lookalikes(tag, text), cover_end if group == NOISE else 0)
+        for (text, positions), heading in zip(readings, headings):
+            m = _COMPILED[tag].search(_hide_lookalikes(tag, text), heading.start() if heading and group == NOISE else 0)
             if m:
                 mentions.append((positions[m.start()], positions[m.end() - 1] + 1))
-        if mentions:
+        if len(mentions) >= (len(readings) if group == NOISE else 1):
             start, end = min(mentions)
             found.append(Tag(tag, group, body_text[start:end], start, end))
     return tuple(sorted(found, key=lambda t: (t.start, t.tag)))

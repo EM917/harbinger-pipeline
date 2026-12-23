@@ -41,8 +41,9 @@ page, such as soft hyphens, are ignored.
 
 A commercial name is also found if the only gap between two words is a zero-width space, or if
 a page number stands between two words on a line of its own, such as "2", "- 2 -", "(2)", "2."
-or "Page 2 of 5", also with "Table of Contents" behind it. A noise name is not found there: the
-number can also belong to a list, and then the words on both sides are not one name.
+or "Page 2 of 5", also with "Table of Contents" behind it. Such a number can also belong to a
+list, and then the words on both sides are not one name. So a noise name counts only if it is
+found in both ways: with the number or the space, and without it.
 
 "Example" is a filing in `data/funnel_log.db`.
 
