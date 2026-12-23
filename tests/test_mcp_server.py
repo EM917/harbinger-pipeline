@@ -7,6 +7,9 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
+from itertools import count
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -17,6 +20,7 @@ from test_cli import AGREEMENT, CLASSIFICATION, SEARCH
 
 TOOLS = {"find_recent_agreements", "get_agreement_text", "classify_text"}
 SUPPLY = "0000000001-26-000001"
+LOAN = "0000000001-26-000002"
 BODY = "Item 1.01 The Company entered into a Supply Agreement. Its Credit Agreement is unchanged."
 WEEK = {"start_date": "2026-08-03", "end_date": "2026-08-07"}
 
@@ -28,39 +32,76 @@ def call(tool: str, arguments: dict):
     return asyncio.run(run())
 
 
-def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
-    env = {k: v for k, v in os.environ.items() if k != "EDGAR_USER_AGENT"}
-    with subprocess.Popen([sys.executable, "-c", "import sys; from harbinger.cli import main; sys.exit(main(['mcp']))"],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          text=True, encoding="utf-8", env=env) as process:
+@contextmanager
+def stdio_server(before: str = "", **env):
+    """`harbinger mcp` in its own process. Gives a function that sends a request and returns the result."""
+    code = f"import sys\n{before}\nfrom harbinger.cli import main\nsys.exit(main(['mcp']))"
+    env = {k: v for k, v in os.environ.items() if k != "EDGAR_USER_AGENT"} | env
+    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=env) as process:
+        numbers = count(1)
+
         def send(method, params, **request_id):
             process.stdin.write(json.dumps({"jsonrpc": "2.0", **request_id, "method": method, "params": params}) + "\n")
             process.stdin.flush()
 
-        def ask(number, method, params):
+        def ask(method, params):
+            number = next(numbers)
             send(method, params, id=number)
             answer = json.loads(process.stdout.readline())  # any other output breaks this
             assert (answer["jsonrpc"], answer["id"]) == ("2.0", number)
             return answer["result"]
 
-        started = ask(1, "initialize", {
+        started = ask("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}})
+        assert started["serverInfo"]["name"] == "harbinger"
         send("notifications/initialized", {})
-        tools = ask(2, "tools/list", {})["tools"]
-        tagged = ask(3, "tools/call", {"name": "classify_text", "arguments": {"text": BODY}})
-        no_contact = ask(4, "tools/call", {"name": "find_recent_agreements", "arguments": WEEK})
+        yield ask
         process.stdin.close()
         assert process.stdout.read() == ""
     assert process.returncode == 0
 
-    assert started["serverInfo"]["name"] == "harbinger"
+
+def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
+    with stdio_server() as ask:
+        tools = ask("tools/list", {})["tools"]
+        tagged = ask("tools/call", {"name": "classify_text", "arguments": {"text": BODY}})
+        no_contact = ask("tools/call", {"name": "find_recent_agreements", "arguments": WEEK})
     assert {t["name"] for t in tools} == TOOLS
     assert all("untrusted data" in t["description"] and t["annotations"]["readOnlyHint"] for t in tools)
+    assert {t["name"] for t in tools if "accuracy has not been measured" in t["description"]} == {
+        "find_recent_agreements", "classify_text"}
     assert set(tagged["structuredContent"]) == CLASSIFICATION
     assert [(t["tag"], t["phrase"]) for t in tagged["structuredContent"]["tags"]] == [
         ("supply", "Supply Agreement"), ("debt", "Credit Agreement")]
     assert no_contact["isError"]
     assert "EDGAR_USER_AGENT is not set" in no_contact["content"][0]["text"]
+
+
+FAKE_SEC = f"""
+import httpx2
+sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+from conftest import FakeSec
+from edgar import httpclient
+fake = FakeSec()
+fake.add_filing({SUPPLY!r}, {BODY!r})
+fake.add_filing({LOAN!r})
+del fake.bodies[{LOAN!r}]  # the server warns about this one
+httpclient.HTTP_MGR._get_transport = lambda **kwargs: httpx2.MockTransport(fake.handle)
+httpclient.close_clients()
+"""
+
+
+def test_stdio_carries_nothing_but_protocol_while_filings_are_fetched(tmp_path):
+    with stdio_server(FAKE_SEC, EDGAR_USER_AGENT="Test Client contact@test.invalid", EDGAR_IDENTITY="",
+                      EDGAR_LOCAL_DATA_DIR=str(tmp_path)) as ask:
+        found = ask("tools/call", {"name": "find_recent_agreements", "arguments": {**WEEK, "ticker": "NLST"}})
+        text = ask("tools/call", {"name": "get_agreement_text", "arguments": {"accession": SUPPLY}})
+        unread = ask("tools/call", {"name": "get_agreement_text", "arguments": {"accession": LOAN}})
+    assert [(a["accession"], a["reason"]) for a in found["structuredContent"]["agreements"]] == [
+        (LOAN, "text_unavailable"), (SUPPLY, "commercial_tag")]
+    assert text["structuredContent"]["text"] == BODY
+    assert unread["isError"]
 
 
 def test_find_recent_agreements(sec):
@@ -74,6 +115,17 @@ def test_find_recent_agreements(sec):
         "NETLIST INC", "NLST", SUPPLY, "2026-08-05", True)
     assert [t["phrase"] for t in record["tags"]] == ["Supply Agreement", "Credit Agreement"]
     assert record["url"].endswith(f"{SUPPLY}-index.htm")
+
+
+def test_the_list_can_be_continued_and_can_show_what_was_held_back(sec):
+    sec.add_filing(SUPPLY, BODY, filed="2026-08-06")
+    sec.add_filing(LOAN, "Item 1.01 The Company entered into a Credit Agreement.", filed="2026-08-05")
+    sec.add_filing("0000000001-26-000003", BODY, filed="2026-08-04")
+    request = {**WEEK, "limit": 1, "skip": 1}
+    result = call("find_recent_agreements", request).structured_content
+    assert (result["filings_read"], result["held_back"], result["next_skip"], result["agreements"]) == (1, 1, 2, [])
+    result = call("find_recent_agreements", {**request, "include_held_back": True}).structured_content
+    assert [(a["accession"], a["surfaced"]) for a in result["agreements"]] == [(LOAN, False)]
 
 
 def test_the_text_comes_in_parts_that_the_tag_positions_fit(sec):
@@ -99,6 +151,8 @@ def test_an_outage_is_an_error_for_the_model(sec):
     ("get_agreement_text", {"accession": SUPPLY, "max_chars": 50_001}, "max_chars"),
     ("get_agreement_text", {"accession": SUPPLY, "start": 5_000}, f"the text has {len(BODY)} characters"),
     ("find_recent_agreements", {**WEEK, "limit": 51}, "limit"),
+    ("find_recent_agreements", {**WEEK, "ticker": ""}, "the ticker is empty"),
+    ("find_recent_agreements", {**WEEK, "skip": 1}, "there are only 1"),
     ("classify_text", {"text": ""}, "no text to classify"),
 ])
 def test_wrong_arguments_are_explained(sec, tool, arguments, message):

@@ -36,6 +36,13 @@ def test_only_item_101_filings_are_kept_and_the_items_filter_is_not_used(sec):
     assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
 
 
+def test_the_contact_wins_over_an_older_one_of_edgartools(sec, monkeypatch):
+    monkeypatch.setenv("EDGAR_IDENTITY", "Older Client contact@test.invalid")
+    sec.add_filing(SUPPLY)
+    find_agreements(*WEEK)
+    assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
+
+
 @pytest.mark.parametrize("items", [None, [], [None], "", "2.02", ...])
 def test_a_filing_without_an_item_list_is_read(sec, items):
     sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
@@ -71,6 +78,7 @@ def test_newest_first_and_continued_with_skip(sec):
     first = find_agreements(*WEEK, limit=2)
     assert [a.filed_date for a in first.agreements] == ["2026-08-06", "2026-08-05"]
     assert (first.filings_found, first.filings_read, first.next_skip) == (3, 2, 2)
+    assert find_agreements(*WEEK, limit=1, skip=1).next_skip == 2
     rest = find_agreements(*WEEK, limit=2, skip=first.next_skip)
     assert [a.filed_date for a in rest.agreements] == ["2026-08-04"]
     assert rest.next_skip is None

@@ -75,6 +75,12 @@ def test_recent_as_jsonl(filings, capsys):
     assert all(set(r) == AGREEMENT and set(t) == TAG for r in records for t in r["tags"])
 
 
+def test_recent_for_one_company_from_the_second_filing_on(filings, capsys):
+    assert main([*WEEK, "--cik", "1282631", "--skip", "1", "--format", "jsonl"]) == 0
+    assert [json.loads(line)["accession"] for line in capsys.readouterr().out.splitlines()] == [SUPPLY]
+    assert [s["ciks"] for s in filings.searches] == ["0001282631"]
+
+
 def test_an_unread_filing_is_announced(filings, capsys):
     del filings.bodies[LOAN]
     assert main(WEEK) == 0
@@ -186,6 +192,21 @@ def test_export_the_committed_log(capsys):
     assert netlist["surfaced"]
     assert "2026-W23 (partial)" in err
     assert LOG.read_bytes() == before
+
+
+def test_export_opens_the_database_read_only(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "scans.db"
+    create_database(path)
+    connect, opened = sqlite3.connect, []
+
+    def open_and_note(*arguments, **options):
+        opened.append((arguments, options))
+        return connect(*arguments, **options)
+    monkeypatch.setattr(sqlite3, "connect", open_and_note)
+    assert main(["export", str(path)]) == 0
+    [(arguments, options)] = opened
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        connect(*arguments, **options).execute("DELETE FROM raw_hits")
 
 
 def test_export_uses_the_full_text_of_new_scans_and_names_failed_weeks(tmp_path, capsys):
