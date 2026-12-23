@@ -43,8 +43,8 @@ _ZERO_WIDTH_SPACE = "\u200b"
 _DASH = "[-\u2010-\u2015]+"
 _SKIPPED = re.compile(
     "[\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff]"
-    rf"|(?<=[^\W\d_]|[,&/-])(?:\s*\n[ \t]*(?:{_DASH}[ \t]*)?(?i:page[ \t]+)?\d{{1,3}}(?i:[ \t]+of[ \t]+\d{{1,3}})?"
-    rf"(?:[ \t]*{_DASH})?(?:\s*(?:<PAGE>|(?i:table of contents)))?){{1,3}}(?=\s*\n\s*[^\W\d_])"
+    rf"|(?<=[^\W\d_]|[,&/-])(?:\s*\n[ \t]*(?:(?:{_DASH}|\()[ \t]*)?(?i:page[ \t]+)?\d{{1,3}}(?i:[ \t]+of[ \t]+\d{{1,3}})?"
+    rf"(?:[ \t]*(?:{_DASH}|[).]))?(?:\s*(?:<PAGE>|(?i:table of contents)))?){{1,3}}(?=[^\S\n]*+\n\s*+[^\W\d_])"
 )
 
 # A phrase may start at a word start, or where HTML cleaning glued two words

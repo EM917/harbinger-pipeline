@@ -671,7 +671,7 @@ def test_a_zero_width_space_does_not_make_a_look_alike_a_contract():
 
 
 @pytest.mark.parametrize("gap", ["\n2\n", "\n- 2 -\n", "\nPage 2 of 5\n", "\n\n      2\n\n\n", "\n2\n3\n", "\n 2 \n<PAGE>\n  ", "\n2\n\nTable of Contents\n",
-                                 "\n2\nTABLE OF CONTENTS\n"])
+                                 "\n2\nTABLE OF CONTENTS\n", "\n(2)\n", "\n2.\n", "\n2 \n \n "])
 @pytest.mark.parametrize("name", ["Supply{}Agreement", "Supply and{}License Agreement", "Supply,{}License and Services Agreement"])
 def test_a_page_number_does_not_split_a_name(name, gap):
     name = name.format(gap)
@@ -719,7 +719,7 @@ def test_a_noise_name_that_is_glued_to_the_next_word_counts(text, phrase):
     ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Limited "), ("signed", " "), (".", " "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"), ("", "supply, aa bb cc dd ee ff gg hh "), ("supply, ", "a"), ("", "supply, and loan "),
     ("", "supply/"), ("", "supply, loan "),
     ("", "Equity Distribution Agreement (the “Distribution Agreement” "), ("the", " "), ("", "“"),
-    ("Supply", "\n"), ("Supply", "\n2"), ("Supply", "\n2 "), ("Supply", "\n- 2 - "), ("Supply", " \n- "), ("", "a\n"), ("", "a\n2"),
+    ("Supply", "\n"), ("Supply", "\n2"), ("Supply", "\n2 "), ("Supply\n2", "\n"), ("Supply\n2", " "), ("Supply", "\n- 2 - "), ("Supply", " \n- "), ("", "a\n"), ("", "a\n2"),
     ("", "exchange agreement "), ("purchase and sale agreement all", "-"), ("purchase and sale agreement all ", "a"),
 ])
 def test_a_long_run_of_the_same_words_takes_no_longer_than_other_text(start, repeated):

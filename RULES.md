@@ -39,7 +39,8 @@ last word can be singular or plural. A noise name has to end at the end of a wor
 "registered directly" and "noteholders" do not count. Characters that do not show on the
 page, such as soft hyphens, are ignored. If a zero-width space is the only gap between two
 words, a commercial name is still found. Also ignored is a page number on a line of its own
-between two words, also with "Table of Contents" behind it.
+between two words, such as "2", "- 2 -", "(2)", "2." or "Page 2 of 5", also with "Table of
+Contents" behind it.
 "Example" is a filing in `data/funnel_log.db`.
 
 The cover page of a form 8-K lists the company's securities, such as "8.50% Senior Notes due
