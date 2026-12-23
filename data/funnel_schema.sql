@@ -82,6 +82,22 @@ CREATE TABLE triage_decisions (
                                        -- the committed db shape.
 );
 
+-- One row per run of run_weekly_scan.py. A week can take several runs (a retry, or
+-- a week split by date), so the week's status is worked out from these rows.
+CREATE TABLE scan_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_week TEXT NOT NULL,
+    scan_date TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    items TEXT NOT NULL,               -- JSON array
+    sic_codes TEXT NOT NULL,           -- JSON array
+    run_status TEXT NOT NULL,          -- 'success' / 'partial' / 'failed'
+    raw_count INTEGER,                 -- NULL when the search failed: the count is unknown, not zero
+    error TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE weekly_scans (
     scan_week TEXT PRIMARY KEY,
     scan_date TEXT NOT NULL,
@@ -92,7 +108,9 @@ CREATE TABLE weekly_scans (
     triaged_count INTEGER NOT NULL,
     candidate_count INTEGER NOT NULL,
     rejection_distribution TEXT,       -- JSON, e.g., {"financing_marker":8,"debt_marker":6,...}
-    scan_status TEXT NOT NULL,         -- 'success' / 'partial' / 'failed'
+    scan_status TEXT NOT NULL,         -- 'failed'  a search failed and no later run covered its dates
+                                       -- 'partial' a run finished with gaps (see notes)
+                                       -- 'success' every run finished without gaps
     scan_duration_seconds REAL,
     notes TEXT
 );

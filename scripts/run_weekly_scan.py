@@ -171,6 +171,7 @@ from edgar_monitor import (  # noqa: E402
     NY_TZ,
     PAGINATION_MAX_HITS,
     SEC_RATE_LIMIT_SLEEP,
+    EdgarSearchError,
     MissingContactError,
     _http_get_with_retries,
     edgar_user_agent,
@@ -188,11 +189,11 @@ from rule_engine import classify  # noqa: E402
 
 DEFAULT_CACHE = REPO_ROOT / "data" / "market_cap_cache.json"
 DEFAULT_CONFIG = "config/sic_filters.yaml"
+LOG_DIR = REPO_ROOT / "signals" / "cache"
 
 TRIAGE_METHOD = "rule_engine_v1"
 RUNNER_TAG = "run_weekly_scan v1"
 DEFAULT_ITEMS = "1.01"
-BASELINE_WEEK = "2026-W21"  # migrated hand-triage baseline; extra rescan caution
 
 # Exhibit-99 capture (TASKBOARD B3): per-candidate request-volume bound. A
 # filing rarely carries more than 2-3 EX-99.* docs; overflow is logged and
@@ -323,6 +324,68 @@ def recompute_week(conn: sqlite3.Connection, scan_week: str) -> dict:
         "cap_match_count": cap_match,
         "rejection_distribution": dist,
     }
+
+
+def week_status(conn: sqlite3.Connection, scan_week: str) -> str:
+    """Status of a week from all of its runs.
+
+    A failed search stays 'failed' until a later run that finished covers the same
+    dates, items and SIC codes. So one good run on Thursday cannot hide a failed
+    search on Monday.
+    """
+    runs = [
+        (start, end, set(json.loads(items)), set(json.loads(sics)), status)
+        for start, end, items, sics, status in conn.execute(
+            "SELECT start_date, end_date, items, sic_codes, run_status FROM scan_runs "
+            "WHERE scan_week = ? ORDER BY id",
+            (scan_week,),
+        )
+    ]
+    for i, (start, end, items, sics, status) in enumerate(runs):
+        covered = any(
+            s <= start and e >= end and it >= items and sc >= sics and st != "failed"
+            for s, e, it, sc, st in runs[i + 1:]
+        )
+        if status == "failed" and not covered:
+            return "failed"
+    return "partial" if any(r[4] == "partial" for r in runs) else "success"
+
+
+def save_run(
+    conn: sqlite3.Connection, scan_week: str, scan_date: str, start_date: str, end_date: str,
+    items: list[str], sic_set: set[str], run_status: str, raw_count: int | None,
+    note: str, duration: float, error: str | None = None,
+) -> dict:
+    """Record one run and refresh the week's summary row. Returns the week's figures."""
+    conn.execute(
+        "INSERT INTO scan_runs (scan_week, scan_date, start_date, end_date, items, sic_codes, "
+        "run_status, raw_count, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (scan_week, scan_date, start_date, end_date, json.dumps(items), json.dumps(sorted(sic_set)),
+         run_status, raw_count, error),
+    )
+    week = recompute_week(conn, scan_week)
+    week["scan_status"] = week_status(conn, scan_week)
+    week["raw_count"] = conn.execute(
+        "SELECT COALESCE(SUM(raw_count), 0) FROM scan_runs WHERE scan_week = ?", (scan_week,)
+    ).fetchone()[0]
+    old = conn.execute("SELECT notes FROM weekly_scans WHERE scan_week = ?", (scan_week,)).fetchone()
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO weekly_scans (
+            scan_week, scan_date, raw_count, parsed_count, sic_match_count,
+            cap_match_count, triaged_count, candidate_count,
+            rejection_distribution, scan_status, scan_duration_seconds, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            scan_week, scan_date, week["raw_count"], week["parsed_count"], week["sic_match_count"],
+            week["cap_match_count"], week["triaged_count"], week["candidate_count"],
+            json.dumps(week["rejection_distribution"], sort_keys=True),
+            week["scan_status"], duration, f"{old[0]} | {note}" if old else note,
+        ),
+    )
+    conn.commit()
+    return week
 
 
 # ---------------------------------------------------------------------------
@@ -562,13 +625,15 @@ def main() -> int:
     if db_path.exists():
         conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
         row = conn.execute(
-            "SELECT scan_date, raw_count, candidate_count, sic_match_count FROM weekly_scans WHERE scan_week = ?",
+            "SELECT scan_date, raw_count, candidate_count, sic_match_count, scan_status "
+            "FROM weekly_scans WHERE scan_week = ?",
             (scan_week,),
         ).fetchone()
         conn.close()
         if row:
-            print(f"weekly_scans: row EXISTS for {scan_week} (scan_date={row[0]}, raw={row[1]}, "
-                  f"sic_match={row[3]}, candidates={row[2]}) -> requires --allow-rescan")
+            print(f"weekly_scans: row EXISTS for {scan_week} (status={row[4]}, scan_date={row[0]}, raw={row[1]}, "
+                  f"sic_match={row[3]}, candidates={row[2]})"
+                  + (" -> can be run again" if row[4] == "failed" else " -> requires --allow-rescan"))
         else:
             print(f"weekly_scans: no row for {scan_week} (fresh scan)")
     else:
@@ -588,7 +653,7 @@ def main() -> int:
     # ---- Execute ----
     t0 = time.time()
     run_ts_compact = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
-    log, log_path = setup_logging(REPO_ROOT / "signals" / "cache", run_ts_compact)
+    log, log_path = setup_logging(LOG_DIR, run_ts_compact)
     log.info("==== run_weekly_scan started ====")
     log.info(f"scan_week={scan_week} range={start_date}..{end_date} items={items} sic_n={len(sic_set)}")
 
@@ -597,15 +662,18 @@ def main() -> int:
         log.info(f"created {db_path}")
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA foreign_keys = ON;")
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'scan_runs'").fetchone():
+        log.error(f"{db_path} was made by an older version of this script; use --db-path to start a new file")
+        conn.close()
+        return 1
 
     existing_week = conn.execute(
-        "SELECT raw_count, notes FROM weekly_scans WHERE scan_week = ?", (scan_week,)
+        "SELECT scan_status FROM weekly_scans WHERE scan_week = ?", (scan_week,)
     ).fetchone()
-    if existing_week and not args.allow_rescan:
+    if existing_week and existing_week[0] != "failed" and not args.allow_rescan:
         log.error(
-            f"weekly_scans already has a row for {scan_week}; re-run with --allow-rescan to upsert "
-            f"(notes append, raw_count accumulates). The {BASELINE_WEEK} baseline row should "
-            f"normally never be rescanned."
+            f"{scan_week} was already scanned (status={existing_week[0]}); pass --allow-rescan to scan it "
+            f"again (notes append, raw_count accumulates)"
         )
         conn.close()
         return 1
@@ -618,7 +686,19 @@ def main() -> int:
     cap_hit_any = False
     for item in items:
         log.info(f"---- Querying Item {item} ----")
-        hits, cap_hit = fetch_item_hits(item, start_date, end_date, session, log)
+        try:
+            hits, cap_hit = fetch_item_hits(item, start_date, end_date, session, log)
+        except EdgarSearchError as e:
+            log.error(f"SCAN FAILED, nothing was triaged: {e}")
+            save_run(
+                conn, scan_week, scan_date, start_date, end_date, items, sic_set, "failed", None,
+                note=f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}] FAILED: {e}",
+                duration=round(time.time() - t0, 1), error=str(e),
+            )
+            conn.close()
+            print(f"\nFAILED: the EDGAR search for {scan_week} did not finish. This is not an empty week. "
+                  f"Run the same command again later.", file=sys.stderr)
+            return 1
         cap_hit_any = cap_hit_any or cap_hit
         for h in hits:
             adsh = h.get("_source", {}).get("adsh")
@@ -813,14 +893,13 @@ def main() -> int:
     _save_cache(cache_path, cap_cache)
 
     # ---- Phase 4: weekly_scans upsert (db-derived stages recomputed; raw accumulates) ----
-    agg = recompute_week(conn, scan_week)
-    scan_status = "success" if (
+    run_status = "success" if (
         counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
     ) else "partial"
     duration = round(time.time() - t0, 1)
     note_line = (
         f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}] "
-        f"raw={raw_count_run} sic_match={agg['sic_match_count']} preparse_matched={len(matched_adsh)} "
+        f"raw={raw_count_run} preparse_matched={len(matched_adsh)} "
         f"inserted={counters['inserted']} skipped_existing={counters['skipped_existing']} "
         f"meta_unparseable={counters['meta_unparseable']}(new={counters['unparseable_new']}) "
         f"fetch_failed={counters['fetch_failed']} recovered_triage={counters['recovered_triage']} "
@@ -830,43 +909,18 @@ def main() -> int:
         + (f" candidates={candidate_tickers}" if candidate_tickers else "")
         + (f" exhibit99_failures={exhibit99_failures}" if exhibit99_failures else "")
         + (" PAGINATION-CAP-HIT(raw under-counts; chunk the range)" if cap_hit_any else "")
-        + "; sic_match=weekly_scans.sic_match_count (raw_hits rows persisted for the week; the commit-message "
-          "figure), preparse_matched=this run's SIC-matched accessions before metadata parse; meta_unparseable "
-          "persisted to meta_unparseable_hits (recoverable), reported separately and NOT in sic_match_count "
-          "(TASKBOARD B6); raw_count=pre-SIC unique accessions, accumulates across rescans (W21 baseline row was "
-          "SIC-filtered pass-through); cap_match_count = triaged - oversized_marker (cap-band ACTIVE); "
-          "exhibit_99_text populated for NEW candidates only since TASKBOARD B3 (filing-index Type=EX-99* match, "
-          "full cleaned text; no-EX-99/failure keeps NULL and never alters triage; no historical backfill)"
     )
-    if existing_week:
-        raw_total = existing_week[0] + raw_count_run
-        notes = (existing_week[1] + " | " if existing_week[1] else "") + note_line
-    else:
-        raw_total = raw_count_run
-        notes = note_line
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO weekly_scans (
-            scan_week, scan_date, raw_count, parsed_count, sic_match_count,
-            cap_match_count, triaged_count, candidate_count,
-            rejection_distribution, scan_status, scan_duration_seconds, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            scan_week, scan_date, raw_total, agg["parsed_count"], agg["sic_match_count"],
-            agg["cap_match_count"], agg["triaged_count"], agg["candidate_count"],
-            json.dumps(agg["rejection_distribution"], sort_keys=True),
-            scan_status, duration, notes,
-        ),
+    agg = save_run(
+        conn, scan_week, scan_date, start_date, end_date, items, sic_set, run_status, raw_count_run,
+        note=note_line, duration=duration,
     )
-    conn.commit()
     conn.close()
 
     log.info("==== run_weekly_scan complete ====")
     print()
     print("Done.")
     print(f"  scan_week:       {scan_week} ({start_date} .. {end_date})")
-    print(f"  raw (pre-SIC):   {raw_count_run} this run (weekly_scans.raw_count={raw_total})")
+    print(f"  raw (pre-SIC):   {raw_count_run} this run (weekly_scans.raw_count={agg['raw_count']})")
     print(f"  SIC-matched:     {agg['sic_match_count']} persisted to raw_hits "
           f"(= weekly_scans.sic_match_count, the commit-message figure)")
     print(f"                   this run: {len(matched_adsh)} pre-parse matched -> {counters['inserted']} new "
@@ -882,9 +936,9 @@ def main() -> int:
           f"{counters['exhibit99_failed']} failed (candidates only; failures keep NULL, triage unchanged; "
           f"TASKBOARD B3)")
     print(f"  rejection dist:  {json.dumps(agg['rejection_distribution'], sort_keys=True)}")
-    print(f"  weekly_scans:    upserted {scan_week} (status={scan_status}, {duration}s)")
+    print(f"  weekly_scans:    upserted {scan_week} (status={agg['scan_status']}, {duration}s)")
     # Copy-paste commit summary — sic_match is the db column (TASKBOARD B6 reconcile); meta_unparseable separate.
-    print(f"  commit summary:  weekly scan {scan_week}: raw={raw_total}, sic_match={agg['sic_match_count']}, "
+    print(f"  commit summary:  weekly scan {scan_week}: raw={agg['raw_count']}, sic_match={agg['sic_match_count']}, "
           f"triaged={agg['triaged_count']}, candidates={agg['candidate_count']}, "
           f"meta_unparseable={counters['meta_unparseable']}")
     print(f"  Log:             {_rel(log_path)}")

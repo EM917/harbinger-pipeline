@@ -302,6 +302,10 @@ class MissingContactError(RuntimeError):
     """No usable SEC contact in the environment, so no request may be sent."""
 
 
+class EdgarSearchError(RuntimeError):
+    """An EDGAR search did not finish, so its result list is unknown, not empty."""
+
+
 def edgar_user_agent() -> str:
     """The User-Agent for SEC requests, taken from EDGAR_USER_AGENT."""
     value = os.environ.get(USER_AGENT_ENV, "").strip()
@@ -322,7 +326,7 @@ def _http_get_with_retries(
     max_attempts: int = 4,
     extra_headers: dict | None = None,
 ) -> requests.Response | None:
-    """Generic GET with exponential-backoff retry on network errors and 429/403.
+    """Generic GET with exponential-backoff retry on network errors and 429/403/5xx.
 
     Returns Response on success (200), None on permanent failure (logged).
     Caller parses body (JSON or HTML) and handles content-type validation.
@@ -346,7 +350,7 @@ def _http_get_with_retries(
             backoff *= 2
             continue
 
-        if r.status_code in (429, 403):
+        if r.status_code in (429, 403) or r.status_code >= 500:
             retry_after = r.headers.get("Retry-After")
             if retry_after and retry_after.isdigit():
                 wait = int(retry_after)
@@ -354,7 +358,7 @@ def _http_get_with_retries(
                 wait = backoff
             log.warning(f"  HTTP {r.status_code} (attempt {attempt}/{max_attempts}); waiting {wait}s")
             if attempt == max_attempts:
-                log.error(f"  rate-limited; giving up after {max_attempts} attempts")
+                log.error(f"  HTTP {r.status_code}; giving up after {max_attempts} attempt(s)")
                 return None
             time.sleep(wait)
             backoff *= 2
@@ -376,8 +380,11 @@ def _http_get_json_with_retries(
     log: logging.Logger,
     max_attempts: int = 4,
 ) -> dict | None:
-    """GET JSON via _http_get_with_retries + handle the EDGAR transient
-    {"message": "..."} edge case (HTTP 200 but no hits key)."""
+    """GET a search answer. Returns None when no usable answer arrived.
+
+    EDGAR sometimes answers HTTP 200 with {"message": "..."} or something that is
+    not a hit list at all. Those are retried, never read as "no hits".
+    """
     backoff = 1
     for attempt in range(1, max_attempts + 1):
         r = _http_get_with_retries(session, url, params, log, max_attempts=1)
@@ -389,21 +396,14 @@ def _http_get_json_with_retries(
             continue
         try:
             data = r.json()
-        except Exception as e:
-            log.error(f"  JSON parse failed: {e}; body={r.text[:200]!r}")
-            return None
-
-        # EDGAR sometimes returns {"message": "..."} on transient errors with HTTP 200.
-        if "hits" not in data and "message" in data:
-            log.warning(f"  transient API message (attempt {attempt}/{max_attempts}): {data.get('message')!r}")
-            if attempt == max_attempts:
-                log.error("  exhausted retries on transient API message")
-                return None
+            if isinstance(data["hits"]["hits"], list):
+                return data
+        except (ValueError, KeyError, TypeError):
+            pass
+        log.warning(f"  answer is not a hit list (attempt {attempt}/{max_attempts}): {r.text[:200]!r}")
+        if attempt < max_attempts:
             time.sleep(backoff)
             backoff *= 2
-            continue
-
-        return data
 
     return None  # safety net
 
@@ -421,6 +421,9 @@ def fetch_paginated_hits(
 
     cap_hit = True iff total reported > PAGINATION_MAX_HITS (i.e., result set
     was genuinely truncated, not just exactly at the cap by coincidence).
+
+    Raises EdgarSearchError if any page could not be read. A partial list is not
+    returned, because the caller could not tell it from a complete one.
     """
     all_hits: list[dict] = []
     offset = 0
@@ -432,16 +435,21 @@ def fetch_paginated_hits(
         log.info(f"GET {EDGAR_FTS_URL} {params}")
         data = _http_get_json_with_retries(session, EDGAR_FTS_URL, params, log)
         if data is None:
-            log.error("  pagination aborted due to upstream failure")
-            return all_hits, False
+            raise EdgarSearchError(
+                f"EDGAR search gave no usable answer at offset {offset} for {base_params}"
+            )
 
-        hits_block = data.get("hits", {})
-        hits = hits_block.get("hits", [])
+        hits_block = data["hits"]
+        hits = hits_block["hits"]
         if total_known is None:
             total_known = hits_block.get("total", {}).get("value", 0)
             log.info(f"  total hits available for this query: {total_known}")
 
         log.info(f"  page returned {len(hits)} hits (offset={offset}, page={pages_fetched + 1})")
+        if not hits and total_known > offset:
+            raise EdgarSearchError(
+                f"EDGAR search reported {total_known} hits but returned none at offset {offset} for {base_params}"
+            )
         all_hits.extend(hits)
         pages_fetched += 1
 
@@ -1033,7 +1041,11 @@ def main() -> int:
 
     for item in params["items"]:
         main_log.info(f"---- Querying items={item} ----")
-        hits, cap_hit = fetch_item_hits(item, params["start_date"], params["end_date"], session, main_log)
+        try:
+            hits, cap_hit = fetch_item_hits(item, params["start_date"], params["end_date"], session, main_log)
+        except EdgarSearchError as e:
+            main_log.error(f"{e}. No digest written.")
+            return 1
         matched, unmatched = filter_by_sic(hits, params["sic_set"])
         per_item_matched[item] = matched
         per_item_unmatched[item] = unmatched
