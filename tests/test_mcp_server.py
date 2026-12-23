@@ -82,13 +82,11 @@ FAKE_SEC = f"""
 import httpx2
 sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
 from conftest import FakeSec
-from edgar import httpclient
 fake = FakeSec()
 fake.add_filing({SUPPLY!r}, {BODY!r})
 fake.add_filing({LOAN!r})
 del fake.bodies[{LOAN!r}]  # the server warns about this one
-httpclient.HTTP_MGR._get_transport = lambda **kwargs: httpx2.MockTransport(fake.handle)
-httpclient.close_clients()
+httpx2.HTTPTransport.handle_request = lambda transport, request: fake.handle(request)
 """
 
 

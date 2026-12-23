@@ -92,7 +92,9 @@ harbinger classify 0001829126-26-005453                # one filing, by accessio
 
 Each filing is a download, so a whole week takes a while. `--limit 20` reads only the
 newest 20, and the command then tells you how to continue. `--all` also shows the
-filings that were held back. edgartools keeps copies of downloads in `~/.edgar`.
+filings that were held back. edgartools keeps copies of downloads in `~/.edgar`. If a copy
+has no readable text in it, because SEC sent an error page or the download broke off,
+Harbinger asks SEC for that filing again.
 
 To watch a list of companies and keep the result as data:
 
@@ -193,9 +195,9 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
   results, and a search that EDGAR itself marks as cut short. If EDGAR gives fewer
   different documents than it reported, Harbinger reads the list up to three times and
   then stops with both numbers.
-- **A filing cannot be read:** it is surfaced with the reason `text_unavailable`, so
-  that you can open it yourself. If none of the filings can be read, that is an outage:
-  the command prints no result and exits with status 1.
+- **A filing cannot be read:** after a second try, it is surfaced with the reason
+  `text_unavailable`, so that you can open it yourself. If none of the filings can be
+  read, that is an outage: the command prints no result and exits with status 1.
 - **SEC refuses a request (HTTP 403 or 429):** the command stops at once, prints no result
   and exits with status 1.
 - **The request has to change:** the command says what is wrong and exits with status 2.
@@ -231,7 +233,8 @@ kept as it was, and new scans are not written to it.
 - The tests run offline. They use the 18 filings above, short synthetic texts and
   stand-ins for EDGAR. For the `harbinger` command, edgartools itself runs and only
   SEC's answers are synthetic. That includes the HTML pages with tables and columns:
-  they were made for the tests and are not copies of real filings.
+  they were made for the tests and are not copies of real filings. The copies that
+  edgartools keeps are part of the tests, its limit on requests per second is not.
 - **The `harbinger` command and the current rules have not been run against the live
   EDGAR yet.**
 - The MCP server is tested over stdio with a scripted client. Claude Code connects to it

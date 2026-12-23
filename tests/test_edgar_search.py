@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -341,6 +342,67 @@ def test_a_filing_that_was_read_and_has_no_text_is_not_an_outage(sec):
     sec.add_filing(SUPPLY, " ")
     [found] = find_agreements(*WEEK).agreements
     assert (found.reason, found.text_scope) == ("text_unavailable", "none")
+
+
+# edgartools keeps a copy of every answer with HTTP 200 and never asks for that filing again.
+
+MAINTENANCE = httpx2.Response(200, html="<html><body>SEC.gov is under maintenance</body></html>")
+
+
+def answer_filings_with(sec, answer):
+    """The search works as usual, and every filing gets this answer."""
+    sec.answer = lambda r: sec.normal_answer(r) if r.url.host == "efts.sec.gov" else answer(r)
+
+
+@pytest.mark.parametrize("bad", [
+    lambda text: "", lambda text: MAINTENANCE.text, lambda text: "404 Not Found", lambda text: AUTOMATED_TOOL,
+    lambda text: text[:text.index("</SEC-HEADER>")], lambda text: text[:text.index("Supply")],
+], ids=["empty", "maintenance", "not found", "refusal", "cut in the header", "cut in the text"])
+def test_a_kept_answer_that_is_not_a_filing_is_asked_for_again(sec, bad):
+    sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
+    answer_filings_with(sec, lambda request: httpx2.Response(200, text=bad(sec.normal_answer(request).text)))
+    with suppress(EdgarSearchError):  # an outage, except for the header, which is a filing without a document
+        assert find_agreements(*WEEK).agreements[0].reason == "text_unavailable"
+    sec.answer = sec.normal_answer
+    [found] = find_agreements(*WEEK).agreements
+    assert found.reason == "commercial_tag"
+    assert read_filing(SUPPLY)[0].surfaced
+    assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
+
+
+def test_a_download_that_breaks_off_is_asked_for_again(sec):
+    sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
+
+    class HalfABody(httpx2.SyncByteStream):
+        def __iter__(self):
+            yield b"<SEC-DOCUMENT>"
+            raise httpx2.ReadError("connection reset")
+
+    handle, sec.handle = sec.handle, lambda request: (
+        handle(request) if request.url.host == "efts.sec.gov" or SUPPLY in sec.downloads
+        else httpx2.Response(200, headers=handle(request).headers, stream=HalfABody()))
+    [found] = find_agreements(*WEEK).agreements
+    assert (found.reason, sec.downloads) == ("commercial_tag", [SUPPLY] * 2)
+
+
+def test_a_filing_that_was_read_is_not_downloaded_again(sec):
+    sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
+    for _ in range(2):
+        assert find_agreements(*WEEK).agreements[0].reason == "commercial_tag"
+    assert sec.downloads == [SUPPLY]
+
+
+def test_a_refusal_after_a_bad_kept_answer_stops_the_reading(sec):
+    for n in range(3):
+        sec.add_filing(accession(n))
+    answer_filings_with(sec, lambda request: MAINTENANCE)
+    with pytest.raises(EdgarSearchError, match="none of the 3"):
+        find_agreements(*WEEK)
+    sec.requests.clear()
+    answer_filings_with(sec, lambda request: httpx2.Response(403))
+    with pytest.raises(EdgarSearchError, match="reading stopped at"):
+        find_agreements(*WEEK)
+    assert len(sec.downloads) == 1
 
 
 # ---- one filing ----

@@ -88,11 +88,21 @@ def scan(monkeypatch, tmp_path):
     return run
 
 
+class Body(httpx2.SyncByteStream):
+    """The body of an answer as it comes from the network, so that edgartools can keep a copy of it."""
+
+    def __init__(self, content: bytes):
+        self.content = content
+
+    def __iter__(self):
+        yield self.content
+
+
 class FakeSec:
     """Stands in for SEC's servers below edgartools, so that its own code runs in the tests.
 
-    The answers are synthetic and have the shape that edgartools reads. Set `answer`
-    to a function to change them.
+    That includes the copies that edgartools keeps of every answer. The answers are synthetic
+    and have the shape that edgartools reads. Set `answer` to a function to change them.
     """
 
     def __init__(self):
@@ -113,9 +123,17 @@ class FakeSec:
     def searches(self) -> list[dict]:
         return [dict(r.url.params) for r in self.requests if r.url.host == "efts.sec.gov"]
 
+    @property
+    def downloads(self) -> list[str]:
+        """The accession numbers of the filings that were asked for."""
+        return [r.url.path.rpartition("/")[2].removesuffix(".txt") for r in self.requests if "/Archives/" in r.url.path]
+
     def handle(self, request: httpx2.Request) -> httpx2.Response:
+        """Takes the place of httpx2.HTTPTransport.handle_request, where a request would leave the computer."""
         self.requests.append(request)
-        return self.answer(request)
+        answer = self.answer(request)
+        headers = {**answer.headers, "Date": "Wed, 05 Aug 2026 12:00:00 GMT"}  # without a date, no copy is kept
+        return httpx2.Response(answer.status_code, headers=headers, stream=Body(answer.content), request=request)
 
     def normal_answer(self, request: httpx2.Request) -> httpx2.Response:
         if request.url.host == "efts.sec.gov":
@@ -143,7 +161,9 @@ def sec(monkeypatch, tmp_path) -> FakeSec:
     from edgar import httpclient
 
     fake = FakeSec()
-    monkeypatch.setattr(httpclient.HTTP_MGR, "_get_transport", lambda **kwargs: httpx2.MockTransport(fake.handle))
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda transport, request: fake.handle(request))
+    monkeypatch.setattr(httpclient.HTTP_MGR, "cache_dir", tmp_path / "copies")
+    monkeypatch.setattr(httpclient.HTTP_MGR, "rate_limiter_enabled", False)  # nothing is sent, so there is no need to wait
     httpclient.close_clients()
     stamina.set_testing(True, attempts=1)  # retry without waiting
     yield fake

@@ -52,11 +52,19 @@ class _Refused(EdgarSearchError):
     """SEC refuses this contact or this address for now, so more requests make no sense."""
 
 
-def _get(url: str, params: dict | None = None):
-    """SEC's answer to one request, sent by edgartools. Anything but HTTP 200 is an error."""
+def _get(url: str, params: dict | None = None, fresh: bool = False):
+    """SEC's answer to one request, sent by edgartools. Anything but HTTP 200 is an error.
+
+    edgartools keeps copies of filings. fresh asks SEC even if there is one.
+    """
     try:
-        from edgar.httprequests import get_with_retry
-        response = get_with_retry(url, params=params)
+        if fresh:
+            from edgar.httpclient import uncached_http_client
+            with uncached_http_client() as client:
+                response = client.get(url)
+        else:
+            from edgar.httprequests import get_with_retry
+            response = get_with_retry(url, params=params)
         status = response.status_code
     except Exception as e:
         status = getattr(e, "status_code", None)
@@ -163,6 +171,31 @@ def _cik(ticker: str) -> str:
         raise EdgarSearchError(f"the ticker {ticker!r} could not be looked up. {type(e).__name__}: {_short(str(e))}") from e
 
 
+def _text(url: str) -> str:
+    """The text of the filing at this address. Empty if it has none.
+
+    edgartools keeps the first answer for good, also a maintenance page or half a filing.
+    So if there is no text in an answer, this asks SEC once more.
+    """
+    from edgar.exceptions import IdentityError
+
+    copy = False
+    try:
+        answer = _get(url)
+        copy = answer.headers.get("x-cache") == "HIT"
+        text = submission_text(answer.text)
+        if text.strip():
+            return text
+    except _Refused:
+        raise
+    except IdentityError:  # a refusal with HTTP 200, which can be an old copy
+        if not copy:
+            raise
+    except Exception:  # the next answer decides
+        pass
+    return submission_text(_get(url, fresh=True).text)
+
+
 def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | None]:
     """Fetch and classify one filing. Returns its record and its text: None if it could not be read."""
     from edgar.exceptions import IdentityError
@@ -171,7 +204,7 @@ def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | Non
     accession = result.accession
     folder = accession.replace("-", "")
     try:
-        text = submission_text(_get(f"{ARCHIVES}/{result.cik}/{folder}/{accession}.txt").text)
+        text = _text(f"{ARCHIVES}/{result.cik}/{folder}/{accession}.txt")
     except (_Refused, IdentityError) as e:
         raise EdgarSearchError(f"reading stopped at {accession}. {_short(str(e))}") from e
     except Exception as e:  # one unreadable filing must not hide the others
