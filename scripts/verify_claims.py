@@ -35,6 +35,7 @@ The registry can declare:
   - allowed_derived list (user-curated tokens excluded from UNATTRIBUTED)
   - report customization (title, disclaimer, manual-review hints,
     expected_unattributed_range)
+An empty key counts as not given.
 
 Engine features:
   - Form 4 derived auto-allowlist: after build_form4_index, products of
@@ -53,7 +54,8 @@ Exit codes:
     0 = all VERIFIED, no UNATTRIBUTED, no NOT_FOUND (INDETERMINATE allowed)
     1 = any NOT_FOUND OR any UNATTRIBUTED
     2 = nothing was checked: the case folder or the YAML file is missing, the YAML file is
-        malformed, or there is no write-up or no source file
+        malformed, a key in it has the wrong type, a pattern is not a regular expression, or
+        there is no write-up or no source file
 
 Output:
     cases/{slug}/verify_report.md  (full report, overwrite each run)
@@ -126,109 +128,101 @@ VALID_CLAIM_TYPES = {"regex_grep", "cooccurrence_grep", "form4_lookup", "form4_f
 VALID_MATCH_TYPES = {"regex", "literal", "substring"}
 
 
+# The keys that hold one type of value. Every other key can hold any value.
+KEY_TYPES = {
+    "source_corpus": list, "form4_glob": str, "claims": list, "allowed_derived": list, "token": str, "report": dict,
+    "disclaimer_addendum": str, "form4_review_hints": dict, "bullets": list, "type": str, "match_type": str,
+    "text": list, "sources": list, "context_radius": int, "min_total_matches": int, "min_files_with_both": int,
+    "lookup_by": dict, "name_contains": str, "file_contains": str,
+}
+LISTS_OF_TEXT = {"source_corpus", "text", "sources"}
+
+
+def _require(ok: object, message: str) -> None:
+    """Exit with code 2 if the registry is not usable."""
+    if not ok:
+        print(f"ERROR: {message}", file=sys.stderr)
+        sys.exit(2)
+
+
+def _checked(value, key: str = ""):
+    """The value without its empty keys. Exits with code 2 if a key holds the wrong type."""
+    expected = KEY_TYPES.get(key, object)
+    _require(isinstance(value, expected), f"`{key}:` must be a {expected.__name__}, got {value!r}")
+    if key in LISTS_OF_TEXT:
+        _require(all(v and isinstance(v, str) for v in value), f"`{key}:` must be a list of texts, got {value!r}")
+    if isinstance(value, dict):
+        return {k: _checked(v, k) for k, v in value.items() if v is not None}
+    return [_checked(v) for v in value] if isinstance(value, list) else value
+
+
 def load_registry(registry_path: Path) -> dict:
     """Load + validate the per-case verify_registry.yaml. Exits with code 2
     on any unrecoverable validation error, printing a clear pointer."""
-    if not registry_path.exists():
-        print(
-            f"ERROR: registry file not found: {registry_path}\n"
-            f"       Expected at cases/<slug>/verify_registry.yaml.\n"
-            f"       Pass --registry <path> to override.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-
+    _require(
+        registry_path.exists(),
+        f"registry file not found: {registry_path}\n"
+        f"       Expected at cases/<slug>/verify_registry.yaml.\n"
+        f"       Pass --registry <path> to override.",
+    )
     try:
         with open(registry_path, "rb") as f:
             data = yaml.safe_load(f)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         loc = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-        print(
-            f"ERROR: YAML parse failed{loc}: {registry_path}\n"
-            f"       {getattr(e, 'problem', str(e))}",
-            file=sys.stderr,
-        )
-        sys.exit(2)
+        _require(False, f"YAML parse failed{loc}: {registry_path}\n       {getattr(e, 'problem', str(e))}")
 
-    if not isinstance(data, dict):
-        print(f"ERROR: registry root must be a mapping (dict), got {type(data).__name__}", file=sys.stderr)
-        sys.exit(2)
-
-    # Required top-level keys
-    if "claims" not in data or not isinstance(data["claims"], list):
-        print("ERROR: registry missing required `claims:` list", file=sys.stderr)
-        sys.exit(2)
+    _require(isinstance(data, dict), f"registry root must be a mapping (dict), got {type(data).__name__}")
+    data = _checked(data)
+    _require("claims" in data, "registry missing required `claims:` list")
 
     # Default source_corpus if omitted (covers minimal-registry case)
     data.setdefault("source_corpus", ["inputs/sec_filings/*.htm", "inputs/sec_filings/*.html", "inputs/sec_filings/*.xml"])
     data.setdefault("form4_glob", "inputs/sec_filings/*_4_*.xml")
     data.setdefault("allowed_derived", [])
     data.setdefault("report", {})
-    data.setdefault("case", {})
 
     # Per-claim validation
     for idx, claim in enumerate(data["claims"]):
-        if not isinstance(claim, dict):
-            print(f"ERROR: claim at index {idx} is not a mapping", file=sys.stderr)
-            sys.exit(2)
+        _require(isinstance(claim, dict), f"claim at index {idx} is not a mapping")
         for field in ("id", "type", "description"):
-            if field not in claim:
-                print(
-                    f"ERROR: claim at index {idx} (id={claim.get('id', '<none>')}) "
-                    f"missing required field `{field}`",
-                    file=sys.stderr,
-                )
-                sys.exit(2)
-        if claim["type"] not in VALID_CLAIM_TYPES:
-            print(
-                f"ERROR: claim {claim['id']} has unknown type `{claim['type']}`; "
-                f"expected one of {sorted(VALID_CLAIM_TYPES)}",
-                file=sys.stderr,
-            )
-            sys.exit(2)
+            _require(field in claim, f"claim at index {idx} (id={claim.get('id', '<none>')}) missing required field `{field}`")
+        ctype, name = claim["type"], f"claim {claim['id']} ({claim['type']})"
+        _require(ctype in VALID_CLAIM_TYPES, f"{name} has an unknown type; expected one of {sorted(VALID_CLAIM_TYPES)}")
 
-        ctype = claim["type"]
         if ctype in {"regex_grep", "cooccurrence_grep", "form4_footnote"}:
-            if "text" not in claim or not isinstance(claim["text"], list) or not claim["text"]:
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing non-empty `text:` list", file=sys.stderr)
-                sys.exit(2)
-            if claim.get("match_type") not in VALID_MATCH_TYPES:
-                print(
-                    f"ERROR: claim {claim['id']} ({ctype}) has invalid match_type "
-                    f"`{claim.get('match_type')}`; expected one of {sorted(VALID_MATCH_TYPES)}",
-                    file=sys.stderr,
-                )
-                sys.exit(2)
-        if ctype in {"regex_grep", "cooccurrence_grep"}:
-            if "sources" not in claim or not isinstance(claim["sources"], list) or not claim["sources"]:
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing non-empty `sources:` list", file=sys.stderr)
-                sys.exit(2)
-        if ctype == "cooccurrence_grep" and len(claim["text"]) != 2:
-            print(
-                f"ERROR: claim {claim['id']} (cooccurrence_grep) requires exactly 2 entries in `text:` "
-                f"(pattern_a, pattern_b); got {len(claim['text'])}",
-                file=sys.stderr,
+            _require(claim.get("text"), f"{name} missing non-empty `text:` list")
+            _require(
+                claim.get("match_type") in VALID_MATCH_TYPES,
+                f"{name} has invalid match_type `{claim.get('match_type')}`; expected one of {sorted(VALID_MATCH_TYPES)}",
             )
-            sys.exit(2)
+            for pattern in claim["text"]:
+                try:
+                    _compile_pattern(pattern, claim["match_type"])
+                except re.error as e:
+                    _require(False, f"{name}: `{pattern}` is not a regular expression: {e}")
+        if ctype in {"regex_grep", "cooccurrence_grep"}:
+            _require(claim.get("sources"), f"{name} missing non-empty `sources:` list")
+        if ctype == "cooccurrence_grep":
+            _require(
+                len(claim["text"]) == 2,
+                f"{name} requires exactly 2 entries in `text:` (pattern_a, pattern_b); got {len(claim['text'])}",
+            )
         if ctype in {"form4_lookup", "form4_footnote"}:
-            if "lookup_by" not in claim or not isinstance(claim["lookup_by"], dict):
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing `lookup_by:` mapping", file=sys.stderr)
-                sys.exit(2)
-            if "name_contains" not in claim["lookup_by"]:
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing `lookup_by.name_contains`", file=sys.stderr)
-                sys.exit(2)
+            _require("lookup_by" in claim, f"{name} missing `lookup_by:` mapping")
+            _require("name_contains" in claim["lookup_by"], f"{name} missing `lookup_by.name_contains`")
 
     # Normalize allowed_derived entries to (token, reason) dicts
     normalized = []
     for idx, entry in enumerate(data["allowed_derived"]):
         if isinstance(entry, str):
-            normalized.append({"token": entry, "reason": ""})
-        elif isinstance(entry, dict) and "token" in entry:
-            normalized.append({"token": entry["token"], "reason": entry.get("reason", "")})
-        else:
-            print(f"ERROR: allowed_derived[{idx}] must be a string or {{token, reason}} dict", file=sys.stderr)
-            sys.exit(2)
+            entry = {"token": entry}
+        _require(
+            isinstance(entry, dict) and "token" in entry,
+            f"allowed_derived[{idx}] must be a string or {{token, reason}} dict",
+        )
+        normalized.append({"token": entry["token"], "reason": entry.get("reason", "")})
     data["allowed_derived"] = normalized
 
     return data
@@ -456,13 +450,7 @@ def run_regex_grep(claim: dict, corpus: dict[str, dict]) -> dict:
     for path in matched_paths:
         text = corpus[path]["plain_text"]
         for pat_text in claim["text"]:
-            try:
-                pat = _compile_pattern(pat_text, match_type)
-            except re.error as e:
-                hits.append({"file": path, "pattern": pat_text, "compile_error": str(e),
-                             "match_text": "", "char_offset": 0, "plain_text_line": 0, "context": ""})
-                continue
-            for m in pat.finditer(text):
+            for m in _compile_pattern(pat_text, match_type).finditer(text):
                 start = max(0, m.start() - radius // 2)
                 end = min(len(text), m.end() + radius // 2)
                 line_no = text.count("\n", 0, m.start()) + 1
@@ -498,12 +486,8 @@ def run_cooccurrence_grep(claim: dict, corpus: dict[str, dict]) -> dict:
     match_type = claim["match_type"]
     radius = claim.get("context_radius", 200)
     hits: list[dict] = []
-    try:
-        pat_a = _compile_pattern(pat_a_text, match_type)
-        pat_b = _compile_pattern(pat_b_text, match_type)
-    except re.error as e:
-        return {"status": "NOT_FOUND", "reason": f"pattern compile error: {e}",
-                "hits": [], "files_searched": matched_paths, "files_searched_count": len(matched_paths)}
+    pat_a = _compile_pattern(pat_a_text, match_type)
+    pat_b = _compile_pattern(pat_b_text, match_type)
 
     for path in matched_paths:
         text = corpus[path]["plain_text"]
@@ -609,11 +593,7 @@ def run_form4_footnote(claim: dict, form4_index: list[dict]) -> dict:
         if require_plan and not filing["has_10b5_1"]:
             continue
         for pat_text in claim["text"]:
-            try:
-                pat = _compile_pattern(pat_text, match_type)
-            except re.error as e:
-                continue
-            for m in pat.finditer(filing["footnotes_text"]):
+            for m in _compile_pattern(pat_text, match_type).finditer(filing["footnotes_text"]):
                 ft = filing["footnotes_text"]
                 hits.append({
                     "filing": filing["file"],

@@ -88,6 +88,62 @@ def test_a_missing_or_malformed_registry_exits_with_2(case, tmp_path, capsys, re
     assert "ERROR" in capsys.readouterr().err
 
 
+def change_registry(tmp_path, *changes: tuple[str, str], add: str = "") -> None:
+    path = tmp_path / "cases" / "my-case" / "verify_registry.yaml"
+    text = path.read_text(encoding="utf-8")
+    for old, new in changes:
+        assert old in text
+        text = text.replace(old, new)
+    path.write_text(text + add, encoding="utf-8")
+
+
+@pytest.mark.parametrize("line, message", [
+    ("allowed_derived: 5", "`allowed_derived:` must be a list"), ("allowed_derived: [{token: 5}]", "`token:` must be a str"),
+    ('source_corpus: "inputs/sec_filings/*.htm"', "`source_corpus:` must be a list"),
+    ("source_corpus: [5]", "`source_corpus:` must be a list of texts"),
+    ("form4_glob: [5]", "`form4_glob:` must be a str"), ("report: [5]", "`report:` must be a dict"),
+])
+def test_a_key_of_the_wrong_type_exits_with_2(case, tmp_path, capsys, line, message):
+    change_registry(tmp_path, add=line + "\n")
+    with pytest.raises(SystemExit) as stop:
+        case("It is worth $15 million.")
+    assert stop.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key", ["allowed_derived", "source_corpus", "form4_glob", "report"])
+def test_an_empty_key_counts_as_not_given(case, tmp_path, key):
+    change_registry(tmp_path, add=f"{key}:\n")
+    assert case("It is worth $15 million.") == 0
+
+
+@pytest.mark.parametrize("changes, message", [
+    ([("literal", "regex"), ("five years", "(nine years")], "`(nine years` is not a regular expression"),
+    ([("five years", "")], "`text:` must be a list of texts"),
+])
+def test_a_claim_that_cannot_be_looked_up_exits_with_2(case, tmp_path, capsys, changes, message):
+    change_registry(tmp_path, *changes)
+    with pytest.raises(SystemExit) as stop:
+        case("It is worth $15 million.")
+    assert stop.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+FORM_4 = """<ownershipDocument><nonDerivativeTable><nonDerivativeTransaction><transactionAmounts>
+<transactionShares><value>100</value></transactionShares>
+<transactionPricePerShare><value>12.5</value></transactionPricePerShare>
+</transactionAmounts></nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>"""
+
+
+def test_form_4_files_can_be_the_only_source(case, tmp_path):
+    folder = tmp_path / "cases" / "my-case" / "inputs" / "sec_filings"
+    (folder / "filing.htm").unlink()
+    (folder / "doe_4_1.xml").write_text(FORM_4, encoding="utf-8")
+    change_registry(tmp_path, add='source_corpus: ["inputs/sec_filings/*.htm"]\n')
+    assert case("She sold shares for $1,250.") == 0
+    assert case("She sold shares for $9,250.") == 1
+
+
 @pytest.mark.parametrize("folder, message", [("extracts", "no write-up"), ("sec_filings", "no source file")])
 @pytest.mark.parametrize("missing", [True, False], ids=["missing", "empty"])
 def test_a_missing_or_empty_inputs_folder_exits_with_2(case, tmp_path, capsys, folder, message, missing):
