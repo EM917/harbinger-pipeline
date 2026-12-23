@@ -57,6 +57,10 @@ class FakeEdgar:
         return Response(body=f"<p>{self.filings[accession][1]}</p>")
 
 
+def no_cap_lookup(*args, **kwargs):
+    raise AssertionError("market cap looked up although no limit was set")
+
+
 @pytest.fixture
 def edgar(monkeypatch, tmp_path) -> FakeEdgar:
     fake = FakeEdgar()
@@ -64,7 +68,7 @@ def edgar(monkeypatch, tmp_path) -> FakeEdgar:
     monkeypatch.setattr("requests.Session", lambda: fake)
     monkeypatch.setattr("time.sleep", lambda seconds: None)
     monkeypatch.setattr(run_weekly_scan, "LOG_DIR", tmp_path / "logs")
-    monkeypatch.setattr(run_weekly_scan, "get_market_cap_mm", lambda *args, **kwargs: None)
+    monkeypatch.setattr(run_weekly_scan, "get_market_cap_mm", no_cap_lookup)
     return fake
 
 

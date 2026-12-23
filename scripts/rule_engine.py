@@ -1,271 +1,237 @@
 #!/usr/bin/env python3
 """
-rule_engine.py - Phase 1A Tier 6.2 — deterministic 8-K triage rule engine.
+rule_engine.py - tag the agreement types named in an 8-K and decide whether to surface it.
 
-Replaces the hardcoded `ticker -> rejection_label` dict in
-`migrate_week1_baseline.py` (now retired to a golden fixture / reference) with a
-deterministic content-marker classifier + cap-band filter.
+    triage(body_text) -> TriageResult
 
-Contract (Tier 6.2 §3):
-    classify(body_text, market_cap_millions) -> RuleResult
+A filing can report several agreements at once, so it gets every tag whose
+wording is found, not one label. Each tag carries the exact phrase and its
+position: body_text[tag.start:tag.end] == tag.phrase.
 
-Determinism: the same (body_text, market_cap_millions) always yields the same
-output. No randomness, no wall-clock, no network. (Market cap is fetched
-separately by scripts/fetch_market_cap.py and passed IN, so the engine stays
-pure and testable.)
+The decision is one rule: surface a filing that has a commercial tag, or that
+has no tag at all. Only a filing with noise tags and nothing else is held back.
+So a loan mentioned in passing cannot hide a supply agreement, and an agreement
+type the rules do not know goes to a person instead of disappearing.
 
-Two stages:
-  1. Content markers — an ORDERED list of named predicates; FIRST match wins,
-     the rest short-circuit. A match means the hit is a known non-partnership
-     rejection class (financing / debt / M&A / SPAC / IP). No content marker
-     matches -> the hit is a "survivor" -> stage 2.
-  2. Cap-band filter (survivors only) — sub-$5B passes to human review as a
-     candidate; >= $5B is rejected as `oversized_marker`; cap-unavailable
-     surfaces as a candidate with cap_resolved=0 (bias UP to human review,
-     never silently drop a potential candidate).
+Fixed patterns only. No model, no network, no clock: the same text always gives
+the same answer. RULES.md explains the wording, the evidence and the known limits.
 
-This engine ONLY rejects. It does NOT positively detect partnerships — survivors
-are surfaced for human §0-§8 review. Per Phase 5 (permanently vetoed), there is
-no LLM judgment anywhere in the rejection path.
-
-See RULES.md for predicate evidence, priority-order constraints, and the
-denylist-leakage note.
+CLI:
+    python scripts/rule_engine.py --body-file filing.txt
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+TRIAGE_METHOD = "agreement_tags_v2"
+
+COMMERCIAL = "commercial"
+NOISE = "noise"
+
+# Reasons for the decision.
+HAS_COMMERCIAL_TAG = "commercial_tag"
+NO_TAG = "no_tag"
+NOISE_ONLY = "noise_only"
+OVER_MARKET_CAP = "over_market_cap"
 
 # ---------------------------------------------------------------------------
-# Cap-band constant (Tier 6.2 §4) — sub-$5B, strictly less than. Adjustable.
+# Pattern helpers
 # ---------------------------------------------------------------------------
-CAP_BAND_MAX_MM: float = 5000.0
+
+# A phrase may start at a word start, or where HTML cleaning glued two words
+# together ("Definitive AgreementSupply Agreement"). It may not start inside a
+# word, so "Release Agreement" is not a "lease agreement".
+_START = r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
+_GAP = r"[\s\-\u2010-\u2015]+"
+_NAME_WORDS = (
+    r"supply|licen[cs]e|distribution|manufacturing|collaboration|services|development|"
+    r"commerciali[sz]ation|marketing|purchase|release|option"
+)
+
+
+def _phrases(*phrases: str) -> list[str]:
+    """Any letter case, any dash or space between words, singular or plural.
+    A look-behind needs a fixed width, so its spaces are written as \\s."""
+    return [f"{_START}(?i:{p.replace(' ', _GAP)}s?)" for p in phrases]
+
+
+def _agreements(*kinds: str) -> list[str]:
+    """Agreement names: "Supply Agreement", and joined names such as
+    "Supply, License and Release Agreement" or "supply and distribution agreement"."""
+    joined = r"(?:,\s*(?:and\s+)?|\s+(?:and|&)\s+|/)"
+    end = "(?i:agreement)s?"
+    out = []
+    for kind in kinds:
+        kind = kind.replace(" ", _GAP)
+        out += [
+            f"{_START}(?i:{kind}){_GAP}{end}",
+            rf"{_START}(?=[A-Z])(?i:{kind}){joined}(?:[A-Z][\w&-]*(?:{joined}|\s+)){{1,5}}?{end}",
+            rf"{_START}(?i:{kind}){joined}(?:(?i:{_NAME_WORDS})(?:{joined}|\s+)){{1,3}}?{end}",
+        ]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Tags. RULES.md lists the wording with an example filing for each tag.
+# ---------------------------------------------------------------------------
+
+_TAGS: dict[str, tuple[str, list[str]]] = {
+    "supply": (COMMERCIAL, [
+        *_agreements("supply", "supplier", "capacity reservation", "off-?take"),
+        *_phrases("supply contract"),
+    ]),
+    "license": (COMMERCIAL, [
+        *_agreements(r"(?:patent\s+)?(?:(?:cross|sub)[\s-]?)?licen[cs](?:e|ing)"),
+        *_phrases("cross licen[cs]e"),
+    ]),
+    "distribution": (COMMERCIAL, [
+        *_agreements("distribution", "distributor(?:ship)?", "reseller"),
+    ]),
+    "collaboration": (COMMERCIAL, [
+        *_agreements("collaboration", "partnership", "strategic", "joint venture",
+                     "(?:joint|master) development", "co-?development"),
+        *_phrases("strategic (?:collaboration|cooperation|partnership|alliance|commercial relationship)"),
+    ]),
+    "customer_services": (COMMERCIAL, [
+        *_agreements("master services?", "services", "customer", "commercial", "purchasing",
+                     "(?:product|equipment) sales"),
+        *_phrases("statements? of work"),
+    ]),
+    "manufacturing": (COMMERCIAL, [
+        *_agreements("manufacturing(?: services)?"),
+    ]),
+    "debt": (NOISE, _phrases(
+        r"(?<!equity\sline\sof\s)credit agreement", "credit facilit(?:y|ie)", "credit increase", "credit line",
+        r"(?<!equity\s)line of credit", "(?:loan|financing) agreement", "loan and security agreement",
+        "senior(?: secured| unsecured)? note", "convertible(?: promissory)? note", "promissory note",
+        "note purchase agreement", "notes offering", "bridge (?:loan|note)", "debenture", "indenture",
+        "delayed draw", "securitization facility",
+    )),
+    "equity_financing": (NOISE, _phrases(
+        "underwriting agreement", "securities purchase agreement", "(?:common|preferred) stock purchase agreement",
+        "private placement", "registered direct", "placement agen(?:t|cy)", "pre funded warrant",
+        "at the market", "at market issuance", "common stock sales agreement", "equity distribution agreement", "equity line",
+        "any market purchase agreement", r"(?<!master\s)subscription agreement",
+        "(?:registration |investor |preferred stock )?rights agreement",
+        # A bare "Sales Agreement" is an at-the-market share sale only if it sells registered shares.
+        r"(?<!product\s)(?<!equipment\s)sales agreement(?=.{0,300}registration statement)",
+        "equity purchase agreement(?=.{0,300}investor)",
+    )),
+    "merger_acquisition": (NOISE, _phrases(
+        "merger agreement", "plan of (?:merger|reorganization)", "reorganization agreement",
+        "business combination agreement", "(?:asset|share|unit|intellectual property) purchase agreement",
+        r"(?<!common\s)(?<!preferred\s)stock purchase agreement", "membership interest purchase",
+        "equity purchase agreement(?!.{0,300}investor)", "acquisition agreement", "share exchange agreement",
+        "sale and purchase agreement", "purchase and sale agreement", "share sale deed", "put option agreement",
+    )),
+    "spac": (NOISE, _phrases(
+        "sponsor (?:earnout|letter agreement|support agreement)", "founder share",
+    )),
+    "lease": (NOISE, _phrases(
+        "lease agreement", "office lease", "sublease", "lease amendment", "amendment to lease",
+    )),
+    "employment": (NOISE, _phrases(
+        "employment agreement", "separation agreement", "severance agreement",
+        r"(?<!inducement\s)offer letter",
+    )),
+    "warrant_exchange": (NOISE, _phrases(
+        "exchange agreement", "inducement (?:letter|agreement|offer)",
+        "warrant inducement", "warrant exercise agreement",
+    )),
+}
+_COMPILED = {tag: re.compile("|".join(patterns), re.DOTALL) for tag, (_, patterns) in _TAGS.items()}
+
+COMMERCIAL_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == COMMERCIAL)
+NOISE_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == NOISE)
+
+# Full names that contain a tag's wording but mean something else, with the short
+# name that filings often define for them: 'Equity Distribution Agreement (the
+# "Distribution Agreement")' is a share sale, not a distribution deal.
+_LOOKALIKES = {
+    "distribution": [
+        ("equity distribution agreement", "distribution agreement"),
+        ("separation and distribution agreement", "distribution agreement"),
+    ],
+    "customer_services": [("transition(?:al)? services agreement", "services agreement")],
+    "collaboration": [("limited partnership agreement", "partnership agreement")],
+    "warrant_exchange": [("(?:share|stock) exchange agreement", "exchange agreement")],
+}
+
+
+def _hide_lookalikes(tag: str, body_text: str) -> str:
+    """Blank out the tag's look-alike names, keeping every other character in place."""
+    for full_name, short_name in _LOOKALIKES.get(tag, ()):
+        [full], [short] = _phrases(full_name), _phrases(short_name)
+        defines_short = re.search(rf"{full}.{{0,300}}?[\u201c\"]{short}[\u201d\"]", body_text, re.DOTALL)
+        names = f"{full}|{short}" if defines_short else full
+        body_text = re.sub(names, lambda m: " " * len(m.group()), body_text, flags=re.DOTALL)
+    return body_text
+
+
+# ---------------------------------------------------------------------------
+# Tagging and the decision
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Tag:
+    tag: str      # a key of _TAGS
+    group: str    # COMMERCIAL or NOISE
+    phrase: str   # the words in the filing that triggered the tag
+    start: int    # position of the phrase in the text that was tagged
+    end: int
 
 
 @dataclass(frozen=True)
-class MarkerRule:
-    """A content-marker predicate.
-
-    Match logic: any(p in text for p in any_of) AND
-                 (not and_any_of OR any(p in text for p in and_any_of)).
-    All phrases are lowercase substrings; the engine lowercases the body once.
-    """
-    label: str
-    any_of: tuple[str, ...]
-    and_any_of: tuple[str, ...] = ()
-    rationale: str = ""
-    evidence: tuple[str, ...] = ()  # supporting Week-1 accession_number(s)
-
-    def match(self, text_lower: str) -> str | None:
-        """Return the matched primary phrase, or None."""
-        primary = next((p for p in self.any_of if p in text_lower), None)
-        if primary is None:
-            return None
-        if self.and_any_of and not any(p in text_lower for p in self.and_any_of):
-            return None
-        return primary
+class TriageResult:
+    surfaced: bool
+    reason: str                      # HAS_COMMERCIAL_TAG, NO_TAG, NOISE_ONLY or OVER_MARKET_CAP
+    tags: tuple[Tag, ...]
+    cap_resolved: bool | None = None  # None: no market-cap limit applied. False: limit set, cap unknown
 
 
-# ---------------------------------------------------------------------------
-# ORDERED content markers (first-match wins). Order is load-bearing — see §3.3
-# and RULES.md. Data-forced constraints (Week-1 full-body multi-matches):
-#   - debt BEFORE financing : BNZI/SABR/SITM bodies carry both debt + a financing
-#     phrase but are debt.
-#   - ip   BEFORE financing : RMXI body carries IP + "private placement" but is IP.
-# spac/ma are placed first for specificity (their phrases are distinctive and do
-# not collide with any other Week-1 hit).
-#
-# DELIBERATE phrase EXCLUSIONS (these would cause Week-1 false positives — see
-# RULES.md "Excluded phrases"):
-#   - bare "term loan"            -> ICHR (financing) mentions it incidentally
-#   - bare "convertible note" /
-#     "convertible promissory note" / "senior convertible note"
-#                                 -> MOBX (financing) carries a convertible note
-#   BNZI (debt) still matches via "loan agreement"; CRWV via "credit agreement";
-#   so dropping the broad phrases costs no debt-hit coverage.
-# ---------------------------------------------------------------------------
-MARKERS: tuple[MarkerRule, ...] = (
-    MarkerRule(
-        label="spac_marker",
-        any_of=("sponsor",),
-        and_any_of=("earnout", "business combination", "forfeiture", "de-spac"),
-        rationale="SPAC sponsor share settlement / earnout / forfeiture",
-        evidence=("0001104659-26-065731",),  # NVTS
-    ),
-    MarkerRule(
-        label="ip_acquisition_marker",
-        any_of=("intellectual property purchase agreement",),
-        rationale="IP / asset purchase agreement (not a commercial partnership)",
-        evidence=("0001213900-26-058408",),  # RMXI
-    ),
-    MarkerRule(
-        label="ma_marker",
-        any_of=(
-            "sale and purchase agreement",
-            "agreement and plan of merger",
-            "asset purchase agreement",
-            "merger agreement",
-            "membership interest purchase",
-        ),
-        rationale="M&A / divestiture: merger or sale-and-purchase agreement",
-        evidence=("0001437749-26-017991",),  # SKIL
-    ),
-    MarkerRule(
-        label="debt_marker",
-        any_of=(
-            "senior notes",
-            "exchangeable senior notes",
-            "convertible senior notes",
-            "note purchase agreement",
-            "notes offering",
-            "credit agreement",
-            "credit increase",
-            "loan agreement",
-            "indenture",
-            "delayed draw",
-        ),
-        rationale="debt instrument: notes / credit facility / loan / indenture",
-        evidence=(
-            "0001493152-26-024444",  # ATHR  note purchase agreement
-            "0001140361-26-022270",  # BDX   notes offering / indenture
-            "0001193125-26-227353",  # BNZI  loan agreement (8-K/A; Tier 6.2 P1 reclass)
-            "0001769628-26-000236",  # CRWV  credit agreement / delayed draw
-            "0001628280-26-035821",  # RDNW  credit increase
-            "0001193125-26-230898",  # SABR  exchangeable senior notes / indenture
-            "0001193125-26-237180",  # SITM  convertible senior notes / indenture
-        ),
-    ),
-    MarkerRule(
-        label="financing_marker",
-        any_of=(
-            "underwriting agreement",
-            "securities purchase agreement",
-            "private placement",
-            "at-the-market",
-            "at the market",
-            "sales agreement",
-            "stock purchase agreement",
-            "registered direct",
-            "placement agent",
-            "pre-funded warrant",
-        ),
-        rationale="equity / dilutive financing: underwriting / PIPE / ATM / RDO",
-        evidence=(
-            "0001493152-26-024738",  # CODX  securities purchase agreement / PIPE
-            "0001104659-26-063581",  # EXYN  underwriting agreement
-            "0001652535-26-000048",  # ICHR  ATM sales agreement
-            "0001437749-26-017643",  # IPWR  securities purchase agreement
-            "0001493152-26-024386",  # MOBX  securities purchase agreement (+ conv note)
-            "0001829126-26-005453",  # NXL   stock purchase agreement
-            "0001628280-26-037242",  # QTI   underwriting agreement
-            "0001104659-26-063936",  # RPID  underwriting agreement
-        ),
-    ),
-)
-
-# New label introduced by Tier 6.2 (cap-band stage), distinct from the 5 content
-# markers above.
-OVERSIZED_LABEL = "oversized_marker"
+def find_tags(body_text: str) -> tuple[Tag, ...]:
+    """Every agreement type named in the text, each at its first mention, in text order."""
+    found = []
+    for tag, (group, _) in _TAGS.items():
+        m = _COMPILED[tag].search(_hide_lookalikes(tag, body_text))
+        if m:
+            found.append(Tag(tag, group, m.group(), m.start(), m.end()))
+    return tuple(sorted(found, key=lambda t: (t.start, t.tag)))
 
 
-@dataclass
-class RuleResult:
-    is_candidate: int                  # 0 or 1
-    rejection_label: str | None        # None iff is_candidate == 1
-    cap_resolved: int | None           # 1/0 if cap-band reached; None if content-rejected
-    matched_marker: str | None = None  # which content marker fired (if any)
-    matched_phrase: str | None = None  # the phrase that fired (for evidence prose)
-    warnings: tuple[str, ...] = field(default_factory=tuple)
+def triage(
+    body_text: str, market_cap_mm: float | None = None, max_market_cap_mm: float | None = None,
+) -> TriageResult:
+    """Tag the text and decide. The market-cap limit applies only when max_market_cap_mm is given."""
+    tags = find_tags(body_text)
+    if any(t.group == COMMERCIAL for t in tags):
+        reason = HAS_COMMERCIAL_TAG
+    elif not tags:
+        reason = NO_TAG
+    else:
+        return TriageResult(False, NOISE_ONLY, tags)
 
-    def evidence_prose(self, method: str = "rule_engine_v1") -> str:
-        if self.matched_marker:
-            return (
-                f"{method}: content-rejected as {self.matched_marker} "
-                f"via phrase {self.matched_phrase!r}"
-            )
-        if self.rejection_label == OVERSIZED_LABEL:
-            return f"{method}: survivor rejected by cap-band (market cap >= ${CAP_BAND_MAX_MM:.0f}MM)"
-        if self.is_candidate and self.cap_resolved == 0:
-            return f"{method}: survivor; market cap unavailable -> surfaced to human review (cap_resolved=0)"
-        return f"{method}: survivor; sub-${CAP_BAND_MAX_MM:.0f}MM -> candidate for human review"
+    if max_market_cap_mm is None:
+        return TriageResult(True, reason, tags)
+    if market_cap_mm is not None and market_cap_mm >= max_market_cap_mm:
+        return TriageResult(False, OVER_MARKET_CAP, tags, cap_resolved=True)
+    return TriageResult(True, reason, tags, cap_resolved=market_cap_mm is not None)
 
-
-def classify_content(body_text: str) -> tuple[str | None, str | None, str | None]:
-    """Stage 1. Returns (label, marker_label, matched_phrase).
-    label is None (survivor) if no content marker matches."""
-    t = body_text.lower()
-    for rule in MARKERS:
-        phrase = rule.match(t)
-        if phrase is not None:
-            return rule.label, rule.label, phrase
-    return None, None, None
-
-
-def apply_cap_band(market_cap_millions: float | None) -> RuleResult:
-    """Stage 2 (survivors only). Tier 6.2 §4 three-branch logic."""
-    if market_cap_millions is None:
-        return RuleResult(
-            is_candidate=1,
-            rejection_label=None,
-            cap_resolved=0,
-            warnings=(
-                "market cap unavailable (yfinance fetch failed); surfacing to "
-                "human review rather than silently dropping a potential candidate",
-            ),
-        )
-    if market_cap_millions >= CAP_BAND_MAX_MM:
-        return RuleResult(
-            is_candidate=0,
-            rejection_label=OVERSIZED_LABEL,
-            cap_resolved=1,
-        )
-    return RuleResult(is_candidate=1, rejection_label=None, cap_resolved=1)
-
-
-def classify(body_text: str, market_cap_millions: float | None = None) -> RuleResult:
-    """Full pipeline: content markers first, then cap-band for survivors."""
-    label, marker, phrase = classify_content(body_text)
-    if label is not None:
-        # Content-rejected: cap-band not reached, cap_resolved stays None.
-        return RuleResult(
-            is_candidate=0,
-            rejection_label=label,
-            cap_resolved=None,
-            matched_marker=marker,
-            matched_phrase=phrase,
-        )
-    return apply_cap_band(market_cap_millions)
-
-
-# ---------------------------------------------------------------------------
-# CLI (ad-hoc classification of a body-text file)
-# ---------------------------------------------------------------------------
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, OSError):
-        pass
-    ap = argparse.ArgumentParser(description="Classify an 8-K body text with the Tier 6.2 rule engine.")
-    ap.add_argument("--body-file", required=True, help="Path to a cleaned 8-K body text file.")
-    ap.add_argument("--market-cap-mm", type=float, default=None,
-                    help="Market cap in $millions (optional; enables cap-band for survivors).")
+    ap = argparse.ArgumentParser(description="Tag the agreement types in the text of an 8-K.")
+    ap.add_argument("--body-file", required=True, help="Plain-text file with the body of an 8-K.")
     args = ap.parse_args()
-    from pathlib import Path
-    text = Path(args.body_file).read_text(encoding="utf-8")
-    res = classify(text, args.market_cap_mm)
-    print(f"is_candidate   : {res.is_candidate}")
-    print(f"rejection_label: {res.rejection_label}")
-    print(f"cap_resolved   : {res.cap_resolved}")
-    print(f"matched_marker : {res.matched_marker}")
-    print(f"matched_phrase : {res.matched_phrase}")
-    print(f"evidence       : {res.evidence_prose()}")
-    for w in res.warnings:
-        print(f"WARNING: {w}")
+    result = triage(Path(args.body_file).read_text(encoding="utf-8"))
+    print(f"surfaced: {'yes' if result.surfaced else 'no'} ({result.reason})")
+    for t in result.tags:
+        print(f"  {t.group:<10} {t.tag:<18} {t.phrase!r} at {t.start}-{t.end}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
