@@ -50,10 +50,10 @@ everywhere.
 
 A contract can have a joined name. "Manufacturing and Supply Agreement" gets the tags
 `manufacturing` and `supply`, and "license and royalty agreement" gets `license`. This holds
-for the commercial wordings that end in "agreement". A comma, a slash, "and" or "&" has to
-follow the wording, and then one to seven more words and "agreement". The letter case does
-not matter. Noise names are found only as they stand in the table, so "Credit, Pledge and
-Security Agreement" gets no tag.
+for the commercial wordings that end in "agreement". A comma, a slash, "and", "and/or" or "&"
+has to follow the wording (", and" and ", &" count too), and then one to seven more words and
+"agreement". The letter case does not matter. Noise names are found only as they stand in the
+table, so "Credit, Pledge and Security Agreement" gets no tag.
 
 If one of these comes before "agreement", it is not a joined name:
 
@@ -74,9 +74,9 @@ If one of these comes before "agreement", it is not a joined name:
   agreement"
 - a company suffix. So "ABC Distribution, LLC Credit Agreement" is only a credit agreement.
   The suffixes are: LLC, LLP, LP, PLC, Inc, Incorporated, Corp, Corporation, Ltd, GmbH, AG, SA,
-  NV, BV, SE, SRL, Pte, Pty. A suffix with full stops, such as "S.p.A.", ends the name too.
-  Straight after "and" these letters are not a suffix, as in "Supply and PLC Integration
-  Agreement"
+  NV, BV, SE, SRL, Pte, Pty. Of the words with full stops, only U.S., U.K. and E.U. can
+  be part of a name, so "S.p.A." ends it too. Straight after "and" these letters are not a
+  suffix, as in "Supply and PLC Integration Agreement"
 - "Limited", "Company", "Co", "Holding" or "Holdings" in front of credit, loan, lease, merger,
   employment, or securities, stock, share, asset or note purchase, with up to three words
   between them but no "and". Elsewhere they are ordinary words, so "Supply and Limited Warranty
@@ -284,10 +284,11 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   contract" or "a Master Purchase Agreement" next to a loan is held back. Without noise
   wording it is surfaced as `no_tag`.
 - **Some joined names are not found**, and then the same happens: a part in brackets or
-  quotes ("License (Non-Exclusive) Agreement"), a dash with spaces around it ("License –
-  Technology Transfer Agreement"), more than seven more words, a name without a joining word
-  ("Supply Framework Agreement"), and in small letters a loan or similar with a word in
-  front of it. "A supply and equipment lease agreement" is held back as a lease, also
+  quotes ("License (Non-Exclusive) Agreement"), a word with a full stop other than U.S., U.K.
+  and E.U. ("License and Version 2.0 Support Agreement"), a dash with spaces around it
+  ("License – Technology Transfer Agreement"), more than seven more words, a name without a
+  joining word ("Supply Framework Agreement"), and in small letters a loan or similar with a
+  word in front of it. "A supply and equipment lease agreement" is held back as a lease, also
   without other noise wording.
 - **Running text can look like a joined name.** A loan filing that says "cash management
   services and swap agreements" is tagged `customer_services` and surfaced. So is one in all

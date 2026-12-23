@@ -196,6 +196,13 @@ def test_lookalikes(text, tags):
     ("SUPPLY AND ALL RISK AGREEMENT", "supply"),
     ("Supply and A&B Services Agreement", "supply"),
     ("supply and on-site support agreement", "supply"),
+    ("License, Development, & Commercialization Agreement", "license"),
+    ("License / Royalty Agreement", "license"),
+    ("Supply and/or Tolling Agreement", "supply"),
+    ("supply, tolling and/or storage agreement", "supply"),
+    ("License and U.S. Commercialization Agreement", "license"),
+    ("license and non-U.S. promotion agreement", "license"),
+    ("LICENSE, U.K. AND E.U. PROMOTION AGREEMENT", "license"),
     ("Supply and Loan Agreement", "supply"),
     ("supply and loan agreement", "supply"),
     ("supply, installation & lease agreement", "supply"),
@@ -212,7 +219,7 @@ def test_a_joined_name_is_found_in_any_letter_case(name, tag):
 @pytest.mark.parametrize("name", [  # known limits
     "License (Non-Exclusive) Agreement", "License \u2013 Technology Transfer Agreement", "Supply Framework Agreement",
     "Supply, Storage, Transport, Marketing, Delivery, Billing and Extended Technical Support Agreement",
-    "supply and equipment lease agreement",
+    "supply and equipment lease agreement", "License and Version 2.0 Support Agreement",
 ])
 def test_joined_names_that_are_not_found(name):
     assert not triage(f"The Company entered into a {name}. The Credit Agreement was amended.").surfaced
@@ -554,6 +561,7 @@ def test_a_commercial_name_counts_in_front_of_the_first_item_too():
 
 @pytest.mark.parametrize("company", [
     "ABC Distribution, LLC", "ABC Supply, Inc", "ABC Services, Limited", "ABC Licensing, Ltd.", "ABC Supply, L.P.",
+    "ABC Supply, N.V.", "ABC Distribution / Example, S.A.",
     "ABC Supply and Distribution Holdings", "ABC Distribution, GmbH",
 ])
 def test_a_company_name_is_not_part_of_an_agreement_name(company):

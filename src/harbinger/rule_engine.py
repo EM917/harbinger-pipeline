@@ -55,6 +55,7 @@ _END = r"(?:(?![A-Za-z])|(?<=[a-z])(?=[A-Z])|(?i:(?<=agreement)))"
 _SPACE = r"[\s\-\u2010-\u2015]"  # a space or any dash
 _GAP = f"{_SPACE}*"  # may be empty: "SupplyAgreement"
 _WORD_GOES_ON = r"[\w&\-\u2010-\u2015]"
+_AND = r"(?i:and(?:/or)?|&)"
 # Joined names stop at these words in small letters: "provides services and entered into a Credit
 # Agreement" names no services agreement. With a capital letter they can be part of a title, as in
 # "Supply and All Risk Agreement".
@@ -95,8 +96,9 @@ def _phrases(*phrases: str) -> list[str]:
 def _agreements(*kinds: str) -> list[str]:
     """Agreement names: "Supply Agreement", and joined names with up to seven more words, such
     as "Supply, License and Release Agreement" or "supply and quality agreement"."""
-    joined = r"(?:,\s*(?i:and\s+)?|\s+(?i:and|&)\s+|/)"
-    word = rf"(?!{_COMPANY_SUFFIX}|{_NOT_IN_NAME})[^\W_](?:{_WORD_GOES_ON}|['\u2019])*+"
+    joined = rf"(?:\s*[,/]\s*(?:{_AND}\s+)?|\s+{_AND}\s+)"
+    # A full stop only in "U.S.", "U.K." and "E.U.": "L.P." and "S.p.A." end a company name.
+    word = rf"(?!{_COMPANY_SUFFIX}|{_NOT_IN_NAME})[^\W_](?:{_WORD_GOES_ON}|['\u2019]|(?<=[UE])\.[SKU]\.)*+"
     more = rf"{joined}(?:{word}(?:{joined}|\s+)){{1,7}}?"
     return [f"(?i:{kind.replace(' ', _GAP)})(?:{_GAP}|{more})(?i:agreement)s?" for kind in kinds]
 
