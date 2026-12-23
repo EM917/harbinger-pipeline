@@ -59,8 +59,9 @@ change it again, also when its text is missing. The week's status is worked out 
 by the next run, so start one with --allow-rescan.
 
 Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
-2 the request has to change and nothing was sent, 130 stopped with Ctrl-C. A database
-that this version of the script did not make is such a request; the file stays as it is.
+2 the request has to change and nothing was sent, 130 stopped with Ctrl-C. Exit 2 also
+means that the week was already scanned and --allow-rescan is missing, or that this
+version of the script did not make the database. The database is not changed then.
 
 CLI:
     python scripts/run_weekly_scan.py --week 2026-W22              # dry run: prints the plan
@@ -592,6 +593,7 @@ def main() -> int:
         print("Market cap:   no limit")
     else:
         print(f"Market cap:   hold back companies at or above ${args.max_market_cap_mm:,.0f} million")
+    row = None
     if db_path.exists():
         conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
         row = conn.execute(
@@ -614,6 +616,10 @@ def main() -> int:
         print("\n[dry run] No HTTP calls, no db writes. Re-run with --execute to scan.")
         return 0
 
+    if row and row[4] != "failed" and not args.allow_rescan:
+        _refuse(f"{scan_week} was already scanned (status={row[4]}); pass --allow-rescan to scan it again "
+                "(notes append, raw_count accumulates)")
+
     try:
         edgar_user_agent()
     except MissingContactError as e:
@@ -632,17 +638,6 @@ def main() -> int:
         log.info(f"created {db_path}")
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA foreign_keys = ON;")
-
-    existing_week = conn.execute(
-        "SELECT scan_status FROM weekly_scans WHERE scan_week = ?", (scan_week,)
-    ).fetchone()
-    if existing_week and existing_week[0] != "failed" and not args.allow_rescan:
-        log.error(
-            f"{scan_week} was already scanned (status={existing_week[0]}); pass --allow-rescan to scan it "
-            f"again (notes append, raw_count accumulates)"
-        )
-        conn.close()
-        return 1
 
     run_id = start_run(conn, scan_week, scan_date, start_date, end_date, items, sic_set)
     run_label = f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}]"

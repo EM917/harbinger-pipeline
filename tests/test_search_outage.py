@@ -211,7 +211,7 @@ def test_a_week_with_no_filings_is_still_a_success(edgar, scan):
     assert week_row(db_path) == ("success", 0, 0)
 
 
-def test_a_failed_week_can_be_run_again_and_then_counts_as_done(edgar, scan):
+def test_a_failed_week_can_be_run_again_and_then_counts_as_done(edgar, scan, capsys):
     edgar.search = unavailable
     scan("--week", WEEK)
     edgar.search = edgar.normal_search
@@ -219,7 +219,13 @@ def test_a_failed_week_can_be_run_again_and_then_counts_as_done(edgar, scan):
     code, db_path = scan("--week", WEEK)
     assert code == 0
     assert week_row(db_path) == ("success", 1, 1)
-    assert scan("--week", WEEK)[0] == 1, "a finished week still needs --allow-rescan"
+    searches, before = edgar.search_calls, db_path.read_bytes()
+    with pytest.raises(SystemExit) as stop:  # a finished week still needs --allow-rescan
+        scan("--week", WEEK)
+    assert stop.value.code == 2
+    assert "pass --allow-rescan" in capsys.readouterr().err
+    assert edgar.search_calls == searches
+    assert db_path.read_bytes() == before
 
 
 def test_a_later_run_for_other_days_does_not_hide_the_failure(edgar, scan):
