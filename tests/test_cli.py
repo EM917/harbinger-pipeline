@@ -98,6 +98,15 @@ def test_a_search_outage_fails_and_prints_no_result(sec, capsys, output):
     assert "FAILED, this is not an empty result" in err
 
 
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_a_ticker_that_cannot_be_looked_up_fails(sec, capsys, status):
+    sec.answer = lambda r: httpx2.Response(status) if "company_tickers" in r.url.path else sec.normal_answer(r)
+    assert main([*WEEK, "--ticker", "NLST"]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"HTTP {status}" in err
+
+
 @pytest.mark.parametrize("contact", [None, "", "Your Name you@your-domain", "${EDGAR_USER_AGENT}"])
 @pytest.mark.parametrize("command", [WEEK, ["classify", SUPPLY]], ids=["recent", "classify"])
 def test_network_commands_stop_without_a_contact(sec, monkeypatch, capsys, command, contact):

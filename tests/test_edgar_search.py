@@ -103,7 +103,7 @@ def test_one_company_by_ticker_or_cik(sec):
 
 @pytest.mark.parametrize("arguments", [
     {"ticker": "NLST", "cik": "1282631"}, {"cik": "Netlist"}, {"cik": "\u00b2"}, {"end_date": date(2026, 8, 1)},
-    {"ticker": ""}, {"cik": ""}, {"ticker": " "}, {"ticker": "", "cik": "1282631"}, {"ticker": "1282631"},
+    {"ticker": ""}, {"cik": ""}, {"ticker": " "}, {"ticker": "", "cik": "1282631"},
     {"start_date": date.today() + timedelta(days=1)},
 ])
 def test_a_wrong_request_is_refused_before_anything_is_sent(sec, arguments):
@@ -112,18 +112,53 @@ def test_a_wrong_request_is_refused_before_anything_is_sent(sec, arguments):
     assert sec.requests == []
 
 
-def test_an_unknown_ticker_is_an_error_not_an_empty_list(sec):
-    with pytest.raises(UsageError, match="NOSUCHTICKER"):
-        find_agreements(*WEEK, ticker="NOSUCHTICKER")
+@pytest.mark.parametrize("ticker", ["BRK-B", "BRK.B", "brk.b"])
+def test_the_ticker_in_the_record_is_the_one_that_sec_lists(sec, ticker):
+    sec.add_filing(SUPPLY, cik="0001067983")
+    assert find_agreements(*WEEK, ticker=ticker).agreements[0].ticker == "BRK-B"
+    assert [s["ciks"] for s in sec.searches] == ["0001067983"]
 
 
-def test_a_ticker_that_cannot_be_looked_up_is_an_outage(sec):
-    from edgar.reference.tickers import get_mutual_fund_tickers
+@pytest.mark.parametrize("ticker", ["NOSUCHTICKER", "1282631"])
+def test_an_unknown_ticker_is_an_error_not_an_empty_list(sec, ticker):
+    with pytest.raises(UsageError, match=f"no company with the ticker '{ticker}'"):
+        find_agreements(*WEEK, ticker=ticker)
+    assert sec.searches == []
 
-    get_mutual_fund_tickers.cache_clear()  # edgartools asks for this list once per process
-    sec.answer = lambda request: httpx2.Response(503)
-    with pytest.raises(EdgarSearchError, match="'NOSUCHTICKER' could not be looked up"):
-        find_agreements(*WEEK, ticker="NOSUCHTICKER")
+
+def test_a_ticker_that_moved_is_looked_up_again_each_time(sec):
+    for cik in (1593538, 2152623):  # Navient. The list inside edgartools 6.7.0 has the first one
+        sec.tickers["NAVI"] = cik
+        find_agreements(*WEEK, ticker="NAVI")
+        assert int(sec.searches[-1]["ciks"]) == cik
+
+
+def no_answer(request):
+    raise httpx2.ConnectError("no route to host")
+
+
+@pytest.mark.parametrize("answer, reason", [
+    (lambda r: httpx2.Response(403), "refused the request with HTTP 403"),
+    (lambda r: httpx2.Response(429), "refused the request with HTTP 429"),
+    (lambda r: httpx2.Response(503), "HTTP 503"),
+    (no_answer, "no route to host"),
+    (lambda r: httpx2.Response(200, html="<html>Under maintenance</html>"), "Under maintenance"),
+    (lambda r: httpx2.Response(200, text='{"0":{"cik_str":1282631,"ticker":"NLST","ti'), "list of tickers cannot be used"),
+    (lambda r: httpx2.Response(200, json={"message": "Internal server error"}), "Internal server error"),
+    (lambda r: httpx2.Response(200, json={"0": {"cik_str": None, "ticker": "NLST"}}), "list of tickers cannot be used"),
+    (lambda r: httpx2.Response(200, json=[]), "list of tickers cannot be used"),
+    (lambda r: httpx2.Response(200, json={}), "no companies"),
+], ids=["403", "429", "503", "no answer", "maintenance", "cut", "message", "no CIK", "other JSON", "empty"])
+@pytest.mark.parametrize("ticker", ["NLST", "NOSUCHTICKER"])
+def test_without_a_good_list_of_tickers_nothing_is_searched(sec, ticker, answer, reason):
+    find_agreements(*WEEK, ticker="NLST")  # an earlier list must not be used
+    sec.requests.clear()
+    sec.answer = lambda r: answer(r) if r.url.path == "/files/company_tickers.json" else sec.normal_answer(r)
+    with pytest.raises(EdgarSearchError, match=reason):
+        find_agreements(*WEEK, ticker=ticker)
+    assert sec.searches == []
+    sec.answer = sec.normal_answer
+    assert find_agreements(*WEEK, ticker="NLST").filings_found == 0
 
 
 # ---- tags ----

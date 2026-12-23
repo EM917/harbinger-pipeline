@@ -30,6 +30,7 @@ ITEM = "1.01"
 ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
 SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
 ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 RESULT_WINDOW = 10_000  # EDGAR does not list more search results than this
 SWEEPS = 3  # how often all pages are read before missing results are an error
 
@@ -162,15 +163,25 @@ def _search(**params: str) -> list[_Hit]:
     raise EdgarSearchError(f"EDGAR reported {total} search results but gave only {len(found)} different ones")
 
 
-def _cik(ticker: str) -> str:
-    from edgar import Company, CompanyNotFoundError
+def _look_up(ticker: str) -> tuple[str, str]:
+    """The ticker as SEC writes it, and the CIK that has it now.
 
+    edgartools can look this up too, but without an answer from SEC it uses an older list and
+    does not say so. If the ticker has moved to another CIK since then, filings are missing.
+    Its copy of the file is not used either: a file that broke off stays there until SEC changes it.
+    """
+    response = _get(TICKERS_URL, fresh=True)
     try:
-        return str(Company(ticker).cik)
-    except CompanyNotFoundError as e:
-        raise UsageError(f"SEC lists no company with the ticker {ticker!r}") from e
-    except Exception as e:
-        raise EdgarSearchError(f"the ticker {ticker!r} could not be looked up. {type(e).__name__}: {_short(str(e))}") from e
+        ciks = {c["ticker"].upper(): str(int(c["cik_str"])) for c in response.json().values()}
+        if not ciks:
+            raise ValueError("no companies")
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        raise EdgarSearchError(f"SEC's list of tickers cannot be used ({type(e).__name__}: {e}): "
+                               f"{_short(response.text)}") from e
+    listed = ticker.upper().replace(".", "-")  # BRK.B is BRK-B there
+    if listed not in ciks:
+        raise UsageError(f"SEC lists no company with the ticker {ticker!r}. If you know its CIK, ask for that")
+    return listed, ciks[listed]
 
 
 def _text(url: str) -> str:
@@ -239,10 +250,10 @@ def find_agreements(
         raise UsageError("give a ticker or a CIK, not both")
     if cik and not re.fullmatch("[0-9]{1,10}", cik):
         raise UsageError(f"a CIK is a number of up to 10 digits, got {cik!r}")
-    if ticker and ticker.isdigit():  # edgartools would take it for a CIK
-        raise UsageError(f"a ticker has letters, got {ticker!r}. Is it a CIK?")
     _connect()
-    company = {"ciks": (cik or _cik(ticker)).zfill(10)} if cik or ticker else {}
+    if ticker:
+        ticker, cik = _look_up(ticker)
+    company = {"ciks": cik.zfill(10)} if cik else {}
     start, end = start_date.isoformat(), end_date and end_date.isoformat()
     # EDGAR ignores the dates if one is missing. Tomorrow, because its day can be ahead of ours.
     last = end or (date.today() + timedelta(days=1)).isoformat()
@@ -257,7 +268,7 @@ def find_agreements(
     records, unread = [], []
     for i, result in enumerate(batch, 1):
         log.info("reading %d of %d: %s, %s", i, len(batch), result.company, result.filed)
-        record, text = _read(result, ticker and ticker.upper())
+        record, text = _read(result, ticker)
         records.append(record)
         if text is None:
             unread.append(record.url)

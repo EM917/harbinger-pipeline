@@ -122,6 +122,7 @@ class FakeSec:
     def __init__(self):
         self.hits: list[dict] = []
         self.bodies: dict[str, str] = {}
+        self.tickers = {"NLST": 1282631, "BRK-B": 1067983}
         self.requests: list[httpx2.Request] = []
         self.answer = self.normal_answer
 
@@ -154,8 +155,9 @@ class FakeSec:
             start = int(request.url.params.get("from", 0))
             hits = {"total": {"value": len(self.hits), "relation": "eq"}, "hits": self.hits[start:start + 100]}
             return httpx2.Response(200, json={"hits": hits})
-        if request.url.path.endswith("/company_tickers_mf.json"):  # asked when a ticker is not a company's
-            return httpx2.Response(200, json={"data": []})
+        if request.url.path == "/files/company_tickers.json":
+            return httpx2.Response(200, json={str(n): {"cik_str": cik, "ticker": ticker, "title": "A COMPANY"}
+                                              for n, (ticker, cik) in enumerate(self.tickers.items())})
         accession = request.url.path.rpartition("/")[2].removesuffix(".txt")
         if accession not in self.bodies:
             return httpx2.Response(404)

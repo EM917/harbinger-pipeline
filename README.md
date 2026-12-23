@@ -156,7 +156,7 @@ filing has the same fields, also in the MCP tools:
 |---|---|
 | `schema_version` | `1`. New fields can be added. If a field is removed, renamed or gets another meaning, the number goes up |
 | `accession`, `url` | the filing's number and its page on EDGAR |
-| `company`, `ticker`, `cik` | who filed. The ticker comes from the list inside edgartools and is `null` if the company is not on it |
+| `company`, `ticker`, `cik` | who filed. If you asked for a ticker, this is the ticker as SEC lists it now. Otherwise the ticker comes from the list inside edgartools and is `null` if the company is not on it |
 | `form`, `filed_date` | `8-K`, or `8-K/A` for an amendment |
 | `surfaced` | `false` if only loans, share sales, mergers and similar were found |
 | `reason` | `commercial_tag`, `no_tag` (the rules cannot say what kind of agreement it is), `noise_only` (only loans, share sales, mergers, leases, employment contracts and similar), or `text_unavailable` |
@@ -196,7 +196,8 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
   no result and exits with status 1. This also covers an answer without a number of
   results or with more results than that number, and a search that EDGAR itself marks as
   cut short. If EDGAR gives fewer different documents than it reported, Harbinger reads
-  the list up to three times and then stops with both numbers.
+  the list up to three times and then stops with both numbers. With `--ticker`, the
+  command also stops if it cannot get SEC's current list of tickers.
 - **A filing cannot be read:** after a second try, it is surfaced with the reason
   `text_unavailable`, so that you can open it yourself. If none of the filings can be
   read, that is an outage: the command prints no result and exits with status 1.
