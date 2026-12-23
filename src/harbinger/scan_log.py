@@ -58,7 +58,12 @@ def read_log(path: Path) -> tuple[list[Agreement], dict[str, str]]:
             "SELECT scan_week, scan_status FROM weekly_scans WHERE scan_status != 'success' ORDER BY scan_week"
         ))
     except sqlite3.DatabaseError as e:
-        raise UsageError(f"{path} is not a scan database: {e}") from e
+        code = getattr(e, "sqlite_errorcode", None)  # Python's own errors have none, such as a text that is not UTF-8
+        if code == sqlite3.SQLITE_READONLY_ROLLBACK:
+            raise UsageError(f"{path} was left in the middle of a write, for example by a power cut. To repair it, start "
+                             "scripts/run_weekly_scan.py once with this file as --db-path. A dry run is enough") from e
+        other_file = code in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_ERROR)  # not SQLite, or without the tables
+        raise UsageError(f"{path} {'is not a scan database' if other_file else 'cannot be read'}: {e}") from e
     finally:
         conn.close()
     records = []

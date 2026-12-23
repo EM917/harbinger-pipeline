@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import sys
 from datetime import datetime, timedelta
 
 import pytest
@@ -118,9 +119,12 @@ def test_a_run_that_was_stopped_while_it_made_the_database_can_be_repeated(edgar
     assert {p.name for p in tmp_path.iterdir()} == {"half.sql", "logs", "scan.db"}
 
 
-def test_a_power_cut_in_the_middle_of_a_write_does_not_block_the_next_run(edgar, scan, tmp_path):
+@pytest.fixture
+def cut_off_database(edgar, scan, tmp_path):
+    """What a power cut in the middle of a write leaves behind, after a failed scan."""
     edgar.search = outage
     _, db_path = scan("--week", WEEK)
+    edgar.search = edgar.normal_search
     left_behind = tmp_path / "left_behind"
     left_behind.mkdir()
     conn = sqlite3.connect(db_path)
@@ -130,12 +134,25 @@ def test_a_power_cut_in_the_middle_of_a_write_does_not_block_the_next_run(edgar,
     for name in ("scan.db", "scan.db-journal"):
         shutil.copy(tmp_path / name, left_behind)
     conn.close()
+    return left_behind / "scan.db"
 
-    edgar.search = edgar.normal_search
-    db_path = left_behind / "scan.db"
-    assert scan("--week", WEEK, "--db-path", str(db_path))[0] == 0
-    assert status(db_path) == "success"
-    assert rows(db_path, "SELECT COUNT(*) FROM meta_unparseable_hits") == [(0,)]
+
+def test_a_power_cut_in_the_middle_of_a_write_does_not_block_the_next_run(scan, cut_off_database):
+    assert scan("--week", WEEK, "--db-path", str(cut_off_database))[0] == 0
+    assert status(cut_off_database) == "success"
+    assert rows(cut_off_database, "SELECT COUNT(*) FROM meta_unparseable_hits") == [(0,)]
+
+
+def test_a_dry_run_repairs_a_database_after_a_power_cut(edgar, cut_off_database, monkeypatch, capsys):
+    assert harbinger(["export", str(cut_off_database)]) == 2
+    err = capsys.readouterr().err
+    assert "power cut" in err and "start scripts/run_weekly_scan.py once" in err
+    searches = edgar.search_calls
+    monkeypatch.setattr(sys, "argv", ["run_weekly_scan.py", "--week", WEEK, "--db-path", str(cut_off_database)])
+    assert run_weekly_scan.main() == 0
+    assert edgar.search_calls == searches
+    assert harbinger(["export", str(cut_off_database)]) == 0
+    assert "2026-W40 (failed)" in capsys.readouterr().err
 
 
 def test_an_unexpected_error_is_stored_and_no_filing_is_stored_by_half(three_filings, scan, capsys, monkeypatch):

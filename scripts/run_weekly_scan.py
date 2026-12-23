@@ -69,8 +69,9 @@ by the next run, so start one with --allow-rescan.
 
 Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
 2 the request has to change and nothing was sent, 130 stopped with Ctrl-C. Exit 2 also
-means that the week was already scanned and --allow-rescan is missing, or that this
-version of the script did not make the database. The database is not changed then.
+means that the week was already scanned and --allow-rescan is missing, that this version
+of the script did not make the database, or that the database cannot be read. The
+database is not changed then.
 
 CLI:
     python scripts/run_weekly_scan.py --week 2026-W22              # dry run: prints the plan
@@ -567,9 +568,12 @@ def main() -> int:
     excerpt_max_chars = int(config.get("excerpt_max_chars", 300))
 
     db_path = Path(args.db_path).resolve()
-    if db_path.exists() and not is_scan_database(db_path):
-        _refuse(f"{db_path} was not made by this version of the script; nothing was changed. "
-                "Use --db-path to start a new file")
+    try:
+        if db_path.exists() and not is_scan_database(db_path):
+            _refuse(f"{db_path} was not made by this version of the script; nothing was changed. "
+                    "Use --db-path to start a new file")
+    except sqlite3.Error as e:
+        _refuse(f"{db_path} cannot be read: {e}")
     scan_date = datetime.now(NY_TZ).date().isoformat()
 
     def _rel(p: Path) -> str:

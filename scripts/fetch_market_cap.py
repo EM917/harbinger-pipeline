@@ -128,9 +128,12 @@ def main() -> int:
         if not db_path.exists():
             print(f"ERROR: db not found: {db_path}", file=sys.stderr)
             return 1
-        if not is_scan_database(db_path):
-            print(f"ERROR: {db_path} was not made by this version of run_weekly_scan.py; nothing was changed",
-                  file=sys.stderr)
+        try:
+            problem = None if is_scan_database(db_path) else "was not made by this version of run_weekly_scan.py"
+        except sqlite3.Error as e:
+            problem = f"cannot be read: {e}"
+        if problem:
+            print(f"ERROR: {db_path} {problem}; nothing was changed", file=sys.stderr)
             return 1
         conn = sqlite3.connect(str(db_path))
         rows = conn.execute("SELECT DISTINCT ticker FROM raw_hits ORDER BY ticker").fetchall()

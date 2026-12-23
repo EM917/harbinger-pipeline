@@ -11,6 +11,7 @@ import pytest
 
 import eval_tags
 import fetch_market_cap
+from harbinger.cli import main as harbinger
 from init_funnel_log import SCHEMA_VERSION, create_database
 
 COMMITTED_LOG = Path(__file__).resolve().parent.parent / "data" / "funnel_log.db"
@@ -61,6 +62,28 @@ def test_the_market_cap_backfill_refuses_other_databases(backfill, wrong_databas
     assert backfill(wrong_database) == 1
     assert "nothing was changed" in capsys.readouterr().err
     assert wrong_database.read_bytes() == before
+
+
+@pytest.fixture
+def damaged_database(tmp_path):
+    path = tmp_path / "damaged.db"
+    create_database(path)
+    content = path.read_bytes()
+    path.write_bytes(content[:100] + b"\xff" * 3000 + content[3100:])  # the header is good
+    return path
+
+
+def test_other_problems_with_a_database_have_their_own_text(edgar, scan, backfill, damaged_database, capsys):
+    before = damaged_database.read_bytes()
+    with pytest.raises(SystemExit) as stop:
+        scan("--week", "2026-W40", "--db-path", str(damaged_database))
+    assert stop.value.code == 2
+    assert backfill(damaged_database) == 1
+    assert harbinger(["export", str(damaged_database)]) == 2
+    err = capsys.readouterr().err
+    assert err.count("cannot be read: database disk image is malformed") == 3
+    assert "not made by this version" not in err and "not a scan database" not in err
+    assert damaged_database.read_bytes() == before
 
 
 def test_the_market_cap_backfill_fills_a_scan_database(backfill, tmp_path):
