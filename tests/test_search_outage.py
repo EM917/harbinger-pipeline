@@ -58,6 +58,10 @@ def later_page_reports_more(params):
     return search_answer(150, hits(0, 100)) if params["from"] == 0 else search_answer(160, hits(100, 150))
 
 
+def over_the_cap_but_the_pages_end_early(params):
+    return search_answer(1500, hits(0, 300)[params["from"]:params["from"] + 100])
+
+
 def total_is_missing(params):
     return Response(200, json.dumps({"hits": {"hits": []}}))
 
@@ -88,9 +92,9 @@ def hit_without_an_accession(params):
 
 OUTAGES = [
     unavailable, not_a_hit_list, transient_message, empty_despite_total, second_page_fails,
-    fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more, total_is_missing,
-    total_is_a_plain_number, total_is_not_a_count, total_is_negative, search_timed_out, part_of_the_index_failed,
-    hit_without_an_accession,
+    fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more,
+    over_the_cap_but_the_pages_end_early, total_is_missing, total_is_a_plain_number, total_is_not_a_count,
+    total_is_negative, search_timed_out, part_of_the_index_failed, hit_without_an_accession,
 ]
 
 
@@ -159,6 +163,18 @@ def test_a_search_with_more_hits_than_the_cap_is_partial(edgar, scan, total):
     code, db_path = scan("--week", WEEK)
     assert code == 0
     assert week_row(db_path) == ("partial", min(reported, 1000), 0)
+
+
+def test_repeated_hits_in_a_search_over_the_cap_do_not_lose_the_filings(edgar, scan, capsys):
+    edgar.add_filing(FILING, BODY)
+    watched = {"_id": "watched", "_source": edgar.filings[FILING][0]}
+    listed = [watched, *hits(0, 5), *hits(0, 1494)]  # five hits are listed twice, in every pass
+    edgar.search = lambda params: search_answer(1500, listed[params["from"]:params["from"] + 100])
+    code, db_path = scan("--week", WEEK)
+    assert code == 0
+    assert week_row(db_path) == ("partial", 995, 1)
+    assert edgar.search_calls == 10
+    assert "scan fewer days at a time" in capsys.readouterr().out
 
 
 def test_a_week_with_no_filings_is_still_a_success(edgar, scan):

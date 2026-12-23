@@ -429,7 +429,8 @@ def fetch_paginated_hits(
 
     Raises EdgarSearchError if a page could not be read, or if EDGAR gave fewer
     different hits than it reported. A partial list is not returned, because the
-    caller could not tell it from a complete one.
+    caller could not tell it from a complete one. Only a list that was read up to the
+    cap may contain repeated hits: cap_hit already says that it is not complete.
     """
     found: dict[str, dict] = {}  # _id -> hit
     total = 0                    # the largest total that any page reported
@@ -453,8 +454,8 @@ def fetch_paginated_hits(
                 break
             time.sleep(SEC_RATE_LIMIT_SLEEP)
 
-        if len(found) >= min(total, PAGINATION_MAX_HITS):
-            cap_hit = at_least or total > PAGINATION_MAX_HITS
+        cap_hit = at_least or total > PAGINATION_MAX_HITS
+        if len(found) >= min(total, PAGINATION_MAX_HITS) or (cap_hit and offset >= PAGINATION_MAX_HITS):
             if cap_hit:
                 log.warning(
                     f"Pagination safety cap hit ({PAGINATION_MAX_HITS}); "
