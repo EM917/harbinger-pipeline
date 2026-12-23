@@ -38,6 +38,20 @@ def create_database(db_path: Path) -> None:
         conn.close()
 
 
+def is_scan_database(db_path: Path) -> bool:
+    """Whether an existing file is a database for new scans. The file is not changed."""
+    try:
+        # Not opened read-only: after a power cut in the middle of a write, SQLite has to
+        # undo that write before anything can be read.
+        conn = sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True)
+        try:
+            return conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'scan_runs'").fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError:  # not an SQLite file
+        return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create an empty scan database.")
     parser.add_argument("--db-path", default=str(DEFAULT_DB_PATH),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from datetime import datetime, timedelta
 
@@ -101,6 +102,26 @@ def test_an_interrupted_rescan_does_not_keep_the_old_success(three_filings, scan
     three_filings.search = interrupted
     assert scan("--week", WEEK, "--allow-rescan")[0] == 130
     assert status(db_path) == "failed"
+
+
+def test_a_power_cut_in_the_middle_of_a_write_does_not_block_the_next_run(edgar, scan, tmp_path):
+    edgar.search = outage
+    _, db_path = scan("--week", WEEK)
+    left_behind = tmp_path / "left_behind"
+    left_behind.mkdir()
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA cache_size = 1")  # so that a part of the write is in the file before the commit
+    conn.executemany("INSERT INTO meta_unparseable_hits (scan_week, scan_date, accession_number) VALUES ('x', 'x', ?)",
+                     [(f"{n:0500d}",) for n in range(200)])
+    for name in ("scan.db", "scan.db-journal"):
+        shutil.copy(tmp_path / name, left_behind)
+    conn.close()
+
+    edgar.search = edgar.normal_search
+    db_path = left_behind / "scan.db"
+    assert scan("--week", WEEK, "--db-path", str(db_path))[0] == 0
+    assert status(db_path) == "success"
+    assert rows(db_path, "SELECT COUNT(*) FROM meta_unparseable_hits") == [(0,)]
 
 
 def test_an_unexpected_error_is_stored_and_no_filing_is_stored_by_half(three_filings, scan, capsys, monkeypatch):

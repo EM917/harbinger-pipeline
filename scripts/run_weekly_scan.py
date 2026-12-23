@@ -59,7 +59,8 @@ change it again, also when its text is missing. The week's status is worked out 
 by the next run, so start one with --allow-rescan.
 
 Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
-2 the request has to change and nothing was sent, 130 stopped with Ctrl-C.
+2 the request has to change and nothing was sent, 130 stopped with Ctrl-C. A database
+that this version of the script did not make is such a request; the file stays as it is.
 
 CLI:
     python scripts/run_weekly_scan.py --week 2026-W22              # dry run: prints the plan
@@ -109,7 +110,7 @@ from edgar_monitor import (  # noqa: E402
     parse_sic_codes,
 )
 from fetch_market_cap import _load_cache, _save_cache, get_market_cap_mm  # noqa: E402
-from init_funnel_log import DEFAULT_DB_PATH, create_database  # noqa: E402
+from init_funnel_log import DEFAULT_DB_PATH, create_database, is_scan_database  # noqa: E402
 
 DEFAULT_CACHE = REPO_ROOT / "data" / "market_cap_cache.json"
 DEFAULT_CONFIG = "config/sic_filters.yaml"
@@ -566,6 +567,9 @@ def main() -> int:
     excerpt_max_chars = int(config.get("excerpt_max_chars", 300))
 
     db_path = Path(args.db_path).resolve()
+    if db_path.exists() and not is_scan_database(db_path):
+        _refuse(f"{db_path} was not made by this version of the script; nothing was changed. "
+                "Use --db-path to start a new file")
     scan_date = datetime.now(NY_TZ).date().isoformat()
 
     def _rel(p: Path) -> str:
@@ -628,10 +632,6 @@ def main() -> int:
         log.info(f"created {db_path}")
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA foreign_keys = ON;")
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'scan_runs'").fetchone():
-        log.error(f"{db_path} was made by an older version of this script; use --db-path to start a new file")
-        conn.close()
-        return 1
 
     existing_week = conn.execute(
         "SELECT scan_status FROM weekly_scans WHERE scan_week = ?", (scan_week,)

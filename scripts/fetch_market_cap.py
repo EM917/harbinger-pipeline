@@ -31,7 +31,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from init_funnel_log import DEFAULT_DB_PATH  # noqa: E402
+from init_funnel_log import DEFAULT_DB_PATH, is_scan_database  # noqa: E402
 
 DEFAULT_CACHE = REPO_ROOT / "data" / "market_cap_cache.json"
 
@@ -128,16 +128,11 @@ def main() -> int:
         if not db_path.exists():
             print(f"ERROR: db not found: {db_path}", file=sys.stderr)
             return 1
-        conn = sqlite3.connect(str(db_path))
-        try:
-            is_scan = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'scan_runs'").fetchone()
-        except sqlite3.DatabaseError:  # not an SQLite file
-            is_scan = None
-        if not is_scan:
+        if not is_scan_database(db_path):
             print(f"ERROR: {db_path} was not made by this version of run_weekly_scan.py; nothing was changed",
                   file=sys.stderr)
-            conn.close()
             return 1
+        conn = sqlite3.connect(str(db_path))
         rows = conn.execute("SELECT DISTINCT ticker FROM raw_hits ORDER BY ticker").fetchall()
         n_ok = 0
         n_null = 0

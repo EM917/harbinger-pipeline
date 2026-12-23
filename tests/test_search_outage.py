@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -282,16 +281,6 @@ def test_a_server_error_on_a_direct_get_is_retried(edgar, status):
 
     got = edgar_monitor._http_get_with_retries(Session(), "https://www.sec.gov/x", None, logging.getLogger("t"))
     assert got.text == "ok"
-
-
-def test_the_runner_refuses_to_write_to_the_committed_log(edgar, scan, tmp_path):
-    committed = Path(__file__).resolve().parent.parent / "data" / "funnel_log.db"
-    copy = tmp_path / "scan.db"
-    shutil.copy(committed, copy)
-    code, _ = scan("--week", WEEK)
-    assert code == 1
-    assert edgar.search_calls == 0
-    assert copy.read_bytes() == committed.read_bytes()
 
 
 def test_new_scans_do_not_go_to_the_committed_log():

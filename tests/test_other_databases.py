@@ -28,7 +28,7 @@ def backfill(monkeypatch, tmp_path):
     return run
 
 
-@pytest.fixture(params=["committed log", "other tables", "text file"])
+@pytest.fixture(params=["committed log", "other tables", "text file", "empty file"])
 def wrong_database(request, tmp_path):
     path = tmp_path / "wrong.db"
     if request.param == "committed log":
@@ -37,8 +37,18 @@ def wrong_database(request, tmp_path):
         with sqlite3.connect(path) as conn:
             conn.execute("CREATE TABLE other (x)")
     else:
-        path.write_text("These are only words. " * 100)
+        path.write_text("These are only words. " * 100 if request.param == "text file" else "")
     return path
+
+
+def test_the_weekly_scan_refuses_other_databases(edgar, scan, wrong_database, capsys):
+    before = wrong_database.read_bytes()
+    with pytest.raises(SystemExit) as stop:
+        scan("--week", "2026-W40", "--db-path", str(wrong_database))
+    assert stop.value.code == 2
+    assert "nothing was changed" in capsys.readouterr().err
+    assert edgar.search_calls == 0
+    assert wrong_database.read_bytes() == before
 
 
 def test_the_market_cap_backfill_refuses_other_databases(backfill, wrong_database, capsys):
