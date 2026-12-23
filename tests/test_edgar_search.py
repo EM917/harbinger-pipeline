@@ -349,6 +349,40 @@ def test_companies_that_file_together_are_not_mixed_up(sec):
     assert find_agreements(*WEEK, cik="1282631").agreements[0].ticker == "NLST"
 
 
+# Digimarc got a new CIK on 2026-05-18. edgartools ships a list of such pairs.
+DIGIMARC, DIGIMARC_BEFORE = "0002119322", "0001438231"
+
+
+@pytest.mark.parametrize("asked", [{"ticker": "DMRC"}, {"cik": "2119322"}, {"cik": "1438231"}])
+def test_a_company_with_a_new_cik_is_searched_under_both(sec, asked):
+    sec.tickers["DMRC"] = int(DIGIMARC)
+    sec.add_filing(SUPPLY, cik=DIGIMARC, company="DIGIMARC HOLDINGS", filed="2026-08-05")
+    sec.add_filing(LOAN, cik=DIGIMARC_BEFORE, company="DIGIMARC CORP", filed="2026-03-03")
+    sec.add_filing(EARNINGS, filed="2026-08-05")  # another company
+    result = find_agreements(date(2026, 1, 1), **asked)
+    assert [(a.accession, a.company, a.cik) for a in result.agreements] == [
+        (SUPPLY, "DIGIMARC HOLDINGS", "2119322"), (LOAN, "DIGIMARC CORP", "1438231")]
+    assert result.filings_found == 2
+    assert {s["ciks"] for s in sec.searches} == {DIGIMARC, DIGIMARC_BEFORE}
+    if "ticker" in asked:
+        assert {a.ticker for a in result.agreements} == {"DMRC"}
+
+
+@pytest.mark.parametrize("asked", [DIGIMARC, DIGIMARC_BEFORE])
+def test_a_filing_under_both_ciks_is_listed_once_with_the_one_that_was_asked_for(sec, asked):
+    sec.add_filing(SUPPLY)
+    sec.hits[0]["_source"]["ciks"] = [DIGIMARC_BEFORE, DIGIMARC]
+    [record] = find_agreements(*WEEK, cik=asked).agreements
+    assert record.cik == str(int(asked))
+
+
+def test_an_outage_under_the_earlier_cik_is_an_error(sec):
+    sec.add_filing(SUPPLY, cik=DIGIMARC)
+    sec.answer = lambda r: httpx2.Response(503) if r.url.params.get("ciks") == DIGIMARC_BEFORE else sec.normal_answer(r)
+    with pytest.raises(EdgarSearchError, match="HTTP 503"):
+        find_agreements(*WEEK, cik=DIGIMARC)
+
+
 def test_a_filing_without_a_company_name_is_listed_by_its_number(sec):
     sec.add_filing(SUPPLY)
     del sec.hits[0]["_source"]["display_names"]

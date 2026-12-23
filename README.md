@@ -96,6 +96,11 @@ filings that were held back. edgartools keeps copies of downloads in `~/.edgar`.
 has no readable text in it, because SEC sent an error page or the download broke off,
 Harbinger asks SEC for that filing again.
 
+SEC gives a company a new number (CIK) when it forms a holding company, for example, and
+leaves the older filings under the old number. Harbinger searches both numbers if the change
+is in the list that comes with edgartools. That list is short, so filings under an earlier
+number can be missing.
+
 To watch a list of companies and keep the result as data:
 
 ```

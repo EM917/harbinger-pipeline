@@ -190,6 +190,21 @@ def _look_up(ticker: str) -> tuple[str, str]:
     return listed, ciks[listed]
 
 
+def _all_ciks(cik: str) -> list[int]:
+    """Every CIK that edgartools knows for this company, the given one last.
+
+    A company that forms a holding company or moves to another country gets a new CIK,
+    and SEC leaves its older filings under the old one.
+    """
+    from edgar.reference.successors import get_predecessor_chain, get_successor
+
+    ciks = [int(cik)]
+    while (later := get_successor(ciks[-1])) and later not in ciks:
+        ciks.append(later)
+    ciks += [earlier.cik for earlier in get_predecessor_chain(cik)]
+    return ciks[::-1]
+
+
 def _text(url: str) -> str:
     """The text of the filing at this address. Empty if it has none.
 
@@ -259,13 +274,14 @@ def find_agreements(
     _connect()
     if ticker:
         ticker, cik = _look_up(ticker)
-    company = {"ciks": cik.zfill(10)} if cik else {}
     start, end = start_date.isoformat(), end_date and end_date.isoformat()
     # EDGAR ignores the dates if one is missing. Tomorrow, because its day can be ahead of ours.
     last = end or (date.today() + timedelta(days=1)).isoformat()
-    results = _search(q=f'"Item {ITEM}"', dateRange="custom", startdt=start, enddt=last, **company)
-    # A filing appears once for each of its documents that has the phrase. One with
-    # unknown items is read too, because it may report Item 1.01.
+    asked = {"q": f'"Item {ITEM}"', "dateRange": "custom", "startdt": start, "enddt": last}
+    searches = [{**asked, "ciks": f"{number:010d}"} for number in _all_ciks(cik)] if cik else [asked]
+    results = [hit for search in searches for hit in _search(**search)]
+    # A filing appears once for each of its documents that has the phrase, and for each CIK that
+    # was searched. One with unknown items is read too, because it may report Item 1.01.
     filings = {r.accession: r for r in results if ITEM in r.items or not r.items}
     newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession), reverse=True)
     if newest and skip >= len(newest):
