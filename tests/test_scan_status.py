@@ -209,8 +209,12 @@ TODAY = datetime.now(run_weekly_scan.NY_TZ).date()
 @pytest.mark.parametrize("args, message", [
     (("--week", "2099-W10"), "is not over yet"),
     (days(TODAY.isoformat(), TODAY.isoformat()), "is not over yet"),
-    ((*days("2026-05-25", "2026-05-31"), "--scan-week", WEEK), "has no day of 2026-W40"),
-    ((*days(MONDAY, SUNDAY), "--scan-week", "2026-W99"), "Invalid week"),
+    (("--week", "2026-W99"), "Invalid week"),
+    (("--week", WEEK + "\n"), "invalid week label"),
+    (days(MONDAY, "2026-10-05"), "one week (Monday to Sunday) at a time"),
+    (days("2026-09-27", MONDAY), "one week (Monday to Sunday) at a time"),
+    (days(FRIDAY, MONDAY), "--start-date is after --end-date"),
+    (days("09/28/2026", "10/02/2026"), "'09/28/2026'"),
     (("--week", WEEK, "--items", ","), "--items"),
     (("--week", WEEK, "--items", ""), "--items"),
     (("--week", WEEK, "--items", "1.01,1.1"), "--items: '1.1'"),
@@ -246,6 +250,12 @@ def test_yesterday_can_be_scanned(edgar, scan):
 
 
 # ---- the days of a week ----
+
+def test_a_week_can_lie_in_two_years(edgar, scan):
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.", file_date="2026-01-02")
+    _, db_path = scan(*days("2025-12-29", "2026-01-04"))
+    assert rows(db_path, "SELECT scan_week, scan_status, candidate_count FROM weekly_scans") == [("2026-W01", "success", 1)]
+
 
 def test_a_week_is_complete_when_monday_to_friday_were_scanned(edgar, scan, capsys):
     _, db_path = scan(*days(MONDAY, WEDNESDAY))
@@ -361,11 +371,3 @@ def test_a_hit_without_a_ticker_makes_the_week_partial_until_it_has_one(edgar, s
     edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
     scan("--week", WEEK, "--allow-rescan")
     assert status(db_path) == "success"
-
-
-def test_an_unread_filing_counts_for_its_week_whichever_run_stored_it(edgar, scan):
-    edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
-    edgar.documents = lambda url: Response(503)
-    scan(*days("2026-09-21", SUNDAY), "--scan-week", "2026-W39")
-    _, db_path = scan("--week", WEEK)
-    assert status(db_path) == "partial"

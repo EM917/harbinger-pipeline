@@ -5,7 +5,7 @@
 
 CREATE TABLE raw_hits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    scan_week TEXT NOT NULL,           -- ISO 8601 'YYYY-WNN' (e.g., '2026-W21')
+    scan_week TEXT NOT NULL,           -- ISO 8601 'YYYY-WNN' (e.g., '2026-W21'): the week of filed_date
     scan_date TEXT NOT NULL,           -- ISO date scan ran
     accession_number TEXT NOT NULL UNIQUE,
     cik TEXT NOT NULL,

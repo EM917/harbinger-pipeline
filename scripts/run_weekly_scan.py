@@ -42,8 +42,9 @@ filers never get a code.
 EDGAR's items= parameter returned stale answers in May 2026; the details are in
 edgar_monitor.py.
 
-Only days that have ended (US/Eastern) can be scanned. The status of a week is
-worked out from all of its runs and stored filings:
+Only days that have ended (US/Eastern) can be scanned, and one run stays inside one
+week, Monday to Sunday. The status of a week is worked out from all of its runs and
+stored filings:
 
     failed   a run did not finish, and later complete runs do not cover its days
     partial  a day from Monday to Friday has no complete run, a search was cut off at
@@ -133,7 +134,8 @@ DEFAULT_ITEMS = "1.01"
 EXHIBIT_99_MAX_DOCS = 3
 EX99_NONE_NOTE = "no EX-99 exhibit in filing index"
 
-_WEEK_RE = re.compile(r"^(\d{4})-W(\d{2})$")
+ISO_WEEK = "%G-W%V"  # for strftime, like 2026-W22
+_WEEK_RE = re.compile(r"([0-9]{4})-W([0-9]{2})")
 
 
 # ---------------------------------------------------------------------------
@@ -147,7 +149,7 @@ def week_to_range(week: str) -> tuple[str, str]:
     runner standardizes on ISO Mon..Sun going forward. The 2026-05-23/24 gap
     between the two conventions is a weekend (no EDGAR dissemination).
     """
-    m = _WEEK_RE.match(week)
+    m = _WEEK_RE.fullmatch(week)
     if not m:
         raise ValueError(f"invalid week label {week!r} (expected YYYY-WNN, e.g. 2026-W22)")
     y, w = int(m.group(1)), int(m.group(2))
@@ -157,7 +159,7 @@ def week_to_range(week: str) -> tuple[str, str]:
 
 
 def resolve_window(args) -> tuple[str, str, str]:
-    """Returns (scan_week, start_date, end_date). Exits 2 on invalid combos."""
+    """Returns (scan_week, start_date, end_date), all in one ISO week. Exits 2 on invalid combos."""
     if args.week and (args.start_date or args.end_date):
         _refuse("--week and --start-date/--end-date are mutually exclusive")
     try:
@@ -165,21 +167,13 @@ def resolve_window(args) -> tuple[str, str, str]:
             scan_week = args.week
             start, end = week_to_range(args.week)
         elif args.start_date and args.end_date:
-            d_start, d_end = date.fromisoformat(args.start_date), date.fromisoformat(args.end_date)
-            start, end = d_start.isoformat(), d_end.isoformat()
-            if start > end:
+            first, last = date.fromisoformat(args.start_date), date.fromisoformat(args.end_date)
+            if first > last:
                 _refuse("--start-date is after --end-date")
-            (sy, sw, _), (ey, ew, _) = d_start.isocalendar(), d_end.isocalendar()
-            if args.scan_week:
-                scan_week = args.scan_week
-                monday, sunday = week_to_range(scan_week)
-                if end < monday or start > sunday:
-                    _refuse(f"{start}..{end} has no day of {scan_week} ({monday}..{sunday})")
-            elif (sy, sw) != (ey, ew):
-                _refuse("date range spans multiple ISO weeks; pass --scan-week to label the "
-                        "weekly_scans row explicitly (chunked-backfill pattern)")
-            else:
-                scan_week = f"{sy}-W{sw:02d}"
+            scan_week = first.strftime(ISO_WEEK)
+            if last.strftime(ISO_WEEK) != scan_week:
+                _refuse(f"{first}..{last} is in more than one week. Scan one week (Monday to Sunday) at a time")
+            start, end = first.isoformat(), last.isoformat()
         else:
             _refuse("provide --week, or --start-date and --end-date together")
     except ValueError as e:
@@ -277,22 +271,20 @@ def week_status(conn: sqlite3.Connection, scan_week: str) -> tuple[str, list[str
     def not_covered(days: set[str], items: set[str], sics: set[str], by: list[tuple]) -> set[str]:
         return days.difference(*(d for d, it, sc, _, error in by if error is None and it >= items and sc >= sics))
 
-    monday, sunday = week_to_range(scan_week)
+    monday, _ = week_to_range(scan_week)
     weekdays = _days(monday, (date.fromisoformat(monday) + timedelta(4)).isoformat())
     failed, cut_off, not_scanned = set(), set(), set()
     for i, (days, items, sics, status, error) in enumerate(runs):
         if error is not None:
             (failed if status == "failed" else cut_off).update(not_covered(days, items, sics, runs[i + 1:]))
         not_scanned |= not_covered(weekdays, items, sics, runs)
-    # By date as well: a run for another week whose dates overlap may have stored a filing first.
-    of_this_week = "(scan_week = ? OR filed_date BETWEEN ? AND ?)"
     unread, = conn.execute(  # a person has read the filings with manual_override
-        f"SELECT COUNT(*) FROM raw_hits WHERE {of_this_week} AND body_text IS NULL AND accession_number NOT IN "
-        "(SELECT accession_number FROM triage_decisions WHERE manual_override)", (scan_week, monday, sunday)
+        "SELECT COUNT(*) FROM raw_hits WHERE scan_week = ? AND body_text IS NULL AND accession_number NOT IN "
+        "(SELECT accession_number FROM triage_decisions WHERE manual_override)", (scan_week,)
     ).fetchone()
     unparseable, = conn.execute(
-        f"SELECT COUNT(*) FROM meta_unparseable_hits WHERE {of_this_week} "
-        "AND accession_number NOT IN (SELECT accession_number FROM raw_hits)", (scan_week, monday, sunday)
+        "SELECT COUNT(*) FROM meta_unparseable_hits WHERE scan_week = ? "
+        "AND accession_number NOT IN (SELECT accession_number FROM raw_hits)", (scan_week,)
     ).fetchone()
     gaps = [f"{text}: {', '.join(sorted(days))}" for text, days in (
         ("a run did not finish, and no later run covers", failed),
@@ -533,11 +525,9 @@ def main() -> int:
     )
     ap.add_argument("--week", default=None,
                     help="ISO week label YYYY-WNN; scans Monday..Sunday of that week (US/Eastern dates).")
-    ap.add_argument("--start-date", default=None, help="YYYY-MM-DD; pair with --end-date (chunked scans).")
-    ap.add_argument("--end-date", default=None, help="YYYY-MM-DD; pair with --start-date.")
-    ap.add_argument("--scan-week", default=None,
-                    help="Explicit weekly_scans label for --start-date/--end-date runs (required if the "
-                         "range spans multiple ISO weeks). Ignored with --week.")
+    ap.add_argument("--start-date", default=None,
+                    help="YYYY-MM-DD; pair with --end-date to scan a part of one week.")
+    ap.add_argument("--end-date", default=None, help="YYYY-MM-DD, in the same week as --start-date.")
     ap.add_argument("--items", default=DEFAULT_ITEMS,
                     help=f"Comma-separated 8-K item codes (default: {DEFAULT_ITEMS}). The tags were written "
                          "for Item 1.01.")
@@ -708,7 +698,7 @@ def scan_and_store(
     if cap_hit_any:
         log.warning(
             f"PAGINATION CAP HIT ({PAGINATION_MAX_HITS}): result set truncated — raw_count under-counts; "
-            f"chunk this week via --start-date/--end-date + --scan-week + --allow-rescan"
+            f"scan fewer days at a time with --start-date, --end-date and --allow-rescan"
         )
 
     # ---- Phase 2: SIC filter ----
@@ -749,10 +739,10 @@ def scan_and_store(
             continue
 
         stored = conn.execute(
-            "SELECT r.scan_week, r.body_text IS NOT NULL, t.accession_number IS NOT NULL, t.manual_override "
+            "SELECT r.body_text IS NOT NULL, t.accession_number IS NOT NULL, t.manual_override "
             "FROM raw_hits r LEFT JOIN triage_decisions t USING (accession_number) WHERE accession_number = ?", (adsh,)
         ).fetchone()
-        stored_week, has_text, has_decision, by_a_person = stored or (scan_week, False, False, False)
+        has_text, has_decision, by_a_person = stored or (False, False, False)
         if by_a_person or (has_text and has_decision):
             counters["skipped_existing"] += 1
             log.info(f"[skip] {adsh} ({ticker}): already stored")
@@ -835,7 +825,7 @@ def scan_and_store(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                stored_week, scan_date, adsh, cik, ticker, company,
+                scan_week, scan_date, adsh, cik, ticker, company,
                 filing_type, src.get("file_date") or "", json.dumps(src.get("items") or []),
                 sics[0] if sics else None, cap_mm,
                 excerpt, body, exhibit_99_text,
