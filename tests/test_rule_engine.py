@@ -260,6 +260,22 @@ def test_the_same_name_is_noise_with_a_sign_of_a_share_sale_or_company_purchase(
     assert (result.surfaced, {t.tag for t in result.tags}) == (False, {tag})
 
 
+# ---- company names ----
+
+@pytest.mark.parametrize("company", [
+    "ABC Distribution, LLC", "ABC Supply, Inc", "ABC Services, Limited", "ABC Licensing, Ltd.", "ABC Supply, L.P.",
+    "ABC Supply and Distribution Holdings", "ABC Distribution, GmbH",
+])
+def test_a_company_name_is_not_part_of_an_agreement_name(company):
+    result = triage(f"The {company} Credit Agreement was amended to extend the maturity date.")
+    assert ({t.tag for t in result.tags}, result.surfaced) == ({"debt"}, False)
+
+
+def test_a_joined_name_can_hold_a_word_that_starts_like_a_company_suffix():
+    text = "a License, Co-Development and Commercialization Agreement"
+    assert phrases(text)["license"] == "License, Co-Development and Commercialization Agreement"
+
+
 # ---- time ----
 
 @pytest.mark.parametrize("start, repeated", [

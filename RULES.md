@@ -36,7 +36,8 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 
 Wording is matched in any letter case, singular or plural, with spaces or dashes. Joined
 names count for each part: "Manufacturing and Supply Agreement" gets `manufacturing` and
-`supply`. "Example" is a filing in `data/funnel_log.db`.
+`supply`. A joined name ends at a company suffix, so "ABC Distribution, LLC Credit
+Agreement" is only a credit agreement. "Example" is a filing in `data/funnel_log.db`.
 
 ### Commercial
 
@@ -210,7 +211,7 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
 - **A sign can belong to something else.** "A Technology Exchange Agreement", followed by
   a sentence about newly issued shares, is tagged `warrant_exchange`.
 - **A company name can look like a contract.** "Example Supply and Logistics Loan
-  Agreement" is tagged `supply`.
+  Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc.
 - **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
   sells shares for the company is tagged `distribution`.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic

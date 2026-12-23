@@ -45,6 +45,8 @@ _NAME_WORDS = (
     r"supply|licen[cs]e|distribution|manufacturing|collaboration|services|development|"
     r"commerciali[sz]ation|marketing|purchase|release|option"
 )
+# Joined names stop here: "ABC Distribution, LLC Credit Agreement" is a loan to ABC Distribution.
+_COMPANY_SUFFIX = r"(?i:LLC|LLP|LP|PLC|Inc|Corp|Corporation|Ltd|Limited|Co|Company|Holdings?|GmbH|AG|SA|NV)(?![\w-])"
 _QUOTE = "[\"\u201c\u201d]"
 
 
@@ -68,7 +70,7 @@ def _agreements(*kinds: str) -> list[str]:
         kind = kind.replace(" ", _GAP)
         out += [
             f"(?i:{kind}){_GAP}{end}",
-            rf"(?=[A-Z])(?i:{kind}){joined}(?:[A-Z][\w&-]*(?:{joined}|\s+)){{1,5}}?{end}",
+            rf"(?=[A-Z])(?i:{kind}){joined}(?:(?!{_COMPANY_SUFFIX})[A-Z][\w&-]*(?:{joined}|\s+)){{1,5}}?{end}",
             rf"(?i:{kind}){joined}(?:(?i:{_NAME_WORDS})(?:{joined}|\s+)){{1,3}}?{end}",
         ]
     return out
