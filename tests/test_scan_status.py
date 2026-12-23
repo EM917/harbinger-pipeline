@@ -150,6 +150,7 @@ def test_other_unreadable_filings_do_not_stop_the_scan(three_filings, scan, code
     exit_code, db_path = scan("--week", WEEK)
     assert exit_code == 0
     assert status(db_path) == "partial"
+    assert rows(db_path, "SELECT run_status, error FROM scan_runs") == [("partial", None)]
     assert rows(db_path, "SELECT is_candidate, body_text IS NULL FROM raw_hits JOIN triage_decisions "
                          "USING (accession_number) ORDER BY accession_number") == [(1, 1), (1, 0), (1, 0)]
 

@@ -58,6 +58,10 @@ def later_page_reports_more(params):
     return search_answer(150, hits(0, 100)) if params["from"] == 0 else search_answer(160, hits(100, 150))
 
 
+def later_page_reports_less(params):
+    return search_answer(150, hits(0, 100)) if params["from"] == 0 else search_answer(100, [])
+
+
 def over_the_cap_but_the_pages_end_early(params):
     return search_answer(1500, hits(0, 300)[params["from"]:params["from"] + 100])
 
@@ -92,7 +96,7 @@ def hit_without_an_accession(params):
 
 OUTAGES = [
     unavailable, not_a_hit_list, transient_message, empty_despite_total, second_page_fails,
-    fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more,
+    fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more, later_page_reports_less,
     over_the_cap_but_the_pages_end_early, total_is_missing, total_is_a_plain_number, total_is_not_a_count,
     total_is_negative, search_timed_out, part_of_the_index_failed, hit_without_an_accession,
 ]
@@ -154,6 +158,31 @@ def test_a_hit_that_moved_to_another_page_is_found_on_the_next_pass(edgar, scan)
     _, db_path = scan("--week", WEEK)
     assert week_row(db_path) == ("success", 150, 0)
     assert edgar.search_calls == 4
+
+
+def test_a_filing_listed_once_for_each_document_is_stored_once(edgar, scan):
+    edgar.add_filing(FILING, BODY)
+    source = edgar.filings[FILING][0]
+    edgar.search = lambda params: search_answer(
+        3, [{"_id": f"{FILING}:{name}", "_source": source} for name in ("body.htm", "ex10.htm", "ex99.htm")])
+    code, db_path = scan("--week", WEEK)
+    assert code == 0
+    assert week_row(db_path) == ("success", 1, 1)
+
+
+def test_hits_without_an_id_are_told_apart_by_accession(edgar, scan):
+    edgar.search = lambda params: search_answer(3, [{"_source": hit["_source"]} for hit in hits(0, 3)])
+    _, db_path = scan("--week", WEEK)
+    assert week_row(db_path) == ("success", 3, 0)
+
+
+@pytest.mark.parametrize("unusable", [unavailable, not_a_hit_list, transient_message, search_timed_out])
+def test_an_unusable_answer_is_asked_for_again(edgar, scan, unusable):
+    edgar.add_filing(FILING, BODY)
+    edgar.search = lambda params: unusable(params) if edgar.search_calls < 3 else edgar.normal_search(params)
+    _, db_path = scan("--week", WEEK)
+    assert week_row(db_path) == ("success", 1, 1)
+    assert edgar.search_calls == 3
 
 
 @pytest.mark.parametrize("total", [1500, {"value": 1000, "relation": "gte"}, {"value": 3, "relation": "gte"}])
