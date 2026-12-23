@@ -98,9 +98,12 @@ To watch a list of companies and keep the result as data:
 
 ```
 for t in AXTI KRMD OM; do
-  harbinger recent --from 2026-12-01 --ticker $t --format jsonl
+  harbinger recent --from 2026-12-01 --ticker $t --format jsonl || echo "$t FAILED" >&2
 done > agreements.jsonl
 ```
+
+If a company fails, its name appears on the screen, and its filings are missing from the
+file.
 
 ## Use it from Claude
 

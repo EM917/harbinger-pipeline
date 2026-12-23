@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -113,6 +114,17 @@ def test_a_request_that_has_to_change_prints_no_result(filings, capsys, argument
     out, err = capsys.readouterr()
     assert out == ""
     assert message in err
+
+
+def test_the_loop_in_the_readme_names_the_company_that_failed(tmp_path):
+    [loop] = re.findall(r"^for t in .*?^done.*?$", (ROOT / "README.md").read_text(encoding="utf-8"), re.S | re.M)
+    fake = tmp_path / "harbinger"
+    fake.write_text('#!/bin/sh\ncase "$*" in *KRMD*) echo "harbinger: FAILED" >&2; exit 1;; esac\necho "$5"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run(["sh", "-c", loop], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert (tmp_path / "agreements.jsonl").read_text() == "AXTI\nOM\n"
+    assert done.stderr == "harbinger: FAILED\nKRMD FAILED\n"
 
 
 # ---- classify ----
