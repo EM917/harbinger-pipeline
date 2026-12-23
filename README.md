@@ -30,8 +30,8 @@ It is **not an earnings tool**. Quarterly results are filed under another headin
 nothing here is investment advice.
 
 [edgartools](https://github.com/dgunning/edgartools) does the fetching: it sends the
-requests to EDGAR, takes the filings apart and extracts their text. Harbinger checks that
-the answers are complete and adds the sorting.
+requests to EDGAR, takes the filings apart and turns HTML into text. Harbinger checks that
+the answers are not cut short, and adds the sorting.
 
 ## Install
 
@@ -171,7 +171,8 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 1. Find the Item 1.01 filings with EDGAR full-text search. The search looks for the
    phrase "Item 1.01", and then Harbinger checks the item list of each result. EDGAR's own
    item filter [can return other filings](https://github.com/dgunning/edgartools/issues/2207).
-2. Read the full text of each filing.
+2. Read the full text of each filing's main document. Every paragraph and every table cell
+   gets its own line. The exhibits are not read.
 3. Tag every agreement type found, with fixed word patterns. No AI model is involved,
    so the same text always gives the same answer.
 4. Surface the filing if it has a commercial tag, or no known tag at all. Hold it back
@@ -220,7 +221,8 @@ kept as it was, and new scans are not written to it.
 
 - The tests run offline. They use the 18 filings above, short synthetic texts and
   stand-ins for EDGAR. For the `harbinger` command, edgartools itself runs and only
-  SEC's answers are synthetic.
+  SEC's answers are synthetic. That includes the HTML pages with tables and columns:
+  they were made for the tests and are not copies of real filings.
 - **The `harbinger` command and the current rules have not been run against the live
   EDGAR yet.**
 - The MCP server is tested over stdio with a scripted client. Claude Code connects to it
@@ -240,6 +242,7 @@ src/harbinger/
   cli.py               the harbinger command
   mcp_server.py        the MCP server
   edgar_search.py      finds and reads filings, through edgartools
+  filing_text.py       the complete text of a filing
   rule_engine.py       the tags and the decision
   records.py           the JSON format
   scan_log.py          reads a scan database

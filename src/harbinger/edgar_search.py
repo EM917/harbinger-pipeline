@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from harbinger.filing_text import submission_text
 from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, SearchResult, agreement
 from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent
 
@@ -165,12 +166,11 @@ def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | Non
     """Fetch and classify one filing. Returns its record and its text: None if it could not be read."""
     from edgar.exceptions import IdentityError
     from edgar.reference.tickers import find_ticker
-    from edgar.sgml import FilingSGML
 
     accession = result.accession
     folder = accession.replace("-", "")
     try:
-        text = FilingSGML.from_text(_get(f"{ARCHIVES}/{result.cik}/{folder}/{accession}.txt").text).text() or ""
+        text = submission_text(_get(f"{ARCHIVES}/{result.cik}/{folder}/{accession}.txt").text)
     except (_Refused, IdentityError) as e:
         raise EdgarSearchError(f"reading stopped at {accession}. {_short(str(e))}") from e
     except Exception as e:  # one unreadable filing must not hide the others

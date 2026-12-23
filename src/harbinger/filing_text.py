@@ -1,0 +1,44 @@
+"""
+The complete text of a filing's main document.
+
+Not from edgartools' Filing.text(): that draws tables with columns, which cuts long cells
+after 500 characters, mixes the lines of cells that stand side by side, and can leave out
+words next to a heading. Companies often put a whole report into one table, so a contract
+could be missing. This uses the plain text function of edgartools instead, and gives every
+paragraph and every table cell its own line.
+"""
+
+from __future__ import annotations
+
+import re
+
+COMMENT = re.compile(r"(?s)<!--.*?-->")
+# The title and the XBRL header are not on the page. The other tags go because the parser
+# stops at the first </html>, and some filings have text after it.
+OUTSIDE = re.compile(r"(?is)<(title|ix:header)\b.*?</\1\s*>|</?(?:html|head|body)\b[^>]*>")
+BLOCK = re.compile(
+    r"(?i)(?=</?(?:address|article|blockquote|br|caption|center|d[dlt]|div|h[1-6r]|li|[ou]l|p|pre|section|t[dhr]|table)\b)")
+INVISIBLE = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")  # soft hyphens and spaces without width, also inside words
+END = "END-OF-FILING"
+
+
+def html_text(html: str) -> str:
+    """Every word of an HTML document in order, one line for each paragraph or table cell."""
+    from edgar.documents.utils.html_utils import html_to_text, terminate_unclosed_comments
+
+    html = OUTSIDE.sub(" ", COMMENT.sub("", terminate_unclosed_comments(html)))
+    text = html_to_text(BLOCK.sub("\n", " ".join(html.split())) + "\n" + END).rstrip()
+    if not text.endswith(END):  # the parser can give up without an error, for example on very deep nesting
+        raise ValueError("the document could be read only in part")
+    lines = (" ".join(line.split()) for line in INVISIBLE.sub("", text.removesuffix(END)).split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
+def submission_text(submission: str) -> str:
+    """The text of the main document in a filing's complete .txt file. Empty if it has none, like a PDF."""
+    from edgar.core import is_probably_html
+    from edgar.sgml import FilingSGML
+
+    filing = FilingSGML.from_text(submission)
+    document = filing.html()  # despite its name, this is also the content of a plain text document
+    return html_text(document) if document and is_probably_html(document) else filing.text() or ""
