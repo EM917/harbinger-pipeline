@@ -230,12 +230,14 @@ def test_a_bad_request_is_refused_before_anything_happens(edgar, scan, tmp_path,
     assert list(tmp_path.iterdir()) == []
 
 
-def test_an_empty_list_of_industries_in_the_config_is_refused(edgar, scan, tmp_path):
+@pytest.mark.parametrize("codes, message", [("", "is not a code like 3674"), ("[3674, 0700]", "starts with 0 in quotes")])
+def test_unusable_industry_codes_in_the_config_are_refused(edgar, scan, tmp_path, capsys, codes, message):
     config = tmp_path / "config.yaml"
-    config.write_text("default_sic_codes:\nitems_to_monitor: ['1.01']\nitem_descriptions: {}\n")
+    config.write_text(f"default_sic_codes: {codes}\nitems_to_monitor: ['1.01']\nitem_descriptions: {{}}\n")
     with pytest.raises(SystemExit) as stop:
         scan("--week", WEEK, "--config", str(config))
     assert stop.value.code == 2
+    assert message in capsys.readouterr().err
 
 
 def test_yesterday_can_be_scanned(edgar, scan):

@@ -171,7 +171,10 @@ def parse_sic_codes(text: str | None, config: dict) -> set[str]:
     """The SIC codes of --sic, or of the config if --sic was not given."""
     source = "--sic"
     if text is None:
-        text, source = ",".join(str(s) for s in config["default_sic_codes"] or []), "default_sic_codes in the config"
+        codes, source = config["default_sic_codes"] or [], "default_sic_codes in the config"
+        if any(isinstance(code, int) and code < 1000 for code in codes):  # YAML reads 0700 as the number 448
+            _refuse(f"{source}: write a code that starts with 0 in quotes, like \"0700\"")
+        text = ",".join(str(code) for code in codes)
     return {code.zfill(4) for code in _parse_codes(text, r"[0-9]{3,4}", source, "3674")}
 
 
