@@ -59,6 +59,14 @@ def test_market_cap_limit_is_applied_only_on_request(edgar, scan, monkeypatch):
     assert rows(db_path, "SELECT triaged_count, cap_match_count FROM weekly_scans") == [(1, 0)]
 
 
+def test_the_whole_text_is_tagged_and_not_only_its_opening(edgar, scan):
+    edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Credit Agreement. " + "More words. " * 200
+                     + "It also signed a Supply Agreement.")
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT is_candidate, LENGTH(body_excerpt) < 310, LENGTH(body_text) > 2400 "
+                         "FROM raw_hits JOIN triage_decisions USING (accession_number)") == [(1, 1, 1)]
+
+
 @pytest.mark.parametrize("items", [None, []])
 def test_a_hit_without_an_item_list_is_read(edgar, scan, items):
     edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.", items=items or ())
@@ -66,6 +74,12 @@ def test_a_hit_without_an_item_list_is_read(edgar, scan, items):
     _, db_path = scan("--week", WEEK)
     assert rows(db_path, "SELECT items, is_candidate FROM raw_hits JOIN triage_decisions USING (accession_number)") == [
         ("[]", 1)]
+
+
+def test_a_hit_that_lists_other_items_is_left_out(edgar, scan):
+    edgar.add_filing(LOAN, HEADER + "This text only mentions the item.", items=("8.01",))
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT COUNT(*) FROM raw_hits") == [(0,)]
 
 
 @pytest.mark.parametrize("sics", [None, []])
@@ -77,3 +91,12 @@ def test_hits_without_a_sic_code_are_counted_in_the_notes(edgar, scan, sics):
         db_path, "SELECT scan_status, notes, (SELECT COUNT(*) FROM raw_hits) FROM weekly_scans")
     assert (status, stored) == ("success", 0)
     assert " no_sic=1 " in notes
+
+
+def test_press_releases_are_fetched_only_for_surfaced_filings(edgar, scan):
+    edgar.add_filing(LOAN, HEADER + "the Company entered into a Credit Agreement with a bank.")
+    scan("--week", WEEK)
+    assert len(edgar.document_urls) == 2, "the index and the 8-K"
+    edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.")
+    scan("--week", WEEK, "--allow-rescan")
+    assert len(edgar.document_urls) == 5, "the index, the 8-K, and the index again for press releases"

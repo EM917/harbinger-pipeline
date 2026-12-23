@@ -13,6 +13,7 @@ import pytest
 
 import edgar_monitor
 from conftest import Response, search_answer
+from init_funnel_log import DEFAULT_DB_PATH
 
 WEEK = "2026-W40"
 FILING = "0000000001-26-000001"
@@ -246,3 +247,7 @@ def test_the_runner_refuses_to_write_to_the_committed_log(edgar, scan, tmp_path)
     assert code == 1
     assert edgar.search_calls == 0
     assert copy.read_bytes() == committed.read_bytes()
+
+
+def test_new_scans_do_not_go_to_the_committed_log():
+    assert DEFAULT_DB_PATH.name == "scans.db"
