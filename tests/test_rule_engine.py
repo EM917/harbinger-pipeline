@@ -279,6 +279,12 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Rights Agreement with Example Studio for three films", None),
     ("a Sales Agreement with Example Hospital for its pumps", None),
     ("a Purchase Agreement under which Example Foundry will buy wafers at the market price", None),
+    ("a Renewable Energy Credit Agreement with Example Utility, which will buy credits from the Company’s solar plants "
+     "for 15 years", None),
+    ("a Carbon Credit Agreement with Example Airline, which will buy 2 million credits", None),
+    ("an Underwriting Agreement with Example Insurance, which will insure the extended warranties that the Company "
+     "sells", None),
+    ("an agreement, by accepting an Offer Letter from the U.S. Army for 500 radar units worth $90 million", None),
 ])
 def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
     result = triage(f"Item 1.01 Entry into a Material Definitive Agreement. The Company entered into {contract}.")
@@ -302,6 +308,10 @@ def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
     ("an Exchange Agreement with the holder of its Notes", "warrant_exchange"),
     ("an Exchange Agreement with Example Capital, LLC", "warrant_exchange"),
     ("a Securities Exchange Agreement with Example Ltd.", "warrant_exchange"),
+    ("a Credit Agreement with a renewable energy fund", "debt"),
+    ("an Underwriting Agreement with a bank for a public offering", "equity_financing"),
+    ("an Offer Letter with its new finance chief, with an annual base salary of $400,000", "employment"),
+    ("an Offer Letter, which sets the terms of the employment of Jane Doe", "employment"),
 ])
 def test_the_same_name_is_noise_with_a_sign_of_a_share_sale_or_company_purchase(contract, tag):
     result = triage(f"Item 1.01 Entry into a Material Definitive Agreement. The Company entered into {contract}.")

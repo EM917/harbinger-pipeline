@@ -142,15 +142,17 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         *_agreements("manufacturing(?: services)?"),
     ]),
     "debt": (NOISE, _phrases(
-        r"(?<!equity\sline\sof\s)credit agreement", "credit facilit(?:y|ie)", "credit increase", "credit line",
-        r"(?<!equity\s)line of credit", "(?:loan|financing) agreement", "loan and security agreement",
-        "senior(?: secured| unsecured)? note", "convertible(?: promissory)? note", "promissory note",
+        # Renewable energy and carbon credits are goods.
+        r"(?<!equity\sline\sof\s)(?<!renewable\senergy\s)(?<!carbon\s)credit agreement",
+        "credit facilit(?:y|ie)", "credit increase", "credit line", r"(?<!equity\s)line of credit", "(?:loan|financing) agreement",
+        "loan and security agreement", "senior(?: secured| unsecured)? note", "convertible(?: promissory)? note", "promissory note",
         "note purchase agreement", "notes offering", "bridge (?:loan|note)", "debenture", "indenture",
         "delayed draw", "securitization facility",
     )),
     "equity_financing": (NOISE, [
         *_phrases(
-            "underwriting agreement", "securities purchase agreement", "(?:common|preferred) stock purchase agreement",
+            f"underwriting agreement(?!{_NEAR}insur)",  # an insurer can underwrite risks, not shares
+            "securities purchase agreement", "(?:common|preferred) stock purchase agreement",
             "private placement", "registered direct", "placement agen(?:t|cy)", "pre funded warrant",
             # Not "at the market price", which is a price for goods.
             f"at the market{_QUOTE}? (?:offering|sale|equity|issuance|program|facilit(?:y|ie)|transaction)",
@@ -181,7 +183,8 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     )),
     "employment": (NOISE, _phrases(
         "employment agreement", "separation agreement", "severance agreement",
-        r"(?<!inducement\s)offer letter",
+        # A customer can send an offer letter too.
+        rf"(?<!inducement\s)offer letter(?={_NEAR}(?:employment|salary))",
     )),
     "warrant_exchange": (NOISE, [
         *_phrases("inducement (?:letter|agreement|offer)", "warrant inducement", "warrant exercise agreement"),

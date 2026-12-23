@@ -68,14 +68,14 @@ or securities, stock, share, asset or note purchase, with up to three words betw
 | `merger_acquisition` | merger agreement, plan of merger, plan of reorganization, reorganization agreement, business combination agreement, asset purchase agreement, share purchase agreement, stock purchase agreement, intellectual property purchase agreement, membership interest purchase, share exchange agreement, stock exchange agreement, share sale deed, put option agreement | SKIL `0001437749-26-017991` |
 | `spac` | sponsor earnout, sponsor letter agreement, sponsor support agreement, founder shares | NVTS `0001104659-26-065731` |
 | `lease` | lease agreement, office lease, sublease, lease amendment, amendment to lease | SIBN `0001459839-26-000059` |
-| `employment` | employment agreement, separation agreement, severance agreement, offer letter | STSS `0001493152-26-026381` |
+| `employment` | employment agreement, separation agreement, severance agreement | STSS `0001493152-26-026381` |
 | `warrant_exchange` | inducement letter, inducement agreement, inducement offer, warrant inducement, warrant exercise agreement | SMSI `0001437749-26-020391` |
 
 ### Names that need a sign
 
 Some names are used for share sales and company purchases, and for commercial contracts
 too. A "Subscription Agreement" can sell shares or software. Such a name is noise only if
-a sign of a share sale or a company purchase follows within 400 characters.
+a sign follows within 400 characters.
 
 | Name | Tag | Sign |
 |---|---|---|
@@ -84,6 +84,10 @@ a sign of a share sale or a company purchase follows within 400 characters.
 | exchange agreement | `warrant_exchange` | a word from the list below |
 | sales agreement | `equity_financing` | "registration statement" |
 | equity purchase agreement | `equity_financing` | "investor"; without it the tag is `merger_acquisition` |
+| offer letter | `employment` | "employment" or "salary" |
+
+An underwriting agreement works the other way round. It is `equity_financing` unless a word
+such as insurance, insure or reinsurer follows within 400 characters.
 
 The list:
 
@@ -143,6 +147,7 @@ KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing
 | Stock Purchase Agreement | in the log, usually the purchase of a company | `merger_acquisition`; `equity_financing` if it says common or preferred stock |
 | at the market price | a price for goods | no tag |
 | Equity Line of Credit | a share sale program | `equity_financing`, not `debt` |
+| Renewable Energy or Carbon Credit Agreement | the sale of certificates | no tag, not `debt` |
 | Inducement Offer Letter | an offer to warrant holders | `warrant_exchange`, not `employment` |
 | Customer contracts | a general mention, as in the CoreWeave loan filing | no tag |
 
@@ -231,6 +236,8 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   wording it is surfaced as `no_tag`.
 - **A sign can belong to something else.** "A Technology Exchange Agreement", followed by
   a sentence about newly issued shares, is tagged `warrant_exchange`.
+- **A noise name can be part of a commercial name.** The rules know Renewable Energy and
+  Carbon Credit Agreements. An "Emission Credit Agreement" is still tagged `debt`.
 - **A company name can look like a contract.** "Example Supply and Logistics Loan
   Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc.
 - **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
