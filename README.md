@@ -171,6 +171,7 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 1. Find the Item 1.01 filings with EDGAR full-text search. The search looks for the
    phrase "Item 1.01", and then Harbinger checks the item list of each result. EDGAR's own
    item filter [can return other filings](https://github.com/dgunning/edgartools/issues/2207).
+   A filing for which EDGAR gives no item list is kept.
 2. Read the full text of each filing's main document. Every paragraph and every table cell
    gets its own line. The exhibits are not read.
 3. Tag every agreement type found, with fixed word patterns. No AI model is involved,

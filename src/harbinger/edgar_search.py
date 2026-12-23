@@ -79,7 +79,7 @@ class _Hit:
     company: str
     form: str
     filed: str
-    items: tuple[str, ...]
+    items: tuple[str, ...]  # empty if EDGAR does not say
 
 
 def _hit(result: dict) -> _Hit:
@@ -91,10 +91,11 @@ def _hit(result: dict) -> _Hit:
             raise ValueError("no accession number, document or form")
         cik = str(int(source["ciks"][0]))
         name = (source.get("display_names") or [f"CIK {cik}"])[0]
+        items = source.get("items")
         return _Hit(
             accession, result["_id"], cik, form=source["form"], filed=date.fromisoformat(source["file_date"]).isoformat(),
             company=re.sub(r"\s{2,}\([^)]*\)", "", name).strip(),  # EDGAR adds "  (TICKER)  (CIK 0001282631)"
-            items=tuple(source.get("items") or ()),
+            items=tuple(filter(None, items)) if isinstance(items, list) else (),
         )
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
         raise EdgarSearchError(
@@ -204,8 +205,9 @@ def find_agreements(
     # EDGAR ignores the dates if one is missing. Tomorrow, because its day can be ahead of ours.
     last = end or (date.today() + timedelta(days=1)).isoformat()
     results = _search(q=f'"Item {ITEM}"', dateRange="custom", startdt=start, enddt=last, **company)
-    # A filing appears once for each of its documents that has the phrase.
-    filings = {r.accession: r for r in results if ITEM in r.items}
+    # A filing appears once for each of its documents that has the phrase. One without an
+    # item list is read too, because it may report Item 1.01.
+    filings = {r.accession: r for r in results if ITEM in r.items or not r.items}
     newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession), reverse=True)
     batch = newest[skip:][:limit]
     records, unread = [], []
@@ -236,8 +238,8 @@ def read_filing(accession: str) -> tuple[Agreement, str]:
     result = next((r for r in _search(q=f'"{accession}"') if r.accession == accession), None)
     if result is None:
         raise UsageError(f"EDGAR full-text search has no 8-K with the accession number {accession}")
-    if ITEM not in result.items:
-        raise UsageError(f"{accession} does not report Item {ITEM}. Its items are: {', '.join(result.items) or 'none'}")
+    if result.items and ITEM not in result.items:
+        raise UsageError(f"{accession} does not report Item {ITEM}. Its items are: {', '.join(result.items)}")
     record, text = _read(result)
     if record.text_scope == NO_TEXT:
         raise EdgarSearchError(f"the text of {accession} could not be read. Try again, or open {record.url}")

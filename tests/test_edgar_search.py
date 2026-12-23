@@ -36,6 +36,17 @@ def test_only_item_101_filings_are_kept_and_the_items_filter_is_not_used(sec):
     assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
 
 
+@pytest.mark.parametrize("items", [None, [], [None], "", "2.02", ...])
+def test_a_filing_without_an_item_list_is_read(sec, items):
+    sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
+    source = sec.hits[0]["_source"]
+    source["items"] = items
+    if items is ...:
+        del source["items"]
+    assert [a.accession for a in find_agreements(*WEEK).agreements] == [SUPPLY]
+    assert read_filing(SUPPLY)[0].surfaced
+
+
 def test_the_record_of_a_filing(sec):
     sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
     [record] = find_agreements(*WEEK).agreements
