@@ -7,7 +7,8 @@ For every Item 1.01 filing in the week from a watched industry (SIC code):
     1. find it with EDGAR full-text search                       [network]
     2. fetch the full text of the filing                         [network]
     3. tag the agreement types and decide (rule_engine.triage)   [no network]
-    4. if surfaced, also fetch its press releases (Exhibit 99)   [network]
+    4. if surfaced, also fetch its press releases (Exhibit 99),  [network]
+       up to three; one that cannot be fetched is not fetched again
     5. store the filing, its tags and the decision in SQLite
 
 What the runner promises:

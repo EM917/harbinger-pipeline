@@ -2,8 +2,9 @@
 """
 fetch_market_cap.py - market-cap lookup for run_weekly_scan.py --max-market-cap-mm.
 
-A scan uses it when a limit is set. Caps come from yfinance and are cached in
-`data/market_cap_cache.json` (not tracked by git) with the time of the lookup.
+A scan uses it when a limit is set. Caps come from Yahoo Finance through yfinance and
+are cached in `data/market_cap_cache.json` (not tracked by git) with the time of the
+lookup. It does not ask SEC, so it needs no EDGAR_USER_AGENT.
 
 --from-db fills in raw_hits.market_cap_millions for filings already stored. It does
 not change any decision. It refuses a database that run_weekly_scan.py did not make,

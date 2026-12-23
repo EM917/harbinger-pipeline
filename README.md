@@ -84,7 +84,7 @@ Latin letters without accents:
 export EDGAR_USER_AGENT="Your Name you@your-domain"
 ```
 
-Without it, commands that use the network stop with a message and send nothing.
+Without it, commands that ask SEC stop with a message and send nothing.
 
 Every company:
 
@@ -235,7 +235,9 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 
 `scripts/run_weekly_scan.py` was here before the `harbinger` command. It keeps a
 database of every filing in the industries you choose in `config/sic_filters.yaml`,
-with the full text, the press releases and the decision.
+with the full text and the decision. For the surfaced filings it also stores the press
+releases, up to three for each. A press release that could not be fetched is not fetched
+again.
 
 Install what the scripts need, and print the plan for a week:
 
@@ -284,8 +286,9 @@ the week again.
 A scan is stored as `failed` when it starts, and the status changes when it gets to the
 end. So Ctrl-C or a power cut never looks like a week without deals. There is no
 company-size filter unless you ask for one with `--max-market-cap-mm`. A filing held back
-by such a limit is decided again when you scan its week again. This version of the
-script has been tested offline and has not been run against the live EDGAR yet.
+by such a limit is decided again when you scan its week again. The company sizes come from
+Yahoo Finance, through yfinance. This version of the script has been tested offline and has
+not been run against the live EDGAR yet.
 
 `data/funnel_log.db` is the record of the earlier scans: 260 filings from twelve weeks
 (2026-W21 to W32), with the decisions of that time. The older rules gave each filing
