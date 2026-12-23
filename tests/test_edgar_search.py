@@ -130,26 +130,64 @@ def no_connection(request, start):
     raise httpx2.ConnectError("no route to host")
 
 
-def empty_despite_total(request, start):
-    return httpx2.Response(200, json={"hits": {"total": {"value": 12}, "hits": []}})
-
-
-def second_page_is_empty(request, start):
-    hits = [{"_source": {"adsh": accession(n), "items": ["1.01"]}} for n in range(100)] if start == 0 else []
-    return httpx2.Response(200, json={"hits": {"total": {"value": 150}, "hits": hits}})
-
-
-def second_page_fails(request, start):
-    return second_page_is_empty(request, start) if start == 0 else httpx2.Response(500)
-
-
-@pytest.mark.parametrize("outage", [
-    error_in_json, no_connection, empty_despite_total, second_page_is_empty, second_page_fails,
-])
-def test_a_search_outage_is_an_error(sec, outage):
-    sec.answer = lambda request: outage(request, int(request.url.params.get("from", 0)))
-    with pytest.raises(EdgarSearchError):
+@pytest.mark.parametrize("outage, reason", [(error_in_json, "Internal server error"), (no_connection, "no route to host")])
+def test_a_search_outage_is_an_error(sec, outage, reason):
+    sec.answer = lambda request: outage(request, 0)
+    with pytest.raises(EdgarSearchError, match=reason):
         find_agreements(*WEEK)
+
+
+def answer_pages(sec, page):
+    """Answer the search with page(start, number of the sweep), which gives a total and filing numbers."""
+    for n in range(300):
+        sec.add_filing(accession(n))
+    hits, sweeps = sec.hits, []
+
+    def answer(request):
+        if request.url.host != "efts.sec.gov":
+            return sec.normal_answer(request)
+        start = int(request.url.params.get("from", 0))
+        if start == 0:
+            sweeps.append(start)
+        total, numbers = page(start, len(sweeps))
+        return httpx2.Response(200, json={"hits": {"total": {"value": total}, "hits": [hits[n] for n in numbers]}})
+    sec.answer = answer
+    return sweeps
+
+
+@pytest.mark.parametrize("page, total, given", [
+    (lambda start, sweep: (12, []), 12, 0),
+    (lambda start, sweep: (150, range(100) if start == 0 else []), 150, 100),
+    (lambda start, sweep: (150, range(100 if start == 0 else 50)), 150, 100),
+    (lambda start, sweep: (250 if start == 0 else 200, range(start, min(start + 100, 200))), 250, 200),
+    (lambda start, sweep: (150, range(100)) if start == 0 else (0, []), 150, 100),
+], ids=["no results", "page 2 is empty", "page 2 repeats page 1", "the total shrinks", "the total becomes 0"])
+def test_missing_results_are_an_error_that_names_both_numbers(sec, page, total, given):
+    sweeps = answer_pages(sec, page)
+    with pytest.raises(EdgarSearchError, match=f"reported {total} search results but gave only {given} different"):
+        find_agreements(*WEEK)
+    assert len(sweeps) == 3
+
+
+def test_a_later_page_that_fails_is_an_error(sec):
+    answer_pages(sec, lambda start, sweep: (150, range(100)))
+    pages = sec.answer
+    sec.answer = lambda request: httpx2.Response(500) if "from" in request.url.params else pages(request)
+    with pytest.raises(EdgarSearchError, match="HTTP 500"):
+        find_agreements(*WEEK)
+
+
+def test_results_that_change_places_between_two_pages_are_found_by_reading_again(sec):
+    # In the first round, filings 90 to 99 move to page 2 after page 1 was read, and 100 to 109 are never seen.
+    sweeps = answer_pages(sec, lambda start, sweep: (
+        150, range(100) if start == 0 else [*range(90, 100), *range(110, 150)] if sweep == 1 else range(100, 150)))
+    result = find_agreements(*WEEK, limit=1)
+    assert (result.filings_found, len(sweeps)) == (150, 2)
+
+
+def test_a_filing_that_arrives_during_the_search_is_included(sec):
+    answer_pages(sec, lambda start, sweep: (150, range(100)) if start == 0 else (151, range(100, 151)))
+    assert find_agreements(*WEEK, limit=1).filings_found == 151
 
 
 NOTHING = {"total": {"value": 0, "relation": "eq"}, "hits": []}

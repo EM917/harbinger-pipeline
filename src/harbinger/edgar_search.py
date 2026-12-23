@@ -29,6 +29,7 @@ ITEM = "1.01"
 ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
 SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
 RESULT_WINDOW = 10_000  # EDGAR does not list more search results than this
+SWEEPS = 3  # how often all pages are read before missing results are an error
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ def _get(url: str, params: dict | None = None):
 class _Hit:
     """One document in the search results."""
     accession: str
+    document: str
     cik: str
     company: str
     form: str
@@ -73,12 +75,12 @@ def _hit(result: dict) -> _Hit:
     try:
         source = result["_source"]
         accession = re.sub(r"(\d{10})(\d{2})(\d{6})", r"\1-\2-\3", source["adsh"].replace("-", ""))
-        if not ACCESSION.fullmatch(accession) or not source["form"]:
-            raise ValueError("no accession number or no form")
+        if not (ACCESSION.fullmatch(accession) and result["_id"] and source["form"]):
+            raise ValueError("no accession number, document or form")
         cik = str(int(source["ciks"][0]))
         name = (source.get("display_names") or [f"CIK {cik}"])[0]
         return _Hit(
-            accession, cik, form=source["form"], filed=date.fromisoformat(source["file_date"]).isoformat(),
+            accession, result["_id"], cik, form=source["form"], filed=date.fromisoformat(source["file_date"]).isoformat(),
             company=re.sub(r"\s{2,}\([^)]*\)", "", name).strip(),  # EDGAR adds "  (TICKER)  (CIK 0001282631)"
             items=tuple(source.get("items") or ()),
         )
@@ -114,15 +116,27 @@ def _page(params: dict) -> tuple[int, list[_Hit]]:
 
 
 def _search(**params: str) -> list[_Hit]:
-    """All 8-K results of a full-text search, from every page."""
+    """All 8-K results of a full-text search, from every page.
+
+    EDGAR can stop early, repeat a page or change the order between two pages. So this
+    counts different documents, against the largest total that EDGAR reported. If some are
+    missing, it reads the pages again, because another order can bring them up.
+    """
     params["forms"] = "8-K"
-    total, results = _page(params)
-    while len(results) < total:
-        total, more = _page({**params, "from": len(results)})
-        if not more:
-            raise EdgarSearchError(f"EDGAR reported {total} search results but gave only {len(results)}")
-        results += more
-    return results
+    found: dict[tuple[str, str], _Hit] = {}
+    total = 0
+    for _ in range(SWEEPS):
+        start = 0
+        while start == 0 or start < total:
+            page_total, page = _page({**params, "from": start} if start else params)
+            total = max(total, page_total)
+            found |= {(hit.accession, hit.document): hit for hit in page}
+            start += len(page)
+            if not page:
+                break
+        if len(found) >= total:
+            return list(found.values())
+    raise EdgarSearchError(f"EDGAR reported {total} search results but gave only {len(found)} different ones")
 
 
 def _cik(ticker: str) -> str:
