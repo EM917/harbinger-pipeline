@@ -119,7 +119,9 @@ _SHARES_OR_COMPANY = "|".join((
     r" shares\b", r"(?-i:Shares)\b", r"shares of\b", "share capital", "(?:common|preferred|capital) stock",
     "(?:equity|membership|partnership|liability company) interest", "(?:common|preferred|membership|partnership) units",
     "(?:promissory|convertible|senior|secured) note", r"(?-i:Notes|Warrants?)\b", "warrants? to purchase",
-    r"investors?\b(?! (?:relations|are|should))", "registration rights", "rights agent",
+    # Not "99.1 Investor Presentation" in the list of exhibits, and not "a conference call for investors".
+    r"(?<!call\sfor\s)(?<!call\swith\s)investors?\b(?! (?:relations|presentation|conference|call|day|website|are|should))",
+    "registration rights", "rights agent",
     r"(?-i:(?:Capital|Fund|Investments?),? (?:LLC|L\.?P|Ltd))",  # an investment firm on the other side
     r"(?:certain|all)\s+(?:of\s+(?:the|its)\s+)?(?:[\w-]+\s+){0,3}assets",
     # "To sell its training business", but not "to purchase the gas for its business".

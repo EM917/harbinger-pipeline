@@ -139,8 +139,9 @@ The list for the first three rows of the table:
   preferred, membership or partnership units
 - promissory, convertible, senior or secured notes; warrants to purchase; "Notes",
   "Warrant" or "Warrants" with a capital letter
-- investors (but not "Investor Relations" or "investors should"), registration rights,
-  rights agent
+- investors, registration rights, rights agent. Not "Investor" in front of Relations,
+  Presentation, Conference, Call, Day or Website, not a "call for investors" or "call with
+  investors", and not "investors are" or "investors should"
 - an investment firm, such as "Example Capital, LLC" or "Example Fund, L.P."
 - "certain" or "all" of the assets
 - to acquire, buy, purchase or sell the (or its) business or subsidiary, or the sale of it.

@@ -517,6 +517,17 @@ def test_each_sign_of_a_share_sale_or_company_purchase(sign):
     assert not result.surfaced
 
 
+@pytest.mark.parametrize("words", [
+    "99.1 Investor Presentation, dated October 6, 2026", "It will be shown at the Investor Conference on October 8, 2026.",
+    "The Company will hold an investor call on October 8, 2026.", "It will be shown at the Investor Day.",
+    "It is on the investor website.", "The Company will hold a conference call for investors on October 8, 2026.",
+    "The Company will hold a call with investors on October 8, 2026.", "Contact: Investor Relations",
+])
+def test_words_for_investors_are_no_sign_of_a_share_sale(words):
+    result = triage(f"Item 1.01 The Company entered into a Subscription Agreement with Example Cloud for its software. {words}")
+    assert (result.surfaced, result.reason) == (True, "no_tag")
+
+
 @pytest.mark.parametrize("word", ["for", "from", "in", "of", "through", "to", "with"])
 def test_goods_sold_for_a_business_are_not_the_sale_of_the_business(word):
     text = f"The Company signed a Purchase and Sale Agreement. It will sell the pumps {word} its business."
