@@ -13,7 +13,7 @@ CREATE TABLE raw_hits (
     company_name TEXT NOT NULL,
     filing_type TEXT NOT NULL,         -- '8-K' / '8-K/A'
     filed_date TEXT NOT NULL,
-    items TEXT NOT NULL,               -- JSON array of item codes
+    items TEXT NOT NULL,               -- JSON array of item codes. '[]' if EDGAR gave none
     sic_code TEXT,
     market_cap_millions REAL,          -- NULL unless the scan used --max-market-cap-mm
     body_excerpt TEXT,                 -- opening of the item section, for display only

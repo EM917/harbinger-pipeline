@@ -25,7 +25,9 @@ What the runner promises:
 - There is no market-cap limit unless --max-market-cap-mm is given. With a limit,
   a filing whose market cap is unknown is still surfaced.
 
-Search uses the phrase "Item 1.01" and then checks each filing's own item list.
+Search uses the phrase "Item 1.01" and then checks each filing's own item list. A
+hit without an item list is kept and read. A hit without a SIC code belongs to no
+watched industry; the week's notes say how many there were (no_sic).
 EDGAR's items= parameter returned stale answers in May 2026; the details are in
 edgar_monitor.py.
 
@@ -599,8 +601,10 @@ def main() -> int:
 
     # ---- Phase 2: SIC filter (client-side, pre-storage; see 'wrong_sic' reconcile note) ----
     sic_matched_hits, sic_unmatched_n = filter_by_sic([v["hit"] for v in merged.values()], sic_set)
-    matched_adsh = {h["_source"]["adsh"] for h in sic_matched_hits if h.get("_source", {}).get("adsh")}
-    log.info(f"SIC filter: {len(matched_adsh)} matched, {sic_unmatched_n} filtered out (counted only, not stored)")
+    matched_adsh = {h["_source"]["adsh"] for h in sic_matched_hits}
+    no_sic = sum(not v["hit"]["_source"].get("sics") for v in merged.values())
+    log.info(f"SIC filter: {len(matched_adsh)} matched, {sic_unmatched_n} filtered out (counted only, not stored), "
+             f"{no_sic} of them because EDGAR gave no SIC code")
 
     # ---- Phase 3: fetch, tag and store each filing ----
     counters = {
@@ -728,7 +732,7 @@ def main() -> int:
                 """,
                 (
                     scan_week, scan_date, adsh, cik, ticker, company,
-                    filing_type, src.get("file_date", ""), json.dumps(src.get("items", [])),
+                    filing_type, src.get("file_date") or "", json.dumps(src.get("items") or []),
                     sics[0] if sics else None, cap_mm,
                     excerpt, body, exhibit_99_text,
                     fetch_status, fetch_error,
@@ -779,7 +783,7 @@ def main() -> int:
     duration = round(time.time() - t0, 1)
     note_line = (
         f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}] "
-        f"raw={raw_count_run} preparse_matched={len(matched_adsh)} "
+        f"raw={raw_count_run} preparse_matched={len(matched_adsh)} no_sic={no_sic} "
         f"inserted={counters['inserted']} skipped_existing={counters['skipped_existing']} "
         f"meta_unparseable={counters['meta_unparseable']}(new={counters['unparseable_new']}) "
         f"fetch_failed={counters['fetch_failed']} recovered_triage={counters['recovered_triage']} "

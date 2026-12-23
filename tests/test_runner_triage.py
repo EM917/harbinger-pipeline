@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 import run_weekly_scan
 from conftest import Response
 
@@ -55,3 +57,23 @@ def test_market_cap_limit_is_applied_only_on_request(edgar, scan, monkeypatch):
     assert rows(db_path, "SELECT is_candidate, rejection_label, cap_resolved FROM triage_decisions") == [
         (0, "over_market_cap", 1)]
     assert rows(db_path, "SELECT triaged_count, cap_match_count FROM weekly_scans") == [(1, 0)]
+
+
+@pytest.mark.parametrize("items", [None, []])
+def test_a_hit_without_an_item_list_is_read(edgar, scan, items):
+    edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.", items=items or ())
+    edgar.filings[SUPPLY_AND_LOAN][0]["items"] = items
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT items, is_candidate FROM raw_hits JOIN triage_decisions USING (accession_number)") == [
+        ("[]", 1)]
+
+
+@pytest.mark.parametrize("sics", [None, []])
+def test_hits_without_a_sic_code_are_counted_in_the_notes(edgar, scan, sics):
+    edgar.add_filing(LOAN, HEADER, sics=sics)
+    edgar.add_filing(UNREADABLE, HEADER, sics=["9999"])
+    _, db_path = scan("--week", WEEK)
+    [(status, notes, stored)] = rows(
+        db_path, "SELECT scan_status, notes, (SELECT COUNT(*) FROM raw_hits) FROM weekly_scans")
+    assert (status, stored) == ("success", 0)
+    assert " no_sic=1 " in notes

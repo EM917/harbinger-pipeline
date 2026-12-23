@@ -451,7 +451,9 @@ def fetch_item_hits(
     EDGAR-side caching bug; see module docstring. Post-filters response
     to keep only hits where the requested item is present in
     `_source.items` (eliminates phrase-match false positives where 8-K
-    body text mentions "Item N.NN" referring to prior filings).
+    body text mentions "Item N.NN" referring to prior filings). A hit
+    without an item list is kept: its items are unknown, so a person has
+    to see the filing.
     """
     params = {
         "q": f'"Item {item}"',
@@ -461,12 +463,15 @@ def fetch_item_hits(
         "enddt": end_date,
     }
     raw_hits, cap_hit = fetch_paginated_hits(params, session, log)
-    # Post-filter: keep hits where item ∈ _source.items
+    # Post-filter: keep hits where item ∈ _source.items, or where the list is missing
     items_filtered: list[dict] = []
     false_positives = 0
+    unknown_items = 0
     for hit in raw_hits:
-        hit_items = hit.get("_source", {}).get("items", [])
-        if item in hit_items:
+        hit_items = hit["_source"].get("items")
+        if not hit_items:
+            unknown_items += 1
+        if not hit_items or item in hit_items:
             items_filtered.append(hit)
         else:
             false_positives += 1
@@ -489,7 +494,7 @@ def fetch_item_hits(
         deduped.append(hit)
     log.info(
         f"  post-filter on _source.items: kept {len(items_filtered)} / {len(raw_hits)} "
-        f"({false_positives} phrase-match false positives discarded); "
+        f"({false_positives} phrase-match false positives discarded, {unknown_items} kept without an item list); "
         f"dedup by adsh: kept {len(deduped)} / {len(items_filtered)} "
         f"({dup_count} duplicate-accession entries discarded)"
     )
@@ -501,7 +506,9 @@ def fetch_item_hits(
 # ---------------------------------------------------------------------------
 
 def filter_by_sic(hits: list[dict], sic_set: set[str]) -> tuple[list[dict], int]:
-    """Split hits into (matched, unmatched_count) based on _source.sics ∩ sic_set."""
+    """Split hits into (matched, unmatched_count) based on _source.sics ∩ sic_set.
+
+    A hit without a SIC code is in no watched industry, so it counts as unmatched."""
     matched: list[dict] = []
     unmatched = 0
     for hit in hits:
