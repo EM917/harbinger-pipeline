@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import shutil
 import sqlite3
 import sys
@@ -14,6 +16,7 @@ import run_weekly_scan
 from conftest import Response, search_answer
 from harbinger.cli import main as harbinger
 
+README = run_weekly_scan.REPO_ROOT / "README.md"
 WEEK = "2026-W40"  # Monday 2026-09-28 to Sunday 2026-10-04
 MONDAY, WEDNESDAY, THURSDAY, FRIDAY, SUNDAY = "2026-09-28", "2026-09-30", "2026-10-01", "2026-10-02", "2026-10-04"
 HEADER = "Item 1.01 Entry into a Material Definitive Agreement. The Company entered into a "
@@ -380,10 +383,11 @@ def test_a_filing_that_a_person_decided_on_counts_as_read(three_filings, scan, c
     _, db_path = scan("--week", WEEK)
     assert "the text of 2 filings" in capsys.readouterr().out
 
+    [command] = re.findall(r'sqlite3 data/scans.db "(.*?)"', README.read_text(encoding="utf-8"), re.DOTALL)
+
     def decide(accession):
         with sqlite3.connect(db_path) as conn:
-            conn.execute("UPDATE triage_decisions SET is_candidate = 1, manual_override = 1, "
-                         "override_reason = 'read on sec.gov' WHERE accession_number = ?", (accession,))
+            conn.execute(command.replace("0000000000-26-000000", accession))
         scan("--week", WEEK, "--allow-rescan")
 
     decide(FIRST)
@@ -392,6 +396,13 @@ def test_a_filing_that_a_person_decided_on_counts_as_read(three_filings, scan, c
     decide(SECOND)
     assert status(db_path) == "success"
     assert "missing" not in capsys.readouterr().out
+    assert harbinger(["export", str(db_path)]) == 0
+    decisions = {r["accession"]: r["logged_decision"] for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert decisions == {
+        FIRST: {"surfaced": True, "label": None, "method": "manual"},
+        SECOND: {"surfaced": True, "label": None, "method": "manual"},
+        THIRD: {"surfaced": True, "label": None, "method": run_weekly_scan.TRIAGE_METHOD},
+    }
 
 
 def test_a_hit_without_a_ticker_makes_the_week_partial_until_it_has_one(edgar, scan, capsys):

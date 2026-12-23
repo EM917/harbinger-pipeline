@@ -63,9 +63,10 @@ another limit or none.
 
 Some texts can never be fetched, for example when the main document is not HTML. Read
 such a filing on sec.gov and store your decision in triage_decisions, with
-manual_override = 1. A filing with that mark counts as read. A scan does not fetch or
-change it again, also when its text is missing. The week's status is worked out again
-by the next run, so start one with --allow-rescan.
+manual_override = 1 and triage_method = 'manual'; README.md has the command. A filing
+with that mark counts as read. A scan does not fetch or change it again, also when its
+text is missing. The week's status is worked out again by the next run, so start one
+with --allow-rescan.
 
 Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
 2 the request has to change and nothing was sent, 130 stopped with Ctrl-C. Exit 2 also
@@ -295,7 +296,7 @@ def week_status(conn: sqlite3.Connection, scan_week: str) -> tuple[str, list[str
     ) if days]
     if unread:
         gaps.append(f"the text of {unread} filings; run the week again with --allow-rescan to fetch it. If that does "
-                    "not help, read them on sec.gov and set manual_override = 1 in triage_decisions before the next run")
+                    "not help, read them on sec.gov and store your decision before the next run. README.md has the command")
     if unparseable:
         gaps.append(f"the ticker or CIK of {unparseable} hits; look them up in meta_unparseable_hits")
     return "failed" if failed else "partial" if gaps else "success", gaps

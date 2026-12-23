@@ -272,8 +272,10 @@ counts the filing as read:
 
 ```
 sqlite3 data/scans.db "UPDATE triage_decisions SET is_candidate = 1, manual_override = 1,
-  override_reason = 'read on sec.gov' WHERE accession_number = '0000000000-26-000000'"
+  triage_method = 'manual', override_reason = 'read on sec.gov' WHERE accession_number = '0000000000-26-000000'"
 ```
+
+The export then has your decision in `logged_decision`, with the method `manual`.
 
 A result without a ticker is kept in the table `meta_unparseable_hits`. You cannot mark it
 as read, so its week stays `partial` until EDGAR lists the filing with a ticker and you scan

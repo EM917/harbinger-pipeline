@@ -32,7 +32,8 @@ CREATE TABLE triage_decisions (
     accession_number TEXT NOT NULL REFERENCES raw_hits(accession_number),
     rejection_label TEXT,              -- NULL if surfaced; else 'noise_only' or 'over_market_cap'
     is_candidate BOOLEAN NOT NULL,     -- 1 if surfaced for a person to read
-    triage_method TEXT NOT NULL,       -- version of the rules that decided, e.g. 'agreement_tags_v2'
+    triage_method TEXT NOT NULL,       -- version of the rules that decided, e.g. 'agreement_tags_v2', or
+                                       -- 'manual' if a person did (the command is in README.md)
     triage_evidence TEXT,              -- the reason and the tags, in words
     manual_override BOOLEAN DEFAULT 0, -- 1 only when a person made the decision. A scan never replaces it, and
                                        -- the filing counts as read even if its text could not be fetched
