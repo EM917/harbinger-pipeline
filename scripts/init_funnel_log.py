@@ -27,16 +27,22 @@ DEFAULT_DB_PATH = REPO_ROOT / "data" / "scans.db"
 
 
 def create_database(db_path: Path) -> None:
-    """Create db_path with the current schema. Raises FileExistsError if it exists."""
+    """Create db_path with the current schema. Raises FileExistsError if it exists.
+
+    The file gets its name when it is complete, so a run that is stopped in here does not
+    leave a database without tables, which the next run would refuse."""
     if db_path.exists():
         raise FileExistsError(f"database already exists at {db_path}; refusing to overwrite")
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    unfinished = db_path.with_name(f"_tmp_{db_path.name}")
+    unfinished.unlink(missing_ok=True)
+    conn = sqlite3.connect(str(unfinished))
     try:
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.commit()
     finally:
         conn.close()
+    unfinished.rename(db_path)
 
 
 def is_scan_database(db_path: Path) -> bool:

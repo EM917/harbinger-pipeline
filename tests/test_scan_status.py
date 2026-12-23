@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+import init_funnel_log
 import run_weekly_scan
 from conftest import Response, search_answer
 from harbinger.cli import main as harbinger
@@ -102,6 +103,19 @@ def test_an_interrupted_rescan_does_not_keep_the_old_success(three_filings, scan
     three_filings.search = interrupted
     assert scan("--week", WEEK, "--allow-rescan")[0] == 130
     assert status(db_path) == "failed"
+
+
+def test_a_run_that_was_stopped_while_it_made_the_database_can_be_repeated(edgar, scan, tmp_path, monkeypatch):
+    schema = init_funnel_log.SCHEMA_PATH
+    half = tmp_path / "half.sql"
+    half.write_text(schema.read_text().partition("CREATE TABLE scan_runs")[0] + "stopped here;")
+    monkeypatch.setattr(init_funnel_log, "SCHEMA_PATH", half)
+    with pytest.raises(sqlite3.OperationalError):
+        scan("--week", WEEK)
+    monkeypatch.setattr(init_funnel_log, "SCHEMA_PATH", schema)
+    code, db_path = scan("--week", WEEK)
+    assert (code, status(db_path)) == (0, "success")
+    assert {p.name for p in tmp_path.iterdir()} == {"half.sql", "logs", "scan.db"}
 
 
 def test_a_power_cut_in_the_middle_of_a_write_does_not_block_the_next_run(edgar, scan, tmp_path):
