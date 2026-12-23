@@ -239,6 +239,10 @@ sqlite3 data/scans.db "UPDATE triage_decisions SET is_candidate = 1, manual_over
   override_reason = 'read on sec.gov' WHERE accession_number = '0000000000-26-000000'"
 ```
 
+A result without a ticker is kept in the table `meta_unparseable_hits`. You cannot mark it
+as read, so its week stays `partial` until EDGAR lists the filing with a ticker and you scan
+the week again.
+
 A scan is stored as `failed` when it starts, and the status changes when it gets to the
 end. So Ctrl-C or a power cut never looks like a week without deals. There is no
 company-size filter unless you ask for one with `--max-market-cap-mm`. This version of the
