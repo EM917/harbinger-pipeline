@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -141,6 +142,20 @@ def test_wording(text, tag, phrase):
 ])
 def test_lookalikes(text, tags):
     assert set(phrases(text)) == tags
+
+
+# ---- time ----
+
+@pytest.mark.parametrize("start, repeated", [
+    ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"),
+    ("", "Equity Distribution Agreement (the “Distribution Agreement” "), ("the", " "), ("", "“"),
+    ("", "exchange agreement "), ("purchase and sale agreement all", "-"), ("purchase and sale agreement all ", "a"),
+])
+def test_a_long_run_of_the_same_words_takes_no_longer_than_other_text(start, repeated):
+    # Each takes well under a second. A pattern that tries every split of the run would take minutes.
+    began = time.perf_counter()
+    find_tags(start + repeated * (100_000 // len(repeated)))
+    assert time.perf_counter() - began < 20
 
 
 def test_rules_md_names_every_tag():

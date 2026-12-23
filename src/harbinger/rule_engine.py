@@ -47,10 +47,14 @@ _NAME_WORDS = (
 )
 
 
+def _compile(patterns: list[str]) -> re.Pattern[str]:
+    return re.compile(f"{_START}(?:{'|'.join(patterns)})", re.DOTALL)
+
+
 def _phrases(*phrases: str) -> list[str]:
     """Any letter case, any dash or space between words, singular or plural.
     A look-behind needs a fixed width, so its spaces are written as \\s."""
-    return [f"{_START}(?i:{p.replace(' ', _GAP)}s?)" for p in phrases]
+    return [f"(?i:{p.replace(' ', _GAP)}s?)" for p in phrases]
 
 
 def _agreements(*kinds: str) -> list[str]:
@@ -62,9 +66,9 @@ def _agreements(*kinds: str) -> list[str]:
     for kind in kinds:
         kind = kind.replace(" ", _GAP)
         out += [
-            f"{_START}(?i:{kind}){_GAP}{end}",
-            rf"{_START}(?=[A-Z])(?i:{kind}){joined}(?:[A-Z][\w&-]*(?:{joined}|\s+)){{1,5}}?{end}",
-            rf"{_START}(?i:{kind}){joined}(?:(?i:{_NAME_WORDS})(?:{joined}|\s+)){{1,3}}?{end}",
+            f"(?i:{kind}){_GAP}{end}",
+            rf"(?=[A-Z])(?i:{kind}){joined}(?:[A-Z][\w&-]*(?:{joined}|\s+)){{1,5}}?{end}",
+            rf"(?i:{kind}){joined}(?:(?i:{_NAME_WORDS})(?:{joined}|\s+)){{1,3}}?{end}",
         ]
     return out
 
@@ -137,7 +141,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         "warrant inducement", "warrant exercise agreement",
     )),
 }
-_COMPILED = {tag: re.compile("|".join(patterns), re.DOTALL) for tag, (_, patterns) in _TAGS.items()}
+_COMPILED = {tag: _compile(patterns) for tag, (_, patterns) in _TAGS.items()}
 
 COMMERCIAL_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == COMMERCIAL)
 NOISE_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == NOISE)
@@ -159,7 +163,7 @@ _LOOKALIKES = {
 def _hide_lookalikes(tag: str, body_text: str) -> str:
     """Blank out the tag's look-alike names, keeping every other character in place."""
     for full_name, short_name in _LOOKALIKES.get(tag, ()):
-        [full], [short] = _phrases(full_name), _phrases(short_name)
+        full, short = (f"{_START}{name}" for name in _phrases(full_name, short_name))
         defines_short = re.search(rf"{full}.{{0,300}}?[\u201c\"]{short}[\u201d\"]", body_text, re.DOTALL)
         names = f"{full}|{short}" if defines_short else full
         body_text = re.sub(names, lambda m: " " * len(m.group()), body_text, flags=re.DOTALL)
