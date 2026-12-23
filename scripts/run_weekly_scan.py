@@ -183,9 +183,9 @@ from edgar_monitor import (  # noqa: E402
     parse_display_name,
 )
 from fetch_market_cap import _load_cache, _save_cache, get_market_cap_mm  # noqa: E402
+from init_funnel_log import DEFAULT_DB_PATH, create_database  # noqa: E402
 from rule_engine import classify  # noqa: E402
 
-DEFAULT_DB = REPO_ROOT / "data" / "funnel_log.db"
 DEFAULT_CACHE = REPO_ROOT / "data" / "market_cap_cache.json"
 DEFAULT_CONFIG = "config/sic_filters.yaml"
 
@@ -503,7 +503,8 @@ def main() -> int:
                     help="Comma-separated SIC codes. Default: config.default_sic_codes.")
     ap.add_argument("--config", default=DEFAULT_CONFIG,
                     help=f"Path to SIC/Item config YAML (default: {DEFAULT_CONFIG}).")
-    ap.add_argument("--db-path", default=str(DEFAULT_DB))
+    ap.add_argument("--db-path", default=str(DEFAULT_DB_PATH),
+                    help=f"SQLite file for the results; created if missing (default: {DEFAULT_DB_PATH}).")
     ap.add_argument("--cache-path", default=str(DEFAULT_CACHE),
                     help="Market-cap cache JSON (gitignored).")
     ap.add_argument("--refresh-caps", action="store_true",
@@ -559,29 +560,19 @@ def main() -> int:
           f"max {EXHIBIT_99_MAX_DOCS} docs) -> raw_hits.exhibit_99_text; no-EX-99/failure keeps NULL + "
           f"notes record, NEVER alters triage (TASKBOARD B3)")
     if db_path.exists():
-        conn = sqlite3.connect(str(db_path))
+        conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
         row = conn.execute(
             "SELECT scan_date, raw_count, candidate_count, sic_match_count FROM weekly_scans WHERE scan_week = ?",
             (scan_week,),
         ).fetchone()
-        has_unpar_tbl = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta_unparseable_hits'"
-        ).fetchone() is not None
-        unpar_wk = conn.execute(
-            "SELECT COUNT(*) FROM meta_unparseable_hits WHERE scan_week = ?", (scan_week,)
-        ).fetchone()[0] if has_unpar_tbl else None
         conn.close()
         if row:
             print(f"weekly_scans: row EXISTS for {scan_week} (scan_date={row[0]}, raw={row[1]}, "
                   f"sic_match={row[3]}, candidates={row[2]}) -> requires --allow-rescan")
         else:
             print(f"weekly_scans: no row for {scan_week} (fresh scan)")
-        if not has_unpar_tbl:
-            print(f"meta_unparseable_hits: MISSING -> run scripts/migrate_b6_meta_unparseable.py before --execute")
-        else:
-            print(f"meta_unparseable_hits: present; {unpar_wk} row(s) already recorded for {scan_week}")
     else:
-        print(f"WARNING: db not found at {_rel(db_path)} (run scripts/init_funnel_log.py + migrations first)")
+        print("weekly_scans: the database does not exist yet; --execute creates it")
     print("=" * 72)
 
     if not args.execute:
@@ -602,20 +593,10 @@ def main() -> int:
     log.info(f"scan_week={scan_week} range={start_date}..{end_date} items={items} sic_n={len(sic_set)}")
 
     if not db_path.exists():
-        log.error(f"db not found: {db_path} — run scripts/init_funnel_log.py + migrate scripts first")
-        return 1
+        create_database(db_path)
+        log.info(f"created {db_path}")
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA foreign_keys = ON;")
-    tri_cols = {r[1] for r in conn.execute("PRAGMA table_info(triage_decisions)").fetchall()}
-    if "cap_resolved" not in tri_cols:
-        log.error("triage_decisions.cap_resolved missing — run scripts/migrate_tier62_cap_resolved.py first")
-        conn.close()
-        return 1
-    db_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-    if "meta_unparseable_hits" not in db_tables:
-        log.error("meta_unparseable_hits table missing — run scripts/migrate_b6_meta_unparseable.py first (TASKBOARD B6)")
-        conn.close()
-        return 1
 
     existing_week = conn.execute(
         "SELECT raw_count, notes FROM weekly_scans WHERE scan_week = ?", (scan_week,)

@@ -32,7 +32,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DB = REPO_ROOT / "data" / "funnel_log.db"
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+from init_funnel_log import DEFAULT_DB_PATH  # noqa: E402
+
 DEFAULT_CACHE = REPO_ROOT / "data" / "market_cap_cache.json"
 
 
@@ -104,7 +107,7 @@ def main() -> int:
         pass
 
     ap = argparse.ArgumentParser(description="Fetch market caps via yfinance (cap-band filter).")
-    ap.add_argument("--db-path", default=str(DEFAULT_DB))
+    ap.add_argument("--db-path", default=str(DEFAULT_DB_PATH))
     ap.add_argument("--cache-path", default=str(DEFAULT_CACHE))
     ap.add_argument("--from-db", action="store_true",
                     help="Fetch caps for every distinct ticker in raw_hits and write them back.")

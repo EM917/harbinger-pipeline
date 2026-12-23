@@ -72,9 +72,8 @@ python scripts/run_weekly_scan.py --help
 ```
 
 The tests run offline against the committed fixtures and triage log.
-`scripts/init_funnel_log.py` creates a fresh log from the schema; it refuses
-to overwrite an existing database, so pass `--db-path` to start a new one
-alongside the committed `data/funnel_log.db`.
+Your own scans go to `data/scans.db`, which is created on the first run and
+is not tracked by git. The committed `data/funnel_log.db` is only read.
 
 SEC asks automated clients to put a name and a contact in the User-Agent.
 Set yours before any command that uses `--execute`:
