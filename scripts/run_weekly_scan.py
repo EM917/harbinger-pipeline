@@ -19,6 +19,7 @@ What the runner promises:
 - The number of different hits is compared with the total that EDGAR reports. If
   hits are still missing after three passes over all pages, the run has failed.
   A search with more than 1000 hits is read up to there, and the week is partial.
+  An answer with hits from other days belongs to another search and is not used.
 - If SEC refuses a request (HTTP 403 or 429, or its page about an "Undeclared
   Automated Tool", also after the retries), the run stops as failed and does not ask
   for the other filings.

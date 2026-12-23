@@ -31,10 +31,10 @@ def transient_message(params):
     return Response(200, json.dumps({"message": "Internal server error"}))
 
 
-def hits(first, last):
+def hits(first, last, **fields):
     """Search hits from an industry that is not watched, so that no filing is read."""
-    return [{"_id": f"{n}:body.htm", "_source": {"adsh": f"x-{n}", "items": ["1.01"], "sics": ["9999"]}}
-            for n in range(first, last)]
+    source = {"items": ["1.01"], "sics": ["9999"], "file_date": "2026-09-28", **fields}
+    return [{"_id": f"{n}:body.htm", "_source": {"adsh": f"x-{n}", **source}} for n in range(first, last)]
 
 
 def empty_despite_total(params):
@@ -94,7 +94,19 @@ def part_of_the_index_failed(params):
 
 
 def hit_without_an_accession(params):
-    return search_answer(2, hits(0, 1) + [{"_id": "y", "_source": {"items": ["1.01"], "sics": ["3674"]}}])
+    return search_answer(2, hits(0, 2, adsh=None))
+
+
+def hits_of_another_week(params):
+    return search_answer(2, hits(0, 1) + hits(1, 2, file_date="2026-09-22"))
+
+
+def hit_without_a_date(params):
+    return search_answer(2, hits(0, 2, file_date=None))
+
+
+def hit_that_is_only_text(params):
+    return search_answer(2, hits(0, 1) + ["0000000001-26-000001"])
 
 
 def refusal_page(params):
@@ -106,7 +118,7 @@ OUTAGES = [
     fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more, later_page_reports_less,
     repeated_hits_in_a_list_of_exactly_1000, over_the_cap_but_the_pages_end_early, total_is_missing,
     total_is_a_plain_number, total_is_not_a_count, total_is_negative, search_timed_out, part_of_the_index_failed,
-    hit_without_an_accession,
+    hit_without_an_accession, hits_of_another_week, hit_without_a_date, hit_that_is_only_text,
 ]
 
 
@@ -132,6 +144,7 @@ def test_an_outage_is_recorded_as_failed(edgar, scan, capsys, outage):
     (fewer_hits_than_reported, "reported 150 hits but gave only 60"),
     (second_page_repeats_the_first, "reported 200 hits but gave only 100"),
     (hit_without_an_accession, "a hit has no accession number"),
+    (hits_of_another_week, "a hit has the date '2026-09-22', but the search was for 2026-09-28..2026-10-04"),
     (lambda params: Response(403), "SEC refused the request (HTTP 403)"),
     (refusal_page, "SEC refused the request (HTTP 200)"),
 ])
@@ -140,6 +153,13 @@ def test_the_reason_is_stored_with_the_run(edgar, scan, outage, message):
     _, db_path = scan("--week", WEEK)
     with sqlite3.connect(db_path) as conn:
         assert message in conn.execute("SELECT error FROM scan_runs").fetchone()[0]
+
+
+@pytest.mark.parametrize("day", ["2026-09-28", "2026-10-04"])
+def test_the_first_and_the_last_day_belong_to_the_week(edgar, scan, day):
+    edgar.search = lambda params: search_answer(1, hits(0, 1, file_date=day))
+    _, db_path = scan("--week", WEEK)
+    assert week_row(db_path) == ("success", 1, 0)
 
 
 def test_every_page_of_the_search_is_read(edgar, scan):
@@ -185,7 +205,8 @@ def test_hits_without_an_id_are_told_apart_by_accession(edgar, scan):
     assert week_row(db_path) == ("success", 3, 0)
 
 
-@pytest.mark.parametrize("unusable", [unavailable, not_a_hit_list, transient_message, search_timed_out])
+@pytest.mark.parametrize("unusable", [unavailable, not_a_hit_list, transient_message, search_timed_out,
+                                      hits_of_another_week])
 def test_an_unusable_answer_is_asked_for_again(edgar, scan, unusable):
     edgar.add_filing(FILING, BODY)
     edgar.search = lambda params: unusable(params) if edgar.search_calls < 3 else edgar.normal_search(params)

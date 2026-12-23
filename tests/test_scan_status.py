@@ -47,7 +47,7 @@ def outage(params):
 
 
 def over_the_cap(params):
-    hits = [{"_id": str(n), "_source": {"adsh": str(n), "items": ["1.01"], "sics": ["9999"]}}
+    hits = [{"_id": str(n), "_source": {"adsh": str(n), "items": ["1.01"], "sics": ["9999"], "file_date": MONDAY}}
             for n in range(params["from"], params["from"] + 100)]
     return search_answer(1500, hits)
 

@@ -31,6 +31,9 @@ caching bug:
   is the filing's authoritative item list). A hit without a usable list
   is kept, because its items are unknown.
 
+  An answer with a hit from other days is refused. If EDGAR gives the answer for
+  another item and the same days, this script cannot notice it.
+
 Timezone: all date math in US/Eastern (EDGAR's timezone). If
 script runs at 23:00 PT, "today" is the next ET date.
 
@@ -361,8 +364,8 @@ def _http_get_with_retries(
     return None  # safety net
 
 
-def _search_answer_problem(data) -> str | None:
-    """Why a search answer cannot be used. None: it is a complete page of hits."""
+def _search_answer_problem(data, start_date: str, end_date: str) -> str | None:
+    """Why a search answer cannot be used. None: it is a complete page of hits from these days."""
     try:
         hits, total = data["hits"]["hits"], data["hits"]["total"]["value"]
         if not isinstance(hits, list):
@@ -371,8 +374,12 @@ def _search_answer_problem(data) -> str | None:
             return f"it has {len(hits)} hits but gives the total as {total!r}"
         if data.get("timed_out") or (data.get("_shards") or {}).get("failed"):
             return "EDGAR says that it searched only a part of its index"
-        if not all((hit.get("_source") or {}).get("adsh") for hit in hits):
+        if not all(hit["_source"].get("adsh") for hit in hits):
             return "a hit has no accession number, so it cannot be stored"
+        for hit in hits:
+            filed = hit["_source"].get("file_date")
+            if not start_date <= str(filed) <= end_date:  # the answer to another question
+                return f"a hit has the date {filed!r}, but the search was for {start_date}..{end_date}"
     except (KeyError, TypeError, AttributeError):
         return "it is not a hit list with a total"
     return None
@@ -388,7 +395,8 @@ def _http_get_json_with_retries(
     """GET a search answer. Raises EdgarSearchError when no usable answer arrived.
 
     EDGAR sometimes answers HTTP 200 with {"message": "..."} or something that is
-    not a hit list at all. Those are retried, never read as "no hits".
+    not a hit list at all. Those are retried, never read as "no hits". So is an answer
+    with hits from other days, because it belongs to another search.
     """
     backoff = 1
     for attempt in range(1, max_attempts + 1):
@@ -400,7 +408,7 @@ def _http_get_json_with_retries(
         if r is not None:
             try:
                 data = r.json()
-                problem = _search_answer_problem(data)
+                problem = _search_answer_problem(data, params["startdt"], params["enddt"])
             except ValueError:
                 problem = "it is not JSON"
             if problem is None:
