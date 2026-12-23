@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-edgar_monitor.py - Tier 4 Lite Component 1.
+edgar_monitor.py - EDGAR search and download, and a markdown digest of the results.
 
 Pulls recent 8-K filings from the EDGAR full-text search API, filters
 hits client-side by SIC code (from `_source.sics` in the response;
@@ -10,8 +10,7 @@ digest of candidate signals to `signals/edgar_{YYYY-MM-DD}.md`.
 API: https://efts.sec.gov/LATEST/search-index
 
 QUERY STRATEGY: `q="Item N.NN"` phrase query + client-side post-filter
-on `_source.items`. This is the spec's "fallback strategy 2", chosen
-over the cleaner `items=N.NN` URL param after discovering an EDGAR-side
+on `_source.items`. Chosen over the cleaner `items=N.NN` URL param after discovering an EDGAR-side
 caching bug:
 
   Bug (verified 2026-05-22 plan-phase, reproducible via system `curl`):
@@ -31,7 +30,7 @@ caching bug:
   requiring the requested item to be present in `_source.items` (which
   is the filing's authoritative item list).
 
-Timezone: all date math in US/Eastern (EDGAR canonical timezone). If
+Timezone: all date math in US/Eastern (EDGAR's timezone). If
 script runs at 23:00 PT, "today" is the next ET date.
 
 CLI:
@@ -42,7 +41,7 @@ CLI:
     python scripts/edgar_monitor.py --start-date 2026-05-15 --end-date 2026-05-22 --execute
     python scripts/edgar_monitor.py --items 1.01,5.02 --sic 3674 --execute
 
-Body excerpt fetching (Component 3, added 2026-05-23): for each matched hit,
+Body excerpt fetching: for each matched hit,
 fetch filing index + primary 8-K body, extract per-Item section text (first-
 match + content-length heuristic for cross-reference disambiguation), truncate
 to config.excerpt_max_chars (default 300; or first sentence boundary in
@@ -55,16 +54,13 @@ Output:
     signals/edgar_{YYYY-MM-DD}.md  (ET date; per-Item markdown digest)
     signals/cache/edgar_monitor_{UTC-timestamp}.log  (run log; gitignored)
 
-Engineering preservations from scripts/fetch_sec_public_data.py (canonical):
+Requests to SEC:
 - a User-Agent with a contact, read from the EDGAR_USER_AGENT environment
   variable (SEC asks automated clients to say who they are)
 - SEC_RATE_LIMIT_SLEEP = 0.15 between paginated calls
 - Accept-Encoding: gzip, deflate
 - sys.stdout.reconfigure(encoding="utf-8", errors="replace") in main()
 - ZoneInfo("America/New_York") for date math (US/Eastern alias)
-- Vanilla `requests` for SEC EDGAR endpoints (no curl_cffi needed for
-  efts.sec.gov; curl_cffi is only used in fetch_sec_public_data.py for
-  IR-page Cloudflare bypass)
 
 Dependencies: requests, pyyaml. On Windows: tzdata (for zoneinfo).
 """
@@ -94,7 +90,7 @@ from harbinger.sec import EdgarSearchError, MissingContactError, edgar_user_agen
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 # ---------------------------------------------------------------------------
-# Constants (preserved from fetch_sec_public_data.py where applicable)
+# Constants
 # ---------------------------------------------------------------------------
 
 EDGAR_FTS_URL = "https://efts.sec.gov/LATEST/search-index"
@@ -182,7 +178,7 @@ def resolve_effective_params(args, config: dict) -> dict:
     else:
         output_path = REPO_ROOT / "signals" / f"edgar_{today_et.isoformat()}.md"
 
-    # Excerpt config (Component 3)
+    # Excerpt config
     if args.with_excerpts is None:
         with_excerpts = bool(config.get("excerpt_fetch_enabled_default", True))
     else:
@@ -203,7 +199,7 @@ def resolve_effective_params(args, config: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Logging (mirrors fetch_sec_public_data.py L106-130 pattern)
+# Logging
 # ---------------------------------------------------------------------------
 
 def setup_logging(log_dir: Path, run_ts_utc_compact: str) -> tuple[logging.Logger, Path]:
@@ -231,7 +227,7 @@ def setup_logging(log_dir: Path, run_ts_utc_compact: str) -> tuple[logging.Logge
 # ---------------------------------------------------------------------------
 
 _CIK_TAIL_RE = re.compile(r"\(CIK\s+(\d+)\)\s*$")
-# Multi-ticker pairing support (Component 1.1 fix): EDGAR display_names
+# Multi-ticker pairing support: EDGAR display_names
 # frequently group common-share + warrant tickers as "(SKIL, SKILW)" or
 # common + multiple warrant tranches. Capture the FIRST (primary common-
 # share) ticker; ignore subsequent comma-separated entries. Single-ticker
@@ -464,7 +460,7 @@ def fetch_item_hits(
             items_filtered.append(hit)
         else:
             false_positives += 1
-    # Dedupe by accession (Component 1.1 fix): EDGAR FTS indexes the same
+    # Dedupe by accession: EDGAR FTS indexes the same
     # accession multiple times when a filing has multiple documents (8-K
     # body + exhibits each get their own `_id` like `{adsh}:{filename}`).
     # All same-adsh entries carry identical _source metadata (items,
@@ -511,7 +507,7 @@ def filter_by_sic(hits: list[dict], sic_set: set[str]) -> tuple[list[dict], int]
 
 
 # ---------------------------------------------------------------------------
-# Body excerpt fetching (Tier 4 Lite Component 3)
+# Body excerpt fetching
 # ---------------------------------------------------------------------------
 
 # Regex for Item N.NN headers. Intentionally LOOSE (no word-boundary `\b`)
@@ -550,7 +546,7 @@ def fetch_filing_index(
         return None, f"index parse failed: {e}"
 
     # Find Document Format Files table: row with Type cell in the 8-K family.
-    # Two-pass strategy per Component 3.1 fix (Week 1 BNZI 8-K/A failure case):
+    # Two passes (the first version missed BNZI's 8-K/A):
     #   Pass 1 (primary): exact "8-K" match. Covers original 8-K filings — verified
     #     across NVTS / ICHR / CRWV plan-phase samples and 16 of 17 working Week 1 cases.
     #   Pass 2 (fallback): any Type starting with "8-K" — covers amendments (8-K/A)
@@ -651,9 +647,8 @@ def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str
 
     Known limitation: if a cross-reference to {item_code} appears BEFORE
     the real Item {item_code} header in the document (rare but possible),
-    first-match heuristic may extract cross-ref context. Detected via
-    spot-check failure in EDGAR_MONITOR_CALIBRATION.md sample comparison;
-    fix on observation.
+    first-match heuristic may extract cross-ref context.
+    tests/test_edgar_monitor_parsers.py shows two real cases.
     """
     if not clean_text:
         return "[empty document body]"
@@ -665,9 +660,7 @@ def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str
         return f"[item {item_code} header not found in body]"
     # Known limitation: if a cross-reference to {item_code} appears
     # BEFORE the real Item {item_code} header in the document (rare
-    # but possible), first-match heuristic may extract cross-ref
-    # context. Detected via spot-check failure in EDGAR_MONITOR_
-    # CALIBRATION.md sample comparison; fix on observation.
+    # but possible), first-match heuristic may extract cross-ref context.
     for candidate in same_code_matches:
         # Section spans from candidate.end() to start of next DIFFERENT-code Item
         section_end = len(clean_text)
@@ -804,7 +797,7 @@ def render_digest(
     total_unique = len(unique_accessions)
 
     # Total unmatched across queries (may double-count multi-item 8-Ks that
-    # are unmatched against SIC; we surface the count as-is per spec).
+    # are unmatched against SIC; we surface the count as-is).
     total_unmatched = sum(per_item_unmatched.values())
 
     lines: list[str] = []
@@ -956,7 +949,6 @@ def main() -> int:
     print(f"SIC codes:    {sorted(params['sic_set'])}")
     print(f"Output path:  {_rel(params['output_path'])}")
     print(f"Pagination:   page_size={PAGINATION_PAGE_SIZE}, safety_cap={PAGINATION_MAX_HITS}")
-    print(f"HTTP client:  vanilla requests (no curl_cffi for efts.sec.gov; matches fetch_sec_public_data.py canonical)")
     print(f"Query:        q=\"Item N.NN\" phrase + post-filter on _source.items (avoids items= URL param caching bug; see docstring)")
     print(f"SIC filter:   client-side from _source.sics (no separate CIK->SIC lookup)")
     print(f"Excerpts:     {'ON' if params['with_excerpts'] else 'OFF'} (max_chars={params['excerpt_max_chars']}; 2 HTTP calls per accession when ON)")
@@ -1013,7 +1005,7 @@ def main() -> int:
         # Politeness sleep between Item queries
         time.sleep(SEC_RATE_LIMIT_SLEEP)
 
-    # Excerpt phase (Component 3) — fetch bodies + extract per-Item sections
+    # Excerpt phase — fetch bodies + extract per-Item sections
     excerpt_map: dict[str, dict[str, str]] = {}
     if params["with_excerpts"]:
         main_log.info("---- Body excerpt phase ----")

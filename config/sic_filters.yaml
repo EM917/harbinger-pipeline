@@ -26,10 +26,8 @@ item_descriptions:
 
 default_lookback_days: 7
 
-# Body excerpt fetching (Tier 4 Lite Component 3): per matched hit, fetch
-# filing index + primary 8-K body, extract per-Item section text, truncate
-# for digest display. Metadata-only digest was insufficient for partnership-
-# reveal triage per 2026-05 calibration (signals/EDGAR_MONITOR_CALIBRATION.md).
+# Body excerpt fetching: per matched hit, fetch filing index + primary 8-K body,
+# extract per-Item section text, truncate for digest display.
 excerpt_max_chars: 300              # truncate at max_chars OR sentence boundary in [150, max_chars]
 excerpt_fetch_enabled_default: true # CLI --no-excerpts opts out for fast metadata-only runs
 

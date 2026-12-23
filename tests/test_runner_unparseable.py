@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-test_runner_unparseable.py - Phase 1A Tier 6.3 hardening (TASKBOARD B6).
+test_runner_unparseable.py - hits without a ticker or CIK are kept.
 
 Proves the meta-unparseable persistence path is correct WITHOUT any network or
 touching the committed db: builds a throwaway db from data/funnel_schema.sql,
 then drives run_weekly_scan.record_unparseable_hit directly.
 
-B6 fixes the silent-drop failure mode: SIC-matched 8-Ks whose FTS metadata cannot
+This guards against a silent drop: SIC-matched 8-Ks whose FTS metadata cannot
 be parsed into a (ticker, CIK) pair used to be dropped (only a weekly_scans.notes
-count survived; the accession was unrecoverable — recurred 3x in the B2 backfill,
-W23/W24/W25). This test asserts:
+count survived; the accession was unrecoverable — it happened in
+W23, W24 and W25). This test asserts:
 
   U1  a fully-unparseable hit is persisted and the accession + all available raw
       metadata (incl. the full FTS _source JSON) are recoverable;
@@ -142,7 +142,7 @@ def run_checks() -> list[str]:
 # ---- pytest entrypoint ----
 def test_meta_unparseable_persistence():
     failures = run_checks()
-    assert not failures, "B6 meta-unparseable failures:\n" + "\n".join(failures)
+    assert not failures, "meta-unparseable failures:\n" + "\n".join(failures)
 
 
 def main() -> int:
@@ -150,7 +150,7 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError):
         pass
-    print("B6 — meta-unparseable persistence (temp db, no network):")
+    print("meta-unparseable persistence (temp db, no network):")
     failures = run_checks()
     if failures:
         print("FAIL:")

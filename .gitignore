@@ -25,10 +25,7 @@ scratch/
 # Claude Code harness — local permissions only, never commit
 .claude/settings.local.json
 
-# EDGAR monitor — run logs + date-stamped weekly digests are disposable/untracked.
-# Only signals/EDGAR_MONITOR_CALIBRATION.md is committed; the edgar_YYYY-MM-DD.md
-# digests regenerate each scan. The `edgar_2*` glob is scoped so it never matches
-# EDGAR_MONITOR_CALIBRATION.md.
+# Run logs of the scans, and the digests of scripts/edgar_monitor.py.
 signals/cache/
 signals/edgar_2*.md
 

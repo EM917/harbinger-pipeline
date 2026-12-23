@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """
-test_runner_exhibit99.py - Phase 1A Tier 6.3 exhibit capture (TASKBOARD B3).
+test_runner_exhibit99.py - finding the press releases (Exhibit 99) of a filing.
 
 Proves the EX-99 locator is TYPE-COLUMN based (not filename-pattern based)
 WITHOUT any network: drives run_weekly_scan.extract_exhibit99_entries on
 synthetic filing-index HTML shaped like the real EDGAR Document Format Files
 table (Seq | Description | Document | Type | Size).
 
-Why type-column matching (R8 lesson): fetch_sec_public_data.py's ALAB-calibrated
-filename EXHIBIT_PATTERNS pulled 0 exhibits for the BLZE 8-K (accession
-0001628280-26-044804 — cases/2026-07-BLZE/inputs/fetch.log: "no exhibits
-matched") because its press release was named 'ex991backblazecoreweavepre.htm':
-words after the exhibit number defeat the `...\\.htm$` filename anchors. The
-index Type cell said 'EX-99.1' all along. This test asserts:
+Why type-column matching: an earlier filename pattern found no exhibit in the
+BLZE 8-K (0001628280-26-044804), because its press release is named
+'ex991backblazecoreweavepre.htm'. The index Type cell says 'EX-99.1'. This test
+asserts:
 
   E1  the exact BLZE-style filename the filename matcher missed IS located via
       the Type column;
@@ -58,9 +56,7 @@ def run_checks() -> list[str]:
     failures: list[str] = []
 
     # --- E1: BLZE-style filename located via Type column ---
-    # 'ex991backblazecoreweavepre.htm' matches NONE of fetch_sec_public_data.py's
-    # EXHIBIT_PATTERNS (letters between the exhibit number and '.htm'); the Type
-    # cell is what identifies it.
+    # The name does not end in the exhibit number; the Type cell identifies it.
     html1 = _index_html([
         ("1", "8-K", '<a href="blze-20260623.htm">blze-20260623.htm</a> iXBRL', "8-K", "123456"),
         ("2", "PRESS RELEASE",

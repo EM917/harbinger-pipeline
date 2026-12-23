@@ -294,9 +294,8 @@ def record_unparseable_hit(
     """Persist a SIC-matched hit whose FTS metadata could not be parsed into a
     (ticker, CIK) pair — so raw_hits (ticker/cik NOT NULL) cannot hold it.
 
-    Pre-B6 these hits were SILENTLY DROPPED: only a weekly_scans.notes count
-    survived and the accession was unrecoverable (recurred 3x in the B2 backfill,
-    W23/W24/W25). This writes the accession + every available raw field, plus the
+    These hits used to be dropped silently: only a weekly_scans.notes count
+    survived (weeks W23, W24 and W25). This writes the accession + every available raw field, plus the
     full FTS _source as JSON, so the hit is fully recoverable. Idempotent by
     accession (INSERT OR IGNORE): overlapping rescan chunks never duplicate rows.
 
@@ -338,13 +337,10 @@ def extract_exhibit99_entries(index_html: bytes | str) -> list[tuple[str, str]]:
     Document Format Files row whose TYPE cell starts with 'EX-99'
     (case-insensitive), in table order.
 
-    TYPE-COLUMN MATCHING: the locator matches the
-    index's Type column, NOT filename patterns. fetch_sec_public_data.py's
-    filename-based EXHIBIT_PATTERNS (ALAB-calibrated) pulled 0 exhibits for the
-    BLZE 8-K (accession 0001628280-26-044804, see that case's inputs/fetch.log)
-    because its press release was named 'ex991backblazecoreweavepre.htm' —
-    words after the exhibit number defeat the `...\\.htm$` filename anchors —
-    while the Type cell said 'EX-99.1' all along. Row shape (>=5 cells,
+    The locator matches the index's Type column, not the filename. An earlier
+    filename pattern found no exhibit in the BLZE 8-K (0001628280-26-044804),
+    whose press release is named 'ex991backblazecoreweavepre.htm', although its
+    Type cell says 'EX-99.1'. Row shape (>=5 cells,
     Document=cells[2], Type=cells[3]) and the trailing-' iXBRL' strip mirror
     edgar_monitor.fetch_filing_index.
     """
