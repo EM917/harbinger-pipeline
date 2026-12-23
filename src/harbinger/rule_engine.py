@@ -36,9 +36,15 @@ OVER_MARKET_CAP = "over_market_cap"
 # Pattern helpers
 # ---------------------------------------------------------------------------
 
-# Soft hyphens, zero-width spaces and similar characters. They do not show on the page,
-# so names are matched as if they were not there.
-_INVISIBLE = "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"
+# Left out before names are matched. Soft hyphens, zero-width spaces and similar characters do
+# not show on the page. A page number on a line of its own can stand in the middle of a name:
+# "a Supply", "- 2 -", "Agreement".
+_DASH = "[-\u2010-\u2015]+"
+_SKIPPED = re.compile(
+    "[\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff]"
+    rf"|(?<=[^\W\d_]|[,&/-])(?:\s*\n[ \t]*(?:{_DASH}[ \t]*)?(?i:page[ \t]+)?\d{{1,3}}(?i:[ \t]+of[ \t]+\d{{1,3}})?"
+    rf"(?:[ \t]*{_DASH})?(?:\s*<PAGE>)?){{1,3}}(?=\s*\n\s*[^\W\d_])"
+)
 
 # A phrase may start at a word start, or where HTML cleaning glued two words
 # together ("Definitive AgreementSupply Agreement", also in capitals). It may not
@@ -280,7 +286,11 @@ class TriageResult:
 
 def find_tags(body_text: str) -> tuple[Tag, ...]:
     """Every agreement type named in the text, each at its first mention, in text order."""
-    kept = [i for i, char in enumerate(body_text) if char not in _INVISIBLE]
+    kept, last = [], 0
+    for m in _SKIPPED.finditer(body_text):
+        kept += range(last, m.start())
+        last = m.end()
+    kept += range(last, len(body_text))
     visible = "".join(body_text[i] for i in kept)
     found = []
     for tag, (group, _) in _TAGS.items():

@@ -36,7 +36,7 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 
 Wording is matched in any letter case, singular or plural, with spaces, dashes or
 nothing between the words. Characters that do not show on the page, such as zero-width
-spaces, are ignored. Joined names count for each part: "Manufacturing and Supply
+spaces, are ignored, and so is a page number on a line of its own between two words. Joined names count for each part: "Manufacturing and Supply
 Agreement" gets `manufacturing` and `supply`. "Example" is a filing in
 `data/funnel_log.db`.
 

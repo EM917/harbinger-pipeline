@@ -180,8 +180,7 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
    item filter [can return other filings](https://github.com/dgunning/edgartools/issues/2207).
    A filing without a usable item list is kept.
 2. Read the full text of each filing's main document. Every paragraph and every table cell
-   gets its own line. A page number is left out if it stands in the middle of a sentence,
-   next to a page break or a drawn line. The exhibits are not read.
+   gets its own line. The exhibits are not read.
 3. Tag every agreement type found, with fixed word patterns. No AI model is involved,
    so the same text always gives the same answer.
 4. Surface the filing if it has a commercial tag, or no known tag at all. Hold it back

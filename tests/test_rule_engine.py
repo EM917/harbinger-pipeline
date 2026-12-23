@@ -479,6 +479,21 @@ def test_hidden_characters_and_glued_words_do_not_hide_a_name(text, phrase):
     assert (tag.tag, tag.phrase, text[tag.start:tag.end]) == ("supply", phrase, phrase)
 
 
+@pytest.mark.parametrize("gap", ["\n2\n", "\n- 2 -\n", "\nPage 2 of 5\n", "\n\n      2\n\n\n", "\n2\n3\n", "\n 2 \n<PAGE>\n  "])
+@pytest.mark.parametrize("name", ["Supply{}Agreement", "Supply and{}License Agreement", "Supply,{}License and Services Agreement"])
+def test_a_page_number_does_not_split_a_name(name, gap):
+    name = name.format(gap)
+    text = f"The Credit Agreement was amended. The Company also signed a {name} with Acme."
+    assert phrases(text)["supply"] == name
+    [tag] = [t for t in find_tags(text) if t.tag == "supply"]
+    assert text[tag.start:tag.end] == name
+
+
+@pytest.mark.parametrize("gap", ["\n1,500\n", "\n$2\n", "\n2026\n", " 2 ", "\nExhibit 2\n"])
+def test_other_numbers_do_split_a_name(gap):
+    assert phrases(f"a Supply{gap}Agreement") == {}
+
+
 @pytest.mark.parametrize("path", sorted(FIXTURES.rglob("*.txt")), ids=lambda p: p.stem)
 def test_hidden_characters_change_no_tag(path):
     plain = path.read_text(encoding="utf-8").replace("\u200b", "")
@@ -493,6 +508,7 @@ def test_hidden_characters_change_no_tag(path):
 @pytest.mark.parametrize("start, repeated", [
     ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Limited "), ("signed", " "), (".", " "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"),
     ("", "Equity Distribution Agreement (the “Distribution Agreement” "), ("the", " "), ("", "“"),
+    ("Supply", "\n"), ("Supply", "\n2"), ("Supply", "\n2 "), ("Supply", "\n- 2 - "), ("Supply", " \n- "), ("", "a\n"), ("", "a\n2"),
     ("", "exchange agreement "), ("purchase and sale agreement all", "-"), ("purchase and sale agreement all ", "a"),
 ])
 def test_a_long_run_of_the_same_words_takes_no_longer_than_other_text(start, repeated):
