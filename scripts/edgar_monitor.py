@@ -318,9 +318,11 @@ def parse_display_name(s: str) -> tuple[str | None, str, str | None]:
 def filer(source: dict) -> tuple[str | None, str, str | None]:
     """The (ticker, company, CIK) of a search result. If several companies filed together,
     this is the first one with a ticker."""
-    names = [parse_display_name(name) for name in source.get("display_names") or [""]]
-    ticker, company, cik = next((name for name in names if name[0]), names[0])
-    return ticker, company, cik or next(iter(source.get("ciks") or []), None)
+    names = [parse_display_name(name or "") for name in source.get("display_names") or [""]]
+    ciks = source.get("ciks") or []  # in the same order as the names
+    i = next((i for i, name in enumerate(names) if name[0]), 0)
+    ticker, company, cik = names[i]
+    return ticker, company, cik or (ciks[i] if i < len(ciks) else None)
 
 
 # ---------------------------------------------------------------------------

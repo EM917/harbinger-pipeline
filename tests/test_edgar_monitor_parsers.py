@@ -56,7 +56,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 from conftest import Response  # noqa: E402
-from edgar_monitor import extract_item_section, fetch_document_body, parse_display_name  # noqa: E402
+from edgar_monitor import extract_item_section, fetch_document_body, filer, parse_display_name  # noqa: E402
 
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "week1_bodies"
 
@@ -270,6 +270,18 @@ def run_extract() -> list[str]:
 
 
 # ---- pytest entrypoints ----
+@pytest.mark.parametrize("names, ciks, expected", [
+    (["Test Filer Inc.  (TEST)  (CIK 0000000001)"], ["0000000001"], ("TEST", "Test Filer Inc.", "0000000001")),
+    (["Test Filer Inc.  (TEST)"], ["0000000001"], ("TEST", "Test Filer Inc.", "0000000001")),
+    (["Sub LLC  (CIK 0000000777)", "Test Filer Inc.  (TEST)"], ["0000000777", "0000000001"], ("TEST", "Test Filer Inc.", "0000000001")),
+    (["Sub LLC  (CIK 0000000777)", "Other LLC  (CIK 0000000778)"], ["0000000777", "0000000778"], (None, "Sub LLC", "0000000777")),
+    (["Test Filer Inc.  (TEST)  (CIK 0000000001)", None], None, ("TEST", "Test Filer Inc.", "0000000001")),
+    ([None], ["0000000001"], (None, "", "0000000001")), ([], ["0000000001"], (None, "", "0000000001")), (None, None, (None, "", None)),
+])
+def test_the_company_of_a_search_result(names, ciks, expected):
+    assert filer({"display_names": names, "ciks": ciks}) == expected
+
+
 def test_parse_display_name_pinned():
     failures = run_display_name()
     assert not failures, "parse_display_name regressions:\n" + "\n".join(failures)
