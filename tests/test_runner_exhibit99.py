@@ -3,7 +3,7 @@
 test_runner_exhibit99.py - finding the press releases (Exhibit 99) of a filing.
 
 Proves the EX-99 locator is TYPE-COLUMN based (not filename-pattern based)
-WITHOUT any network: drives run_weekly_scan.extract_exhibit99_entries on
+WITHOUT any network: drives run_weekly_scan.index_entries on
 synthetic filing-index HTML shaped like the real EDGAR Document Format Files
 table (Seq | Description | Document | Type | Size).
 
@@ -34,7 +34,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from run_weekly_scan import extract_exhibit99_entries  # noqa: E402
+from run_weekly_scan import index_entries  # noqa: E402
 
 
 def _index_html(rows: list[tuple[str, str, str, str, str]]) -> str:
@@ -63,7 +63,7 @@ def run_checks() -> list[str]:
          '<a href="ex991backblazecoreweavepre.htm">ex991backblazecoreweavepre.htm</a>',
          "EX-99.1", "54321"),
     ])
-    got1 = extract_exhibit99_entries(html1)
+    got1 = index_entries(html1)
     if got1 != [("EX-99.1", "ex991backblazecoreweavepre.htm")]:
         failures.append(f"E1: expected the BLZE-style EX-99.1 via Type column, got {got1!r}")
 
@@ -72,7 +72,7 @@ def run_checks() -> list[str]:
         ("1", "8-K", '<a href="primary.htm">primary.htm</a>', "8-K", "1000"),
         ("2", "EARNINGS RELEASE", '<a href="ex99x1.htm">ex99x1.htm</a> iXBRL', "EX-99.1", "2000"),
     ])
-    got2 = extract_exhibit99_entries(html2)
+    got2 = index_entries(html2)
     if got2 != [("EX-99.1", "ex99x1.htm")]:
         failures.append(f"E2: expected iXBRL suffix stripped -> 'ex99x1.htm', got {got2!r}")
 
@@ -84,7 +84,7 @@ def run_checks() -> list[str]:
         ("4", "INVESTOR PRESENTATION", '<a href="deck.htm">deck.htm</a>', "EX-99.2", "3000"),
         ("5", "LOGO", '<a href="img01.jpg">img01.jpg</a>', "GRAPHIC", "500"),
     ])
-    got3 = extract_exhibit99_entries(html3)
+    got3 = index_entries(html3)
     if got3 != [("EX-99.1", "pressrelease2026.htm"), ("EX-99.2", "deck.htm")]:
         failures.append(f"E3: expected both EX-99.* rows in order (and only those), got {got3!r}")
 
@@ -93,7 +93,7 @@ def run_checks() -> list[str]:
         ("1", "8-K", '<a href="body.htm">body.htm</a>', "8-K", "1000"),
         ("2", "CREDIT AGREEMENT", '<a href="ex101credit.htm">ex101credit.htm</a>', "EX-10.1", "9000"),
     ])
-    got4 = extract_exhibit99_entries(html4)
+    got4 = index_entries(html4)
     if got4 != []:
         failures.append(f"E4: expected empty list for a no-EX-99 filing, got {got4!r}")
 

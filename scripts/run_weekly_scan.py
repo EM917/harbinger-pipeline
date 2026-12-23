@@ -421,9 +421,9 @@ def record_unparseable_hit(
 # Press releases (Exhibit 99) — surfaced filings only
 # ---------------------------------------------------------------------------
 
-def extract_exhibit99_entries(index_html: bytes | str) -> list[tuple[str, str]]:
+def index_entries(index_html: bytes | str, type_prefix: str = "EX-99") -> list[tuple[str, str]]:
     """Parse a filing-index HTML page; return [(type, filename)] for every
-    Document Format Files row whose TYPE cell starts with 'EX-99'
+    Document Format Files row whose TYPE cell starts with type_prefix
     (case-insensitive), in table order.
 
     The locator matches the index's Type column, not the filename. An earlier
@@ -440,7 +440,7 @@ def extract_exhibit99_entries(index_html: bytes | str) -> list[tuple[str, str]]:
         if len(cells) < 5:
             continue
         ftype = cells[3].strip()
-        if not ftype.upper().startswith("EX-99"):
+        if not ftype.upper().startswith(type_prefix):
             continue
         fname = re.sub(r"\s*iXBRL\s*$", "", cells[2]).strip()
         if fname:
@@ -475,12 +475,12 @@ def fetch_exhibit_99_text(
     if r is None:
         return None, "EX-99 index fetch failed"
     try:
-        entries = extract_exhibit99_entries(r.content)
+        entries = index_entries(r.content)
     except Exception as e:
         return None, f"EX-99 index parse failed: {e}"
     if not entries:
         # Every index lists the 8-K itself. An error page with HTTP 200 does not.
-        return None, None if b"8-K" in r.content else "EX-99 index fetch failed: the answer is not a filing index"
+        return None, None if index_entries(r.content, "8-K") else "EX-99 index fetch failed: the answer is not a filing index"
 
     dropped = entries[EXHIBIT_99_MAX_DOCS:]
     entries = entries[:EXHIBIT_99_MAX_DOCS]
