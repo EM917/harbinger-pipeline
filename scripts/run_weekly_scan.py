@@ -70,8 +70,8 @@ by the next run, so start one with --allow-rescan.
 Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
 2 the request has to change and nothing was sent, 130 stopped with Ctrl-C. Exit 2 also
 means that the week was already scanned and --allow-rescan is missing, that this version
-of the script did not make the database, or that the database cannot be read. The
-database is not changed then.
+of the script did not make the database, or that the database cannot be read or
+written. The database is not changed then.
 
 CLI:
     python scripts/run_weekly_scan.py --week 2026-W22              # dry run: prints the plan
@@ -636,13 +636,15 @@ def main() -> int:
     log.info("==== run_weekly_scan started ====")
     log.info(f"scan_week={scan_week} range={start_date}..{end_date} items={items} sic_n={len(sic_set)}")
 
-    if not db_path.exists():
-        create_database(db_path)
-        log.info(f"created {db_path}")
-    conn = sqlite3.connect(str(db_path))
-    conn.execute("PRAGMA foreign_keys = ON;")
-
-    run_id = start_run(conn, scan_week, scan_date, start_date, end_date, items, sic_set)
+    try:
+        if not db_path.exists():
+            create_database(db_path)
+            log.info(f"created {db_path}")
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("PRAGMA foreign_keys = ON;")
+        run_id = start_run(conn, scan_week, scan_date, start_date, end_date, items, sic_set)
+    except sqlite3.Error as e:
+        _refuse(f"{db_path} cannot be written: {e}")
     run_label = f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}]"
     try:
         run = scan_and_store(conn, args, scan_week, scan_date, start_date, end_date, items, sic_set,

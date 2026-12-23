@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 import sys
@@ -84,6 +85,19 @@ def test_other_problems_with_a_database_have_their_own_text(edgar, scan, backfil
     assert err.count("cannot be read: database disk image is malformed") == 3
     assert "not made by this version" not in err and "not a scan database" not in err
     assert damaged_database.read_bytes() == before
+
+
+def test_a_database_that_cannot_be_written_stops_the_scan_before_any_request(edgar, scan, tmp_path, capsys):
+    path = tmp_path / "locked.db"
+    create_database(path)
+    path.chmod(0o444)
+    if os.access(path, os.W_OK):
+        pytest.skip("this user can write every file")
+    with pytest.raises(SystemExit) as stop:
+        scan("--week", "2026-W40", "--db-path", str(path))
+    assert stop.value.code == 2
+    assert f"{path} cannot be written: attempt to write a readonly database" in capsys.readouterr().err
+    assert edgar.search_calls == 0
 
 
 def test_the_market_cap_backfill_fills_a_scan_database(backfill, tmp_path):

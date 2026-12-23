@@ -111,7 +111,7 @@ def test_a_run_that_was_stopped_while_it_made_the_database_can_be_repeated(edgar
     half = tmp_path / "half.sql"
     half.write_text(schema.read_text().partition("CREATE TABLE scan_runs")[0] + "stopped here;")
     monkeypatch.setattr(init_funnel_log, "SCHEMA_PATH", half)
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(SystemExit):
         scan("--week", WEEK)
     monkeypatch.setattr(init_funnel_log, "SCHEMA_PATH", schema)
     code, db_path = scan("--week", WEEK)
