@@ -192,13 +192,23 @@ COMMERCIAL_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == COMMERC
 NOISE_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == NOISE)
 
 
+# What ends a look-alike's claim on the next name in quotes: another contract, a verb that
+# signs one (not "originally entered into on May 1"), or a new sentence. The period in
+# "J.P. Morgan" or "Example & Co. LLC" does not end a sentence.
+_ANOTHER_CONTRACT = "|".join((
+    rf"(?i:agreement|contract|arrangement|\bdeal|\bdistributorship)(?i:s?)(?![a-z])(?![,.;]?{_QUOTE})",
+    r"\b(?i:entered\s+into|signed|executed)\b(?!\s+(?i:on|as\s+of|by|with|between|among|in)\b)",
+    r"(?<![\s.][A-Z])(?<!&\sCo)\.\s+(?=[A-Z])",
+))
+
+
 def _lookalike(full_name: str, short_name: str) -> re.Pattern[str]:
     [full], [short] = _phrases(full_name), _phrases(short_name)
     return re.compile(
         f"(?P<full>{_START}{full})"
         rf"|(?P<definition>{_QUOTE}{short}[,.;]?{_QUOTE})"
         rf"|(?P<reference>\b(?i:the|this|such|said|each)\s+(?=[A-Z]){short})"
-        rf"|(?P<other>(?i:entered\s+into|(?:agreement|contract|arrangement)s?)(?![a-z])(?![,.;]?{_QUOTE}))"
+        rf"|(?P<other>{_ANOTHER_CONTRACT})"
     )
 
 
@@ -216,7 +226,7 @@ _LOOKALIKES = {
 def _hide_lookalikes(tag: str, body_text: str) -> str:
     """Blank out the tag's look-alike names, keeping every other character in place.
 
-    A quoted short name stands for the nearest agreement named before it. If that is the
+    A quoted short name stands for the nearest contract before it. If that is the
     look-alike, "the Distribution Agreement" further on means the look-alike too. "An
     exclusive Distribution Agreement" or "the distribution agreement with Acme", without
     capitals, never does: it is a contract of its own."""

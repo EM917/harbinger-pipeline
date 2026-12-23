@@ -144,18 +144,27 @@ KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing
 | Customer contracts | a general mention, as in the CoreWeave loan filing | no tag |
 
 Filings often shorten the first five names: 'an Equity Distribution Agreement (the
-"Distribution Agreement")'. The name in quotes belongs to the nearest agreement,
-contract or arrangement before it. If that is the look-alike, and the text does not say
-"entered into" in between, the name in quotes does not count. Neither does "the
-Distribution Agreement" after it (or this, such, said, each), if it has a capital
-letter. Every other mention counts as a contract of its own: "an exclusive Distribution
-Agreement", "the distribution agreement with Acme", "Master Services Agreement". Two
-limits:
+"Distribution Agreement")'. The name in quotes belongs to the look-alike, and does not
+count, unless one of these stands between the two:
+
+- the word agreement, contract, arrangement, deal or distributorship, but not as the last
+  word of another name in quotes
+- "entered into", "signed" or "executed", unless on, as of, by, with, between, among or in
+  follows, as in "originally entered into on May 1"
+- the start of a new sentence
+
+If the name in quotes belongs to the look-alike, "the Distribution Agreement" after it (or
+this, such, said, each) does not count either, if it has a capital letter. Every other
+mention counts as a contract of its own: "an exclusive Distribution Agreement", "the
+distribution agreement with Acme", "Master Services Agreement". Three limits:
 
 - A heading that only says "Distribution Agreement" counts too. So a share sale filing
   with such a heading is surfaced.
 - If a filing writes "the Distribution Agreement" for the share sale and also for a second
   contract, the second one is only found where it is named in another way.
+- A real contract is missed if one sentence names it right after the look-alike in other
+  words: 'an Equity Distribution Agreement with a bank and appointed Acme as its distributor
+  (the "Distribution Agreement")'.
 
 ## Market-cap limit
 

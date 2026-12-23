@@ -173,6 +173,29 @@ def test_lookalikes(text, tags):
      "(the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
     ("the Company entered into an Equity Distribution Agreement with a bank. It also entered into a distributorship "
      "with Acme (the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    ("the Company signed an Equity Distribution Agreement with a bank. The Company also signed a five-year exclusive "
+     "distributorship with Meridia Medical (the “Distribution Agreement”), under which Meridia will buy 4,000 pumps a "
+     "year. The Distribution Agreement renews in 2031.", "distribution", "Distribution Agreement"),
+    ("the Company closed the Asset Purchase Agreement and signed a Transition Services Agreement. It also signed a "
+     "ten-year outsourcing deal with the buyer worth $300 million (the “Services Agreement”). Under the Services "
+     "Agreement the Company will process claims.", "customer_services", "Services Agreement"),
+    ("the Company entered into an Equity Distribution Agreement with a bank and closed a five-year deal with Acme "
+     "(the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    ("the Company entered into an Equity Distribution Agreement with a bank and an exclusive distributorship with "
+     "Acme (the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    ("the Company entered into an Equity Distribution Agreement with a bank and entered into five-year terms with "
+     "Acme (the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    ("the Company signed an Equity Distribution Agreement with a bank and signed five-year terms with Acme (the "
+     "“Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    ("the Company executed an Equity Distribution Agreement with a bank and executed five-year terms with Acme (the "
+     "“Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    # A new sentence is about something new, whatever its verb is.
+    ("the Company entered into an Equity Distribution Agreement with Example Securities LLC. Meridia Medical was "
+     "appointed as its distributor in Japan (the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    # The quotes define the look-alike first, and a real contract later.
+    ("the Company entered into an Equity Distribution Agreement (the “Distribution Agreement”). It also entered into "
+     "a distributorship with Acme (the “Distribution Agreement”). The Distribution Agreement ends in 2031.",
+     "distribution", "Distribution Agreement"),
     # Without capitals it is not the short name.
     ("the Company entered into an Equity Distribution Agreement (the “Distribution Agreement”). It also extended the "
      "distribution agreement with Acme.", "distribution", "distribution agreement"),
@@ -186,6 +209,17 @@ def test_a_real_contract_next_to_a_lookalike_is_surfaced(text, tag, phrase):
     assert {t.tag: t.phrase for t in result.tags}[tag] == phrase
 
 
+def test_a_short_name_can_be_given_to_another_contract():
+    # The second "Exchange Agreement" is the one that "the Exchange Agreement" then means. Its
+    # sign of a share sale stands far behind the definition.
+    terms = "The terms of the swap are set out in its schedules. " * 10
+    text = ("On August 4, 2026, the Company entered into a Share Exchange Agreement (the “Exchange Agreement”). It then "
+            f"signed a swap with a lender (the “Exchange Agreement”). {terms}Under the Exchange Agreement, the lender "
+            "gets common stock.")
+    [tag] = [t for t in find_tags(text) if t.tag == "warrant_exchange"]
+    assert tag.start == text.rindex("Exchange Agreement")
+
+
 BANKS = ", ".join(f"Example Securities Number {n} LLC" for n in range(12))
 
 
@@ -194,6 +228,14 @@ BANKS = ", ".join(f"Example Securities Number {n} LLC" for n in range(12))
      "the Distribution Agreement are made by the agent.", {"equity_financing"}),
     (f"an Equity Distribution Agreement with {BANKS} (the “Distribution Agreement”). Such Distribution Agreement ends "
      "in 2027.", {"equity_financing"}),
+    # The signing of the look-alike itself, and names with periods.
+    ("Amendment No. 1 to the Equity Distribution Agreement, originally entered into on May 1, 2024 with Example "
+     "Securities LLC (as amended, the “Distribution Agreement”). Sales under the Distribution Agreement are made under "
+     "the Company’s registration statement.", {"equity_financing"}),
+    ("an amendment of the Equity Distribution Agreement, signed by Example Bank and executed as of May 1, 2024 (the "
+     "“Distribution Agreement”).", {"equity_financing"}),
+    ("an Equity Distribution Agreement with J.P. Example Securities LLC, Example & Co. LLC, B. Example Securities, "
+     "Inc., Example, Inc. and U.S. Example Investments, Inc. (the “Distribution Agreement”).", {"equity_financing"}),
     ("Equity Distribution Agreements with two banks (each, a “Distribution Agreement”). Each Distribution Agreement "
      "ends in 2027.", {"equity_financing"}),
     ("a Merger Agreement and a Separation and Distribution Agreement (the “Spin-Off Agreement” or the “Distribution "
@@ -340,7 +382,7 @@ def test_hidden_characters_change_no_tag(path):
 # ---- time ----
 
 @pytest.mark.parametrize("start, repeated", [
-    ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"),
+    ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Limited "), ("signed", " "), (".", " "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"),
     ("", "Equity Distribution Agreement (the “Distribution Agreement” "), ("the", " "), ("", "“"),
     ("", "exchange agreement "), ("purchase and sale agreement all", "-"), ("purchase and sale agreement all ", "a"),
 ])
