@@ -193,6 +193,9 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
   the command prints no result and exits with status 1.
 - **SEC refuses a request (HTTP 403 or 429):** the command stops at once, prints no result
   and exits with status 1.
+- **The request has to change:** the command says what is wrong and exits with status 2.
+  Examples are an empty `--ticker`, a start date in the future, a `--skip` that leaves no
+  filing, and a file that cannot be read.
 
 ## Scan week by week
 

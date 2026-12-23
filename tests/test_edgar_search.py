@@ -76,6 +76,15 @@ def test_newest_first_and_continued_with_skip(sec):
     assert rest.next_skip is None
 
 
+def test_skipping_every_filing_is_an_error_that_names_their_number(sec):
+    assert find_agreements(*WEEK, skip=1).filings_found == 0  # nothing to skip is an empty result
+    sec.add_filing(SUPPLY)
+    sec.add_filing(LOAN)
+    for skip in (2, 99):
+        with pytest.raises(UsageError, match="only 2 "):
+            find_agreements(*WEEK, skip=skip)
+
+
 def test_one_company_by_ticker_or_cik(sec):
     sec.add_filing(SUPPLY)
     assert find_agreements(*WEEK, ticker="nlst").agreements[0].ticker == "NLST"
@@ -84,7 +93,9 @@ def test_one_company_by_ticker_or_cik(sec):
 
 
 @pytest.mark.parametrize("arguments", [
-    {"ticker": "NLST", "cik": "1282631"}, {"cik": "Netlist"}, {"end_date": date(2026, 8, 1)},
+    {"ticker": "NLST", "cik": "1282631"}, {"cik": "Netlist"}, {"cik": "\u00b2"}, {"end_date": date(2026, 8, 1)},
+    {"ticker": ""}, {"cik": ""}, {"ticker": " "}, {"ticker": "", "cik": "1282631"}, {"ticker": "1282631"},
+    {"start_date": date.today() + timedelta(days=1)},
 ])
 def test_a_wrong_request_is_refused_before_anything_is_sent(sec, arguments):
     with pytest.raises(UsageError):

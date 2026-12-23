@@ -195,10 +195,17 @@ def find_agreements(
     """
     if end_date and start_date > end_date:
         raise UsageError(f"the start date {start_date} is after the end date {end_date}")
+    if start_date > date.today():
+        raise UsageError(f"the start date {start_date} is in the future")
+    for name, value in (("ticker", ticker), ("CIK", cik)):
+        if value is not None and not value.strip():  # an empty shell variable, for example
+            raise UsageError(f"the {name} is empty. To search every company, leave it out")
     if ticker and cik:
         raise UsageError("give a ticker or a CIK, not both")
-    if cik and not cik.isdigit():
-        raise UsageError(f"a CIK is a number, got {cik!r}")
+    if cik and not re.fullmatch("[0-9]{1,10}", cik):
+        raise UsageError(f"a CIK is a number of up to 10 digits, got {cik!r}")
+    if ticker and ticker.isdigit():  # edgartools would take it for a CIK
+        raise UsageError(f"a ticker has letters, got {ticker!r}. Is it a CIK?")
     _connect()
     company = {"ciks": (cik or _cik(ticker)).zfill(10)} if cik or ticker else {}
     start, end = start_date.isoformat(), end_date and end_date.isoformat()
@@ -209,6 +216,8 @@ def find_agreements(
     # item list is read too, because it may report Item 1.01.
     filings = {r.accession: r for r in results if ITEM in r.items or not r.items}
     newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession), reverse=True)
+    if newest and skip >= len(newest):
+        raise UsageError(f"there are only {len(newest)} Item 1.01 filings, so skipping {skip} leaves none")
     batch = newest[skip:][:limit]
     records, unread = [], []
     for i, result in enumerate(batch, 1):

@@ -61,12 +61,13 @@ def _recent(args: argparse.Namespace) -> None:
 def _classify(args: argparse.Namespace) -> None:
     from harbinger.edgar_search import ACCESSION, read_filing
 
-    path = Path(args.filing)
-    if path.is_file():
+    if os.path.isfile(args.filing):
         try:
-            record = classify(path.read_text(encoding="utf-8"))
+            record = classify(Path(args.filing).read_text(encoding="utf-8"))
         except UnicodeDecodeError as e:
-            raise UsageError(f"{path} is not a UTF-8 text file") from e
+            raise UsageError(f"{args.filing} is not a UTF-8 text file") from e
+        except OSError as e:
+            raise UsageError(f"{args.filing} cannot be read: {e.strerror}") from e
     elif ACCESSION.fullmatch(args.filing):
         record, _ = read_filing(args.filing)
     else:

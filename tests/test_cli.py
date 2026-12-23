@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -103,6 +104,17 @@ def test_network_commands_stop_without_a_contact(sec, monkeypatch, capsys, comma
     assert "EDGAR_USER_AGENT is not set to a real contact" in err
 
 
+@pytest.mark.parametrize("arguments, message", [
+    (["--ticker", ""], "the ticker is empty"), (["--cik", ""], "the CIK is empty"), (["--skip", "2"], "there are only 2"),
+    (["--from", "9999-12-31"], "in the future"),
+])
+def test_a_request_that_has_to_change_prints_no_result(filings, capsys, arguments, message):
+    assert main(["recent", "--from", "2026-08-03", *arguments]) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert message in err
+
+
 # ---- classify ----
 
 def test_classify_a_text_file_without_network(sec, capsys):
@@ -133,6 +145,17 @@ def test_classify_refuses_what_it_cannot_read(tmp_path, capsys, content, message
         path.write_bytes(content)
     assert main(["classify", str(path)]) == 2
     assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["classify", "export"])
+def test_a_file_without_permission_is_named(tmp_path, capsys, command):
+    path = tmp_path / "locked"
+    path.write_text("a Supply Agreement")
+    path.chmod(0)
+    if os.access(path, os.R_OK):
+        pytest.skip("this user can read every file")
+    assert main([command, str(path)]) == 2
+    assert f"{path} cannot be read" in capsys.readouterr().err
 
 
 # ---- export ----
@@ -176,6 +199,25 @@ def test_export_refuses_other_files(tmp_path, capsys):
     assert not (tmp_path / "missing.db").exists()
     assert main(["export", str(NEXALIN)]) == 2
     assert "not a scan database" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("damage, column", [
+    ("UPDATE raw_hits SET cik = 'abc' WHERE id = 5", "cik"),
+    ("UPDATE raw_hits SET cik = x'31' WHERE id = 5", "cik"),
+    ("UPDATE raw_hits SET body_excerpt = x'fffe' WHERE id = 5", "body_excerpt"),
+    ("UPDATE raw_hits SET company_name = x'41' WHERE id = 5", "company_name"),
+    ("UPDATE triage_decisions SET rejection_label = x'41'", "rejection_label"),
+    ("ALTER TABLE raw_hits RENAME COLUMN ticker TO symbol", "ticker"),
+])
+def test_export_names_the_damage_in_a_database(tmp_path, capsys, damage, column):
+    path = tmp_path / "damaged.db"
+    path.write_bytes(LOG.read_bytes())
+    with sqlite3.connect(path) as conn:
+        conn.execute(damage)
+    assert main(["export", str(path)]) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert str(path) in err and column in err
 
 
 def test_a_reader_may_stop_early():
