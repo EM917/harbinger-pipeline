@@ -200,6 +200,17 @@ def test_missing_results_are_an_error_that_names_both_numbers(sec, page, total, 
     assert len(sweeps) == 3
 
 
+@pytest.mark.parametrize("page, total, last", [
+    (lambda start, sweep: (0, range(100)), 0, 100),
+    (lambda start, sweep: (60, range(100)), 60, 100),
+    (lambda start, sweep: (150, range(start, start + 100)), 150, 200),
+], ids=["no results", "fewer than on page 1", "fewer than on two pages"])
+def test_more_results_than_reported_is_an_error(sec, page, total, last):
+    answer_pages(sec, page)
+    with pytest.raises(EdgarSearchError, match=f"reported {total} search results but gave number {last}"):
+        find_agreements(*WEEK)
+
+
 def test_a_later_page_that_fails_is_an_error(sec):
     answer_pages(sec, lambda start, sweep: (150, range(100)))
     pages = sec.answer

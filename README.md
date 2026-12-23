@@ -193,9 +193,9 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 
 - **The search fails, stops early or gives a broken answer:** the command says why, prints
   no result and exits with status 1. This also covers an answer without a number of
-  results, and a search that EDGAR itself marks as cut short. If EDGAR gives fewer
-  different documents than it reported, Harbinger reads the list up to three times and
-  then stops with both numbers.
+  results or with more results than that number, and a search that EDGAR itself marks as
+  cut short. If EDGAR gives fewer different documents than it reported, Harbinger reads
+  the list up to three times and then stops with both numbers.
 - **A filing cannot be read:** after a second try, it is surfaced with the reason
   `text_unavailable`, so that you can open it yourself. If none of the filings can be
   read, that is an outage: the command prints no result and exits with status 1.

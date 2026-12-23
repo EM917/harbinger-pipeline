@@ -133,6 +133,9 @@ def _page(params: dict) -> tuple[int, list[_Hit]]:
         raise UsageError(f"EDGAR lists at most {RESULT_WINDOW:,} search results, and there are more. Use fewer days.")
     if partial or not exact:
         raise EdgarSearchError(f"EDGAR searched only a part of its filings: {_short(response.text)}")
+    last = params.get("from", 0) + len(results)
+    if results and last > total:  # then the total is wrong, and nothing says how many are missing
+        raise EdgarSearchError(f"EDGAR reported {total} search results but gave number {last}")
     return total, [_hit(r) for r in results]
 
 
