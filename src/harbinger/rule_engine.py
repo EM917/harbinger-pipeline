@@ -74,17 +74,41 @@ def _agreements(*kinds: str) -> list[str]:
     return out
 
 
+# Some names are used for share sales and company purchases, and for commercial
+# contracts too: a "Subscription Agreement" sells shares or software. Such a name is
+# noise only with one of these words close behind it, or a word like "Stock" in front.
+_NEAR = ".{0,400}?"
+_IN_NAME = "(?:shares?|stock|equity|securities|assets?|notes?|debt|warrants?)"
+_SHARES_OR_COMPANY = "|".join((
+    r"shares\b(?! (?:its|their|the))", "share capital", "(?:common|preferred|capital) stock",
+    "(?:equity|membership|partnership|liability company) interest", "(?:common|preferred|membership|partnership) units",
+    "(?:promissory|convertible|senior|secured) note", r"(?-i:Notes|Warrants?)\b", "warrants? to purchase",
+    r"investors?\b(?! (?:relations|are|should))", "registration rights", "rights agent",
+    r"(?-i:(?:Capital|Fund|Investments?),? (?:LLC|L\.?P|Ltd))",  # an investment firm on the other side
+    r"(?:certain|all)\s+(?:of\s+(?:the|its)\s+)?(?:[\w-]+\s+){0,3}assets",
+    r"(?:acquire|buy|purchase|sell|sale of)\s+(?:the|its)\s+(?:[\w-]+\s+){0,3}business\b",
+    "(?:real|gas) propert", "acres",
+))
+
+
+def _with_evidence(*names: str) -> list[str]:
+    return _phrases(*(p for name in names for p in (
+        f"{_IN_NAME} {name}", rf"{name}(?={_NEAR}\b(?:{_SHARES_OR_COMPANY}))")))
+
+
 # ---------------------------------------------------------------------------
 # Tags. RULES.md lists the wording with an example filing for each tag.
 # ---------------------------------------------------------------------------
 
 _TAGS: dict[str, tuple[str, list[str]]] = {
     "supply": (COMMERCIAL, [
-        *_agreements("supply", "supplier", "capacity reservation", "off-?take"),
+        *_agreements("supply", "supplier", "capacity reservation", "off-?take", "power purchase",
+                     "(?:LNG|natural gas) (?:sale and purchase|purchase and sale)"),
         *_phrases("supply contract"),
     ]),
     "license": (COMMERCIAL, [
-        *_agreements(r"(?:patent\s+)?(?:(?:cross|sub)[\s-]?)?licen[cs](?:e|ing)"),
+        *_agreements(r"(?:patent\s+)?(?:(?:cross|sub)[\s-]?)?licen[cs](?:e|ing)",
+                     "(?:media|naming|marketing) rights"),
         *_phrases("cross licen[cs]e"),
     ]),
     "distribution": (COMMERCIAL, [
@@ -97,7 +121,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     ]),
     "customer_services": (COMMERCIAL, [
         *_agreements("master services?", "services", "customer", "commercial", "purchasing",
-                     "(?:product|equipment) sales"),
+                     "(?:product|equipment) sales", "(?:master|software|SaaS) subscription"),
         *_phrases("statements? of work"),
     ]),
     "manufacturing": (COMMERCIAL, [
@@ -110,23 +134,31 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         "note purchase agreement", "notes offering", "bridge (?:loan|note)", "debenture", "indenture",
         "delayed draw", "securitization facility",
     )),
-    "equity_financing": (NOISE, _phrases(
-        "underwriting agreement", "securities purchase agreement", "(?:common|preferred) stock purchase agreement",
-        "private placement", "registered direct", "placement agen(?:t|cy)", "pre funded warrant",
-        "at the market", "at market issuance", "common stock sales agreement", "equity distribution agreement", "equity line",
-        "any market purchase agreement", r"(?<!master\s)subscription agreement",
-        "(?:registration |investor |preferred stock )?rights agreement",
-        # A bare "Sales Agreement" is an at-the-market share sale only if it sells registered shares.
-        r"(?<!product\s)(?<!equipment\s)sales agreement(?=.{0,300}registration statement)",
-        "equity purchase agreement(?=.{0,300}investor)",
-    )),
-    "merger_acquisition": (NOISE, _phrases(
-        "merger agreement", "plan of (?:merger|reorganization)", "reorganization agreement",
-        "business combination agreement", "(?:asset|share|unit|intellectual property) purchase agreement",
-        r"(?<!common\s)(?<!preferred\s)stock purchase agreement", "membership interest purchase",
-        "equity purchase agreement(?!.{0,300}investor)", "acquisition agreement", "(?:share|stock) exchange agreement",
-        "sale and purchase agreement", "purchase and sale agreement", "share sale deed", "put option agreement",
-    )),
+    "equity_financing": (NOISE, [
+        *_phrases(
+            "underwriting agreement", "securities purchase agreement", "(?:common|preferred) stock purchase agreement",
+            "private placement", "registered direct", "placement agen(?:t|cy)", "pre funded warrant",
+            # Not "at the market price", which is a price for goods.
+            f"at the market{_QUOTE}? (?:offering|sale|equity|issuance|program|facilit(?:y|ie)|transaction)",
+            "at market issuance", "common stock sales agreement", "equity distribution agreement", "equity line",
+            "any market purchase agreement", "(?:registration|investor|stockholder|shareholder) rights agreement",
+            # A bare "Sales Agreement" is an at-the-market share sale only if it sells registered shares.
+            rf"(?<!product\s)(?<!equipment\s)sales agreement(?={_NEAR}registration statement)",
+            f"equity purchase agreement(?={_NEAR}investor)",
+        ),
+        *_with_evidence("subscription agreement", "rights agreement"),
+    ]),
+    "merger_acquisition": (NOISE, [
+        *_phrases(
+            "merger agreement", "plan of (?:merger|reorganization)", "reorganization agreement",
+            "business combination agreement", "(?:asset|share|intellectual property) purchase agreement",
+            r"(?<!common\s)(?<!preferred\s)stock purchase agreement", "membership interest purchase",
+            f"equity purchase agreement(?!{_NEAR}investor)", "(?:share|stock) exchange agreement",
+            "share sale deed", "put option agreement",
+        ),
+        *_with_evidence("unit purchase agreement", "acquisition agreement",
+                        "sale and purchase agreement", "purchase and sale agreement"),
+    ]),
     "spac": (NOISE, _phrases(
         "sponsor (?:earnout|letter agreement|support agreement)", "founder share",
     )),
@@ -137,10 +169,10 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         "employment agreement", "separation agreement", "severance agreement",
         r"(?<!inducement\s)offer letter",
     )),
-    "warrant_exchange": (NOISE, _phrases(
-        "exchange agreement", "inducement (?:letter|agreement|offer)",
-        "warrant inducement", "warrant exercise agreement",
-    )),
+    "warrant_exchange": (NOISE, [
+        *_phrases("inducement (?:letter|agreement|offer)", "warrant inducement", "warrant exercise agreement"),
+        *_with_evidence("exchange agreement"),
+    ]),
 }
 _COMPILED = {tag: _compile(patterns) for tag, (_, patterns) in _TAGS.items()}
 

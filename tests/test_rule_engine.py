@@ -209,6 +209,57 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     assert ({t.tag for t in result.tags}, result.surfaced) == (tags, False)
 
 
+# ---- names that commercial contracts and share sales both use ----
+
+@pytest.mark.parametrize("contract, tag", [
+    ("an LNG Sale and Purchase Agreement (the “SPA”) under which the Company will sell 1.0 million tonnes per year of "
+     "liquefied natural gas to Example Energy for 20 years", "supply"),
+    ("a fifteen-year Power Purchase Agreement with a utility", "supply"),
+    ("a Software Subscription Agreement with Example Bank, its largest customer, worth $60 million over five years",
+     "customer_services"),
+    ("a Master Subscription Agreement with Example Bank worth $60 million", "customer_services"),
+    ("a Media Rights Agreement with Example Streaming, which will show the Company’s events for ten years", "license"),
+    ("a Naming Rights Agreement with Example Bank", "license"),
+    ("a Marketing Rights Agreement under which Example Pharma will sell the Company’s product in Japan", "license"),
+    ("a Gas Purchase and Sale Agreement under which Example Utility will buy gas from the Company for ten years", None),
+    ("a Railcar Purchase and Sale Agreement for 5,000 railcars that the Company will build for Example Rail", None),
+    ("a Data Acquisition Agreement with Example Labs. Investor Relations will answer questions", None),
+    ("a Technology Exchange Agreement with Example Foundry. It contains Representations and Warranties", None),
+    ("a Technology Exchange Agreement, under which each side shares its process data", None),
+    ("a Unit Purchase Agreement for 40 compressor units", None),
+    ("a Subscription Agreement with Example Hospital for its imaging software", None),
+    ("a Rights Agreement with Example Studio for three films", None),
+    ("a Sales Agreement with Example Hospital for its pumps", None),
+    ("a Purchase Agreement under which Example Foundry will buy wafers at the market price", None),
+])
+def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
+    result = triage(f"Item 1.01 Entry into a Material Definitive Agreement. The Company entered into {contract}.")
+    assert (result.surfaced, {t.tag for t in result.tags}) == (True, {tag} - {None})
+
+
+@pytest.mark.parametrize("contract, tag", [
+    ("a Subscription Agreement with an accredited investor", "equity_financing"),
+    ("a Subscription Agreement, under which it sold 5,000 shares", "equity_financing"),
+    ("a Rights Agreement with Example Trust, as Rights Agent", "equity_financing"),
+    ("a Preferred Stock Rights Agreement", "equity_financing"),
+    ("an At-The-Market Sales Agreement with a bank", "equity_financing"),
+    ("a Sale and Purchase Agreement for all of the equity interests in Target GmbH", "merger_acquisition"),
+    ("a Purchase and Sale Agreement, under which it will sell its Example Training business", "merger_acquisition"),
+    ("a Purchase and Sale Agreement for substantially all of the assets of Target", "merger_acquisition"),
+    ("a Purchase and Sale Agreement for a plant on 40 acres", "merger_acquisition"),
+    ("an Equity Purchase Agreement, under which it will buy Target LLC", "merger_acquisition"),
+    ("an Equity Purchase Agreement with an investor", "equity_financing"),
+    ("an Acquisition Agreement to buy the share capital of Target Ltd.", "merger_acquisition"),
+    ("a Unit Purchase Agreement for all membership interests in Target LLC", "merger_acquisition"),
+    ("an Exchange Agreement with the holder of its Notes", "warrant_exchange"),
+    ("an Exchange Agreement with Example Capital, LLC", "warrant_exchange"),
+    ("a Securities Exchange Agreement with Example Ltd.", "warrant_exchange"),
+])
+def test_the_same_name_is_noise_with_a_sign_of_a_share_sale_or_company_purchase(contract, tag):
+    result = triage(f"Item 1.01 Entry into a Material Definitive Agreement. The Company entered into {contract}.")
+    assert (result.surfaced, {t.tag for t in result.tags}) == (False, {tag})
+
+
 # ---- time ----
 
 @pytest.mark.parametrize("start, repeated", [
