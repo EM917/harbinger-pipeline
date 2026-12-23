@@ -76,8 +76,14 @@ The tests run offline against the committed fixtures and triage log.
 to overwrite an existing database, so pass `--db-path` to start a new one
 alongside the committed `data/funnel_log.db`.
 
-SEC requires a descriptive User-Agent with contact details on EDGAR
-requests. Set yours in `scripts/edgar_monitor.py` before running.
+SEC asks automated clients to put a name and a contact in the User-Agent.
+Set yours before any command that uses `--execute`:
+
+```
+export EDGAR_USER_AGENT="Your Name you@your-domain"
+```
+
+Without it, those commands stop with a message and send nothing.
 
 ## License
 

@@ -56,7 +56,8 @@ Output:
     signals/cache/edgar_monitor_{UTC-timestamp}.log  (run log; gitignored)
 
 Engineering preservations from scripts/fetch_sec_public_data.py (canonical):
-- EDGAR_USER_AGENT format (the contact is a placeholder in this public copy)
+- a User-Agent with a contact, read from the EDGAR_USER_AGENT environment
+  variable (SEC asks automated clients to say who they are)
 - SEC_RATE_LIMIT_SLEEP = 0.15 between paginated calls
 - Accept-Encoding: gzip, deflate
 - sys.stdout.reconfigure(encoding="utf-8", errors="replace") in main()
@@ -73,6 +74,7 @@ from __future__ import annotations
 import argparse
 import html
 import logging
+import os
 import re
 import sys
 import time
@@ -96,9 +98,8 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 EDGAR_FTS_URL = "https://efts.sec.gov/LATEST/search-index"
 
-# SEC fair-access policy: User-Agent must include contact info.
-# Replace the address below with your own contact before running.
-EDGAR_USER_AGENT = "event-driven-research-lab/0.1 (your-contact@example.com)"
+# SEC asks automated clients to put a name and a contact in the User-Agent.
+USER_AGENT_ENV = "EDGAR_USER_AGENT"
 
 # Politeness sleep between paginated calls (SEC publishes 10 req/sec ceiling).
 SEC_RATE_LIMIT_SLEEP = 0.15
@@ -294,8 +295,24 @@ def build_filing_url(cik: str, accession_with_dashes: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# HTTP with retries (handles 429/403 + transient {message: ...} responses)
+# HTTP with retries (handles 429/403/5xx + transient {message: ...} responses)
 # ---------------------------------------------------------------------------
+
+class MissingContactError(RuntimeError):
+    """No usable SEC contact in the environment, so no request may be sent."""
+
+
+def edgar_user_agent() -> str:
+    """The User-Agent for SEC requests, taken from EDGAR_USER_AGENT."""
+    value = os.environ.get(USER_AGENT_ENV, "").strip()
+    if not value or "example.com" in value.lower():
+        raise MissingContactError(
+            f"{USER_AGENT_ENV} is not set to a real contact. SEC asks automated clients to say "
+            f"who they are. Set it to your own name and email, then run this again:\n"
+            f'  export {USER_AGENT_ENV}="Your Name you@your-domain"'
+        )
+    return value
+
 
 def _http_get_with_retries(
     session: requests.Session,
@@ -311,7 +328,7 @@ def _http_get_with_retries(
     Caller parses body (JSON or HTML) and handles content-type validation.
     """
     headers = {
-        "User-Agent": EDGAR_USER_AGENT,
+        "User-Agent": edgar_user_agent(),
         "Accept-Encoding": "gzip, deflate",
     }
     if extra_headers:
@@ -991,6 +1008,12 @@ def main() -> int:
     if not args.execute:
         print("\n[dry run] No HTTP calls made. Re-run with --execute to fetch.")
         return 0
+
+    try:
+        edgar_user_agent()
+    except MissingContactError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
 
     print("\n[execute] Starting fetch...\n")
 

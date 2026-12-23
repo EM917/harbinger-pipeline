@@ -171,7 +171,9 @@ from edgar_monitor import (  # noqa: E402
     NY_TZ,
     PAGINATION_MAX_HITS,
     SEC_RATE_LIMIT_SLEEP,
+    MissingContactError,
     _http_get_with_retries,
+    edgar_user_agent,
     extract_item_section,
     fetch_document_body,
     fetch_filing_index,
@@ -585,6 +587,12 @@ def main() -> int:
     if not args.execute:
         print("\n[dry run] No HTTP calls, no db writes. Re-run with --execute to scan.")
         return 0
+
+    try:
+        edgar_user_agent()
+    except MissingContactError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
 
     # ---- Execute ----
     t0 = time.time()
