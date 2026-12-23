@@ -154,6 +154,82 @@ def test_lookalikes(text, tags):
     assert set(phrases(text)) == tags
 
 
+# ---- joined names ----
+
+@pytest.mark.parametrize("name, tag", [
+    ("license and royalty agreement", "license"),
+    ("patent license and settlement agreement", "license"),
+    ("supply and quality agreement", "supply"),
+    ("Supply and quality Agreement", "supply"),
+    ("supply/quality agreement", "supply"),
+    ("collaboration and research agreement", "collaboration"),
+    ("distribution and promotion agreement", "distribution"),
+    ("offtake and prepayment agreement", "supply"),
+    ("license, supply and technology transfer agreement", "license"),
+    ("license and stock purchase agreement", "license"),
+    ("Joint Venture and Shareholders' Agreement", "collaboration"),
+    ("Joint Venture and Shareholders\u2019 Agreement", "collaboration"),
+    ("joint venture and shareholders\u2019 agreement", "collaboration"),
+    ("License and Right of First Refusal Agreement", "license"),
+    ("license and right to purchase agreement", "license"),
+    ("License and Right to Purchase Agreement", "license"),
+    ("License and Option to Purchase Agreement", "license"),
+    ("SUPPLY AND TRANSFER OF TECHNOLOGY AGREEMENT", "supply"),
+    ("Supply and 3PL Agreement", "supply"),
+    ("Supply and take\u2011or\u2011pay Agreement", "supply"),
+    ("Supply and LP\u2011Gas Storage Agreement", "supply"),
+    ("Supply and All Risk Agreement", "supply"),
+    ("SUPPLY AND ALL RISK AGREEMENT", "supply"),
+    ("Supply and A&B Services Agreement", "supply"),
+    ("supply and on-site support agreement", "supply"),
+    ("Supply and Loan Agreement", "supply"),
+    ("supply and loan agreement", "supply"),
+    ("supply, installation & lease agreement", "supply"),
+    ("supply, lease and maintenance agreement", "supply"),
+    ("supply, credit, storage, and security agreement", "supply"),
+    ("Supply, Storage, Transport, Marketing, Delivery, Billing and Technical Support Agreement", "supply"),
+])
+def test_a_joined_name_is_found_in_any_letter_case(name, tag):
+    text = f"On August 4, 2026, the Company entered into a {name} with Example. It also repaid a promissory note."
+    assert triage(text).surfaced
+    assert phrases(text)[tag] == name
+
+
+@pytest.mark.parametrize("name", [  # known limits
+    "License (Non-Exclusive) Agreement", "License \u2013 Technology Transfer Agreement", "Supply Framework Agreement",
+    "Supply, Storage, Transport, Marketing, Delivery, Billing and Extended Technical Support Agreement",
+    "supply and equipment lease agreement",
+])
+def test_joined_names_that_are_not_found(name):
+    assert not triage(f"The Company entered into a {name}. The Credit Agreement was amended.").surfaced
+
+
+@pytest.mark.parametrize("text", [
+    "provides banking services and entered into a credit agreement",
+    "provides banking services and amended credit agreements",
+    "provides commercial, investment banking and other services under agreements",
+    "signed a commercial and industrial loan agreement",
+    "may not end any license, permit, lease or other agreement",
+    "may not end any lease, license or loan agreement",
+    "limits its lease, license and loan agreements",
+    "sells pumps through distribution and has loan agreements with two banks",
+    "granted a license, and its credit agreement ends in 2027",
+    "changed the ABC Supply and Distribution credit agreement",
+    "needs steel supply; quality agreements are signed later",
+])
+def test_running_text_is_not_a_joined_name(text):
+    assert {t.group for t in find_tags(f"The Company {text}.")} <= {"noise"}
+
+
+def test_every_word_that_ends_a_joined_name():
+    lists = re.findall(r"^- (?:small words and verbs|the first word of).*?: (.+?)\. ", RULES, re.DOTALL | re.MULTILINE)
+    small, noise = [re.split(r",\s+", words) for words in lists]
+    assert (len(small), len(noise)) == (85, 9)
+    for word in [*small, *noise]:
+        assert phrases(f"It has supply and {word} outsourcing agreements.") == {}, word
+        assert phrases(f"The Supply and {word.title()} Outsourcing Agreement.") != {}, word
+
+
 # ---- a look-alike with a short name, next to a real contract ----
 
 @pytest.mark.parametrize("text, tag, phrase", [
@@ -507,7 +583,7 @@ def test_hidden_characters_change_no_tag(path):
 # ---- time ----
 
 @pytest.mark.parametrize("start, repeated", [
-    ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Limited "), ("signed", " "), (".", " "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"),
+    ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Limited "), ("signed", " "), (".", " "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"), ("", "supply, aa bb cc dd ee ff gg hh "), ("supply, ", "a"), ("", "supply, and loan "),
     ("", "Equity Distribution Agreement (the “Distribution Agreement” "), ("the", " "), ("", "“"),
     ("Supply", "\n"), ("Supply", "\n2"), ("Supply", "\n2 "), ("Supply", "\n- 2 - "), ("Supply", " \n- "), ("", "a\n"), ("", "a\n2"),
     ("", "exchange agreement "), ("purchase and sale agreement all", "-"), ("purchase and sale agreement all ", "a"),

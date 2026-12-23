@@ -52,9 +52,20 @@ _SKIPPED = re.compile(
 _START = r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z])|(?i:(?<=agreement)))"
 _SPACE = r"[\s\-\u2010-\u2015]"  # a space or any dash
 _GAP = f"{_SPACE}*"  # may be empty: "SupplyAgreement"
-_NAME_WORDS = (
-    r"supply|licen[cs]e|distribution|manufacturing|collaboration|services|development|"
-    r"commerciali[sz]ation|marketing|purchase|release|option"
+_WORD_GOES_ON = r"[\w&\-\u2010-\u2015]"
+# Joined names stop at these words in small letters: "provides services and entered into a Credit
+# Agreement" names no services agreement. With a capital letter they can be part of a title, as in
+# "Supply and All Risk Agreement".
+_NOT_IN_NAME = (
+    r"(?:an?|the|this|that|these|those|its?|they|their|his|her|we|our|which|who|whose|such|certain|any|all|each|other|"
+    r"both|not?|and|or|but|as|at|by|for|from|in|into|on|per|(?<![Rr]ight\s)(?<![Oo]ption\s)to|under|upon|with|between|"
+    r"among|through|pursuant|is|are|was|were|be|been|has|have|had|will|would|shall|should|may|might|can|could|must|"
+    r"including|enter(?:s|ed|ing)?|sign(?:s|ed|ing)?|execut(?:es?|ed|ing)|amend(?:s|ed|ing)?|terminat(?:es?|ed|ing)"
+    # "License and loan agreements" are two kinds. "A supply and loan agreement" and "a supply, lease and
+    # maintenance agreement" are one contract.
+    r"|(?!(?:(?<=and\s)|(?<=&\s)|(?<=,\s)\w+(?:,\s+\w+){0,5},?\s+(?:and|&)\s+)\w+\s+(?i:agreement)\b)"
+    r"(?:credit|loan|lease|merger|employment|separation|severance|underwriting|security))"
+    rf"(?!{_WORD_GOES_ON})"
 )
 # Joined names stop here: "ABC Distribution, LLC Credit Agreement" is a loan to ABC Distribution.
 # "Limited", "Company" and "Holdings" are ordinary words too, as in "Supply and Limited Warranty
@@ -63,7 +74,8 @@ _COMPANY_SUFFIX = (
     r"(?i:(?<!and\s)(?<!&\s)"
     r"(?:LLC|LLP|LP|PLC|Inc|Incorporated|Corp|Corporation|Ltd|GmbH|AG|SA|NV|BV|SE|SRL|Pte|Pty)"
     r"|(?:Limited|Company|Co|Holdings?)(?=\s+(?:(?!agreement|and\s)[\w-]+\s+){0,3}"
-    r"(?:credit|loan|lease|merger|employment|(?:securities|stock|share|asset|note)\s+purchase)\s))(?![\w-])"
+    r"(?:credit|loan|lease|merger|employment|(?:securities|stock|share|asset|note)\s+purchase)\s))"
+    rf"(?!{_WORD_GOES_ON})"
 )
 _QUOTE = "[\"\u201c\u201d]"
 
@@ -79,19 +91,12 @@ def _phrases(*phrases: str) -> list[str]:
 
 
 def _agreements(*kinds: str) -> list[str]:
-    """Agreement names: "Supply Agreement", and joined names such as
-    "Supply, License and Release Agreement" or "supply and distribution agreement"."""
+    """Agreement names: "Supply Agreement", and joined names with up to seven more words, such
+    as "Supply, License and Release Agreement" or "supply and quality agreement"."""
     joined = r"(?:,\s*(?i:and\s+)?|\s+(?i:and|&)\s+|/)"
-    end = "(?i:agreement)s?"
-    out = []
-    for kind in kinds:
-        kind = kind.replace(" ", _GAP)
-        out += [
-            f"(?i:{kind}){_GAP}{end}",
-            rf"(?=[A-Z])(?i:{kind}){joined}(?:(?!{_COMPANY_SUFFIX})[A-Z][\w&-]*(?:{joined}|\s+)){{1,5}}?{end}",
-            rf"(?i:{kind}){joined}(?:(?i:{_NAME_WORDS})(?:{joined}|\s+)){{1,3}}?{end}",
-        ]
-    return out
+    word = rf"(?!{_COMPANY_SUFFIX}|{_NOT_IN_NAME})[^\W_](?:{_WORD_GOES_ON}|['\u2019])*+"
+    more = rf"{joined}(?:{word}(?:{joined}|\s+)){{1,7}}?"
+    return [f"(?i:{kind.replace(' ', _GAP)})(?:{_GAP}|{more})(?i:agreement)s?" for kind in kinds]
 
 
 # Some names are used for share sales and company purchases, and for commercial

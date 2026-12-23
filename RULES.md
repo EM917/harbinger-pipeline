@@ -36,20 +36,43 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 
 Wording is matched in any letter case, singular or plural, with spaces, dashes or
 nothing between the words. Characters that do not show on the page, such as zero-width
-spaces, are ignored, and so is a page number on a line of its own between two words. Joined names count for each part: "Manufacturing and Supply
-Agreement" gets `manufacturing` and `supply`. "Example" is a filing in
-`data/funnel_log.db`.
+spaces, are ignored, and so is a page number on a line of its own between two words.
+"Example" is a filing in `data/funnel_log.db`.
 
-A joined name ends at a company suffix, so "ABC Distribution, LLC Credit Agreement" is only
-a credit agreement. The suffixes are: LLC, LLP, LP, PLC, Inc, Incorporated, Corp,
-Corporation, Ltd, GmbH, AG, SA, NV, BV, SE, SRL, Pte, Pty. A suffix with full stops, such as
-"S.p.A.", ends the name too. Straight after "and" these letters are not a suffix, as in
-"Supply and PLC Integration Agreement".
+### Joined names
 
-"Limited", "Company", "Co", "Holding" and "Holdings" are ordinary words as well. They count
-as a suffix only in front of credit, loan, lease, merger, employment, or securities, stock,
-share, asset or note purchase, with up to three words between them but no "and". So "Supply
-and Limited Warranty Agreement" is a supply agreement.
+A contract can have a joined name. "Manufacturing and Supply Agreement" gets the tags
+`manufacturing` and `supply`, and "license and royalty agreement" gets `license`. This holds
+for the commercial wordings that end in "agreement". A comma, a slash, "and" or "&" has to
+follow the wording, and then one to seven more words and "agreement". The letter case does
+not matter.
+
+If one of these comes before "agreement", it is not a joined name:
+
+- small words and verbs, in small letters: a, an, the, this, that, these, those, it, its,
+  they, their, his, her, we, our, which, who, whose, such, certain, any, all, each, other,
+  both, no, not, or, but, as, at, by, for, from, in, into, on, per, to, under, upon, with,
+  between, among, through, pursuant, is, are, was, were, be, been, has, have, had, will,
+  would, shall, should, may, might, can, could, must, including, enter, enters, entered,
+  entering, sign, signs, signed, signing, execute, executes, executed, executing, amend,
+  amends, amended, amending, terminate, terminates, terminated, terminating. So "provides
+  services and entered into a Credit Agreement" is only a credit agreement. "Right to" and
+  "option to" can be part of a name, and so can all of these words with a capital letter:
+  "Supply and All Risk Agreement"
+- the first word of a noise name, in small letters: credit, loan, lease, merger, employment,
+  separation, severance, underwriting, security. So "license and loan agreements" is no
+  licence. In a list with "and" that ends in "agreement" (not "agreements"), the word is
+  part of the name, as in "a supply and loan agreement" or "a supply, lease and maintenance
+  agreement"
+- a company suffix. So "ABC Distribution, LLC Credit Agreement" is only a credit agreement.
+  The suffixes are: LLC, LLP, LP, PLC, Inc, Incorporated, Corp, Corporation, Ltd, GmbH, AG, SA,
+  NV, BV, SE, SRL, Pte, Pty. A suffix with full stops, such as "S.p.A.", ends the name too.
+  Straight after "and" these letters are not a suffix, as in "Supply and PLC Integration
+  Agreement"
+- "Limited", "Company", "Co", "Holding" or "Holdings" in front of credit, loan, lease, merger,
+  employment, or securities, stock, share, asset or note purchase, with up to three words
+  between them but no "and". Elsewhere they are ordinary words, so "Supply and Limited Warranty
+  Agreement" is a supply agreement
 
 ### Commercial
 
@@ -243,6 +266,15 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   filing also has noise wording. "An agreement to supply wafers", "a manufacturing
   contract" or "a Master Purchase Agreement" next to a loan is held back. Without noise
   wording it is surfaced as `no_tag`.
+- **Some joined names are not found**, and then the same happens: a part in brackets or
+  quotes ("License (Non-Exclusive) Agreement"), a dash with spaces around it ("License –
+  Technology Transfer Agreement"), more than seven more words, a name without a joining word
+  ("Supply Framework Agreement"), and in small letters a loan or similar with a word in
+  front of it. "A supply and equipment lease agreement" is held back as a lease, also
+  without other noise wording.
+- **Running text can look like a joined name.** A loan filing that says "cash management
+  services and swap agreements" is tagged `customer_services` and surfaced. So is one in all
+  capitals: "PROVIDES SERVICES AND ENTERED INTO A CREDIT AGREEMENT".
 - **A sign can belong to something else.** "A Technology Exchange Agreement", followed by
   a sentence about newly issued shares, is tagged `warrant_exchange`.
 - **A noise name can be part of a commercial name.** The rules know Renewable Energy and
