@@ -212,7 +212,8 @@ count, unless one of these stands between the two:
 If the name in quotes belongs to the look-alike, "the Distribution Agreement" after it (or
 this, such, said, each) does not count either, if it has a capital letter. Every other
 mention counts as a contract of its own: "an exclusive Distribution Agreement", "the
-distribution agreement with Acme", "Master Services Agreement". Three limits:
+distribution agreement with Acme", "Master Services Agreement". So does "the Services
+Agreement" if the name in quotes is "Service Agreement". Three limits:
 
 - A heading that only says "Distribution Agreement" counts too. So a share sale filing
   with such a heading is surfaced.

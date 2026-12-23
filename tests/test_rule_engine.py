@@ -299,6 +299,13 @@ def test_every_word_that_ends_a_joined_name():
     # Without capitals it is not the short name.
     ("the Company entered into an Equity Distribution Agreement (the “Distribution Agreement”). It also extended the "
      "distribution agreement with Acme.", "distribution", "distribution agreement"),
+    # "Services Agreement" is not the short name "Service Agreement".
+    ("the Company closed the sale under the Merger Agreement and entered into a Transition Service Agreement (the "
+     "“Service Agreement”) with the buyer. It also renewed the Services Agreement with Example Health, its largest "
+     "customer, for $60 million.", "customer_services", "Services Agreement"),
+    ("the Company entered into an Executive Service Agreement (the “Service Agreement”) with its new chief executive. On "
+     "the same day it extended the Services Agreement with Example Health. The Credit Agreement was also amended.",
+     "customer_services", "Services Agreement"),
     # The share sale has no short name, so "the Distribution Agreement" is a contract of its own.
     ("the Company entered into an Equity Distribution Agreement and extended the Distribution Agreement with Acme.",
      "distribution", "Distribution Agreement"),
@@ -358,6 +365,10 @@ BANKS = ", ".join(f"Example Securities Number {n} LLC" for n in range(12))
      "Agreement”). The Distribution Agreement sets out the split.", {"merger_acquisition"}),
     ("a Merger Agreement and a Transitional Services Agreement (the “Services Agreement”). This Services Agreement ends "
      "after a year.", {"merger_acquisition"}),
+    ("a Merger Agreement and a Transition Services Agreement (the “Services Agreement”). THE SERVICES AGREEMENT ends "
+     "after a year. The Services\u2011Agreement cannot be renewed.", {"merger_acquisition"}),
+    ("Equity Distribution Agreements with two banks (each, a “Distribution Agreement”). The Distribution Agreements "
+     "end in 2027.", {"equity_financing"}),
     ("a Loan Agreement and a Limited Partnership Agreement (the “Partnership Agreement”). The Partnership Agreement "
      "names the general partner.", {"debt"}),
     ("a Stock Exchange Agreement (the “Exchange Agreement”). Under the Exchange Agreement, all shares of Target are "

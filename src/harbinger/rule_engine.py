@@ -231,9 +231,9 @@ def _lookalike(full_name: str, short_name: str) -> re.Pattern[str]:
     [full], [short] = _phrases(full_name), _phrases(short_name)
     return re.compile(
         f"(?P<full>{_START}{full})"
-        rf"|(?P<definition>{_QUOTE}{short}[,.;]?{_QUOTE})"
-        rf"|(?P<reference>\b(?i:the|this|such|said|each)\s+(?=[A-Z]){short})"
-        rf"|(?P<other>{_ANOTHER_CONTRACT})"
+        rf"|{_QUOTE}(?P<quoted>{short})[,.;]?{_QUOTE}"
+        rf"|\b(?i:the|this|such|said|each)\s+(?=[A-Z])(?P<named>{short})"
+        rf"|{_ANOTHER_CONTRACT}"
     )
 
 
@@ -256,19 +256,23 @@ def _hide_lookalikes(tag: str, body_text: str) -> str:
     A quoted short name stands for the nearest contract before it. If that is the
     look-alike, "the Distribution Agreement" further on means the look-alike too. "An
     exclusive Distribution Agreement" or "the distribution agreement with Acme", without
-    capitals, never does: it is a contract of its own."""
+    capitals, never does: it is a contract of its own. So is "the Services Agreement" if
+    the short name in quotes is "Service Agreement"."""
     if tag not in _LOOKALIKES:
         return body_text
-    nearest = short_name = False  # does it stand for the look-alike?
+    nearest = False  # is the nearest contract the look-alike?
+    short_names = set()  # what stands for the look-alike
 
     def hide(m: re.Match[str]) -> str:
-        nonlocal nearest, short_name
-        if m.lastgroup == "definition":
-            short_name = nearest
-        elif m.lastgroup == "reference":
-            nearest = short_name
+        nonlocal nearest
+        # Any dash or space, singular or plural.
+        name = re.sub(r"[^a-z]", "", (m["quoted"] or m["named"] or "").lower()).rstrip("s")
+        if m["quoted"]:
+            (short_names.add if nearest else short_names.discard)(name)
+        elif m["named"]:
+            nearest = name in short_names
         else:
-            nearest = m.lastgroup == "full"
+            nearest = bool(m["full"])
         return " " * len(m.group()) if nearest else m.group()
 
     return _LOOKALIKES[tag].sub(hide, body_text)
@@ -281,6 +285,7 @@ def _hide_lookalikes(tag: str, body_text: str) -> str:
 # A heading, not "incorporated into this Item 1.01". It can be glued to the text before it: "oItem 1.01".
 _ITEM_HEADING = re.compile(
     r"(?i)(?<!\bthis\s)(?<!\bin\s)(?<!\bto\s)(?<!\bof\s)(?<!\bunder\s)(?<!\bsee\s)items?\s*\d\.\d\d")
+
 
 @dataclass(frozen=True)
 class Tag:
