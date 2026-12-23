@@ -110,9 +110,38 @@ def submission(name: str, content: str) -> str:
             f"<DOCUMENT>\n<TYPE>8-K\n<SEQUENCE>1\n<FILENAME>{name}\n<TEXT>\n{content}\n</TEXT>\n</DOCUMENT>\n</SEC-DOCUMENT>\n")
 
 
-def test_a_plain_text_filing_keeps_its_lines():
-    lines = "Item 1.01\n\n   The Company entered into a Supply\n   Agreement with R&D <5% of sales."
+WORD_PROCESSOR = ('<HTML xmlns="http://www.w3.org/TR/REC-html40">\n<BODY BGCOLOR="WHITE">\n'
+                  '<P STYLE="margin:0">Item 1.01</P>\n<P STYLE="margin:0">A <B>S</B>upply <B>A</B>greement.</P></BODY></HTML>')
+FRAGMENT = '<P ALIGN="JUSTIFY">Item 1.01</P>\n<P ALIGN="JUSTIFY">A Supply&nbsp;Agreement.</P>'
+
+
+@pytest.mark.parametrize("name", ["body.htm", "BODY.HTML", "body.txt", ""])
+@pytest.mark.parametrize("content", [
+    WORD_PROCESSOR, FRAGMENT, "Item 1.01<br />A Supply&nbsp;Agreement.", "<TABLE><TR><TD>Item 1.01<TD NOWRAP>A Supply Agreement.</TABLE>",
+], ids=["word processor", "fragment", "line break", "table"])
+def test_html_is_never_returned_with_its_tags(name, content):
+    assert submission_text(submission(name, content)) == "Item 1.01\nA Supply Agreement."
+
+
+def test_bold_type_alone_makes_a_document_html():
+    assert submission_text(submission("body.txt", "A <B>S</B>upply <B>A</B>greement.")) == "A Supply Agreement."
+
+
+def test_a_document_with_an_html_name_and_no_tags_is_html():
+    assert submission_text(submission("body.htm", "A Supply&nbsp;Agreement for R&amp;D")) == "A Supply Agreement for R&D"
+
+
+@pytest.mark.parametrize("lines", [
+    "Item 1.01\n\n   The Company entered into a Supply\n   Agreement with R&D <5% of sales.",
+    "Item 1.01\n\n   Sales <p and q> of a Supply\n   Agreement, see <a@test.invalid>.",
+])
+def test_a_plain_text_filing_keeps_its_lines(lines):
     assert submission_text(submission("body.txt", lines)).strip() == lines
+
+
+def test_the_table_marks_of_a_plain_text_filing_are_left_out():
+    table = "<TABLE>\n<CAPTION>\n  Year    Price\n<S>       <C>\n  2026    $1<F1>\n</TABLE>"
+    assert submission_text(submission("body.txt", table)).split() == ["Year", "Price", "2026", "$1[F1]"]
 
 
 def test_a_filing_that_is_only_a_pdf_has_no_text():

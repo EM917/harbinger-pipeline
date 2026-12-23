@@ -12,6 +12,10 @@ from __future__ import annotations
 
 import re
 
+# Tags that only HTML has. Old plain text filings mark tables with <TABLE>, <CAPTION>, <S> and <C>.
+HTML_TAG = re.compile(
+    r"(?i)<(?:html|head|title|body|div|span|p|br|hr|font|center|h[1-6]|[ou]l|li|t[dhr])(?:\s+[\w:-]+\s*=[^<>]*|\s*/?)>"
+    r"|</(?:a|b|em|i|strong|su[bp]|u)>")
 COMMENT = re.compile(r"(?s)<!--.*?-->")
 # The title and the XBRL header are not on the page. The other tags go because the parser
 # stops at the first </html>, and some filings have text after it.
@@ -36,9 +40,11 @@ def html_text(html: str) -> str:
 
 def submission_text(submission: str) -> str:
     """The text of the main document in a filing's complete .txt file. Empty if it has none, like a PDF."""
-    from edgar.core import is_probably_html
     from edgar.sgml import FilingSGML
 
     filing = FilingSGML.from_text(submission)
-    document = filing.html()  # despite its name, this is also the content of a plain text document
-    return html_text(document) if document and is_probably_html(document) else filing.text() or ""
+    document = filing.attachments.primary_html_document  # despite its name, this can be plain text or a PDF
+    content = document and document.content
+    if isinstance(content, str) and (document.normalized_extension in (".htm", ".html") or HTML_TAG.search(content)):
+        return html_text(content)
+    return filing.text() or ""
