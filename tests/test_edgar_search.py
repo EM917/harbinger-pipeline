@@ -37,6 +37,12 @@ def test_only_item_101_filings_are_kept_and_the_items_filter_is_not_used(sec):
     assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
 
 
+def test_a_zero_width_space_between_two_words_does_not_hide_a_contract(sec):
+    sec.add_filing(SUPPLY, HEADER + "The Credit Agreement was amended. The Company signed a&#8203;supply&#8203;agreement.")
+    [record] = find_agreements(*WEEK).agreements
+    assert [t.phrase for t in record.tags if t.tag == "supply"] == ["supply\u200bagreement"]
+
+
 def test_the_link_to_a_filing_has_no_leading_zeros():
     link = "https://www.sec.gov/Archives/edgar/data/1282631/000000000126000001/0000000001-26-000001-index.htm"
     assert filing_url("0001282631", "0000000001-26-000001") == filing_url("1282631", "0000000001-26-000001") == link

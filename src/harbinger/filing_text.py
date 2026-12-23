@@ -23,7 +23,8 @@ COMMENT = re.compile(r"(?s)<!--.*?-->")
 OUTSIDE = re.compile(r"(?is)<(title|ix:header)\b.*?</\1\s*>|</?(?:html|head|body)\b[^>]*>")
 BLOCK = re.compile(
     r"(?i)(?=</?(?:address|article|blockquote|br|caption|center|d[dlt]|div|h[1-6r]|li|[ou]l|p|pre|section|t[dhr]|table)\b)")
-INVISIBLE = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")  # soft hyphens and spaces without width, also inside words
+INVISIBLE = re.compile("[\u00ad\u200c\u200d\u2060\ufeff]")  # soft hyphens and the like, also inside words
+ZERO_WIDTH_SPACE = "\u200b"  # kept between two letters, because it can be the only gap between two words
 END = "END-OF-FILING"
 
 
@@ -43,7 +44,10 @@ def html_text(html: str) -> str:
     text = html_to_text(BLOCK.sub("\n", " ".join(html.split())) + "\n" + END).rstrip()
     if not text.endswith(END):  # the parser can give up without an error, for example on very deep nesting
         raise ValueError("the document could be read only in part")
-    lines = (" ".join(line.split()) for line in INVISIBLE.sub("", text.removesuffix(END)).split("\n"))
+    lines = []
+    for line in INVISIBLE.sub("", text.removesuffix(END)).split("\n"):
+        words = [word.strip(ZERO_WIDTH_SPACE) for word in line.split()]
+        lines.append(" ".join(word for word in words if word))
     return "\n".join(line for line in lines if line)
 
 

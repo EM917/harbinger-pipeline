@@ -72,6 +72,7 @@ def test_a_long_cell_is_not_cut(length):
     ("<p><b>S</b>upply <i>Agree</i>ment</p>", "Supply Agreement"),
     ("<p>Supply\n      Agreement</p>", "Supply Agreement"),
     ("<p>Supply&nbsp;Agree&shy;ment</p>", "Supply Agreement"),
+    ("<p>a&#8203;supply &#8203;agreement&#8203;</p><p>&#8203;</p><p>&#8203; &#8203;</p><p>End</p>", "a\u200bsupply agreement\nEnd"),
     ("<p>Sup<!-- <title> -->ply Agreement</p><title>x</title>", "Supply Agreement"),
     ("<!-- never closed\n<p>Supply Agreement</p>", "Supply Agreement"),
     ("<p>Supply</p><p>Agreement</p>", "Supply\nAgreement"),
