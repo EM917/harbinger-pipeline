@@ -152,8 +152,9 @@ class FakeSec:
 
     def normal_answer(self, request: httpx2.Request) -> httpx2.Response:
         if request.url.host == "efts.sec.gov":
-            start = int(request.url.params.get("from", 0))
-            hits = {"total": {"value": len(self.hits), "relation": "eq"}, "hits": self.hits[start:start + 100]}
+            start, cik = int(request.url.params.get("from", 0)), request.url.params.get("ciks")
+            found = [h for h in self.hits if not cik or cik in h["_source"]["ciks"]]
+            hits = {"total": {"value": len(found), "relation": "eq"}, "hits": found[start:start + 100]}
             return httpx2.Response(200, json={"hits": hits})
         if request.url.path == "/files/company_tickers.json":
             return httpx2.Response(200, json={str(n): {"cik_str": cik, "ticker": ticker, "title": "A COMPANY"}

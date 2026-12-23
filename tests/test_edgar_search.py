@@ -320,6 +320,35 @@ def test_a_result_without_what_every_filing_has_is_an_error(sec, field, value):
         find_agreements(*WEEK)
 
 
+@pytest.mark.parametrize("filed", ["2026-08-02", "2026-08-08", "2025-08-05"])
+def test_a_result_from_another_day_is_an_error(sec, filed):
+    sec.add_filing(SUPPLY)
+    sec.add_filing(LOAN, filed=filed)
+    with pytest.raises(EdgarSearchError, match="its date was not asked for"):
+        find_agreements(*WEEK)
+
+
+def test_a_result_from_another_company_is_an_error(sec):
+    sec.add_filing(SUPPLY)
+    everything = sec.normal_answer(httpx2.Request("GET", "https://efts.sec.gov/LATEST/search-index"))
+    sec.answer = lambda request: everything
+    with pytest.raises(EdgarSearchError, match="it is not from CIK 1067983"):
+        find_agreements(*WEEK, cik="1067983")
+
+
+def test_companies_that_file_together_are_not_mixed_up(sec):
+    sec.add_filing(SUPPLY)
+    source = sec.hits[0]["_source"]
+    source["ciks"] = ["0000000777", "0001282631"]
+    source["display_names"] = ["NETLIST SUBSIDIARY LLC  (CIK 0000000777)", "NETLIST INC  (NLST)  (CIK 0001282631)"]
+    for asked, company, cik in [({"ticker": "NLST"}, "NETLIST INC", "1282631"), ({"cik": "1282631"}, "NETLIST INC", "1282631"),
+                                ({"cik": "777"}, "NETLIST SUBSIDIARY LLC", "777"), ({}, "NETLIST SUBSIDIARY LLC", "777")]:
+        [record] = find_agreements(*WEEK, **asked).agreements
+        assert (record.company, record.cik, record.reason) == (company, cik, "no_tag")
+        assert f"/{cik}/" in record.url
+    assert find_agreements(*WEEK, cik="1282631").agreements[0].ticker == "NLST"
+
+
 def test_a_filing_without_a_company_name_is_listed_by_its_number(sec):
     sec.add_filing(SUPPLY)
     del sec.hits[0]["_source"]["display_names"]

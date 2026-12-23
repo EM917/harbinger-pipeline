@@ -91,19 +91,25 @@ class _Hit:
     items: tuple[str, ...]  # empty if they are unknown
 
 
-def _hit(result: dict) -> _Hit:
-    """Raises EdgarSearchError if EDGAR left out something that every filing has."""
+def _hit(result: dict, asked: dict) -> _Hit:
+    """asked is what the search asked for. Raises EdgarSearchError if EDGAR left out something
+    that every filing has, or if the result is not one that was asked for."""
     try:
         source = result["_source"]
         accession = re.sub(r"(\d{10})(\d{2})(\d{6})", r"\1-\2-\3", source["adsh"].replace("-", ""))
         if not (ACCESSION.fullmatch(accession) and result["_id"] and source["form"]):
             raise ValueError("no accession number, document or form")
-        cik = str(int(source["ciks"][0]))
-        name = (source.get("display_names") or [f"CIK {cik}"])[0]
+        filed = date.fromisoformat(source["file_date"]).isoformat()
+        if not asked.get("startdt", filed) <= filed <= asked.get("enddt", filed):
+            raise ValueError("its date was not asked for")
+        ciks = [int(c) for c in source["ciks"]]
+        cik = int(asked.get("ciks", ciks[0]))  # companies can file together, so it need not be the first
+        if cik not in ciks:
+            raise ValueError(f"it is not from CIK {cik}")
+        names = dict(zip(ciks, source.get("display_names") or []))  # EDGAR lists both in the same order
         return _Hit(
-            accession, result["_id"], cik, form=source["form"], filed=date.fromisoformat(source["file_date"]).isoformat(),
-            company=re.sub(r"\s{2,}\([^)]*\)", "", name).strip(),  # EDGAR adds "  (TICKER)  (CIK 0001282631)"
-            items=item_codes(source),
+            accession, result["_id"], str(cik), form=source["form"], filed=filed, items=item_codes(source),
+            company=re.sub(r"\s{2,}\([^)]*\)", "", names.get(cik, f"CIK {cik}")).strip(),  # "  (TICKER)  (CIK 0001282631)"
         )
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
         raise EdgarSearchError(
@@ -136,7 +142,7 @@ def _page(params: dict) -> tuple[int, list[_Hit]]:
     last = params.get("from", 0) + len(results)
     if results and last > total:  # then the total is wrong, and nothing says how many are missing
         raise EdgarSearchError(f"EDGAR reported {total} search results but gave number {last}")
-    return total, [_hit(r) for r in results]
+    return total, [_hit(r, params) for r in results]
 
 
 def _search(**params: str) -> list[_Hit]:
