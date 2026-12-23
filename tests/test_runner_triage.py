@@ -8,7 +8,7 @@ import sqlite3
 import pytest
 
 import run_weekly_scan
-from conftest import Response
+from conftest import Response, search_answer
 from harbinger.edgar_search import read_filing
 
 WEEK = "2026-W40"
@@ -99,15 +99,39 @@ def test_a_hit_that_lists_other_items_is_left_out(edgar, scan):
     assert rows(db_path, "SELECT COUNT(*) FROM raw_hits") == [(0,)]
 
 
-@pytest.mark.parametrize("sics", [None, []])
-def test_hits_without_a_sic_code_are_counted_in_the_notes(edgar, scan, sics):
+@pytest.mark.parametrize("sics", [None, [], [None]])
+def test_the_summary_counts_filings_without_an_industry_code(edgar, scan, sics, capsys):
     edgar.add_filing(LOAN, HEADER, sics=sics)
     edgar.add_filing(UNREADABLE, HEADER, sics=["9999"])
     _, db_path = scan("--week", WEEK)
-    [(status, notes, stored)] = rows(
-        db_path, "SELECT scan_status, notes, (SELECT COUNT(*) FROM raw_hits) FROM weekly_scans")
-    assert (status, stored) == ("success", 0)
-    assert " no_sic=1 " in notes
+    out = capsys.readouterr().out
+    assert "no SIC code:     1 (" in out
+    assert f"no industry code (SIC) for 1 filings. They are left out: {LOAN}\n" in out
+    assert rows(db_path, "SELECT scan_status, (SELECT COUNT(*) FROM raw_hits) FROM weekly_scans") == [("success", 0)]
+
+
+@pytest.mark.parametrize("sics", [[3674], "3674", ["9999", "3674 "]])
+def test_an_industry_code_can_have_another_form(edgar, scan, sics):
+    edgar.add_filing(LOAN, HEADER, sics=sics)
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT COUNT(*) FROM raw_hits") == [(1,)]
+
+
+@pytest.mark.parametrize("sics", ["0700", "700", 700])
+@pytest.mark.parametrize("watched", ["0700", "700"])
+def test_an_industry_code_that_starts_with_zero_is_found(edgar, scan, sics, watched):
+    edgar.add_filing(LOAN, HEADER, sics=[sics])
+    _, db_path = scan("--week", WEEK, "--sic", watched)
+    assert rows(db_path, "SELECT sic_code FROM raw_hits") == [("0700",)]
+
+
+def test_the_industry_codes_of_all_hits_of_a_filing_count(edgar, scan):
+    edgar.add_filing(LOAN, HEADER, sics=["3674"])
+    source = edgar.filings[LOAN][0]
+    edgar.search = lambda params: search_answer(3, [
+        {"_id": f"{LOAN}:{n}", "_source": {**source, "sics": sics}} for n, sics in enumerate(([], ["9999"], ["3674"]))])
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT accession_number, sic_code FROM raw_hits") == [(LOAN, "9999")]
 
 
 def test_press_releases_are_fetched_only_for_surfaced_filings(edgar, scan):

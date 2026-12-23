@@ -172,7 +172,7 @@ def parse_sic_codes(text: str | None, config: dict) -> set[str]:
     source = "--sic"
     if text is None:
         text, source = ",".join(str(s) for s in config["default_sic_codes"] or []), "default_sic_codes in the config"
-    return set(_parse_codes(text, r"[0-9]{3,4}", source, "3674"))
+    return {code.zfill(4) for code in _parse_codes(text, r"[0-9]{3,4}", source, "3674")}
 
 
 def resolve_effective_params(args, config: dict) -> dict:
@@ -482,6 +482,23 @@ def fetch_paginated_hits(
 # Per-Item query
 # ---------------------------------------------------------------------------
 
+def sic_codes(source: dict) -> list[str]:
+    """The industry codes of a search result, as strings of four digits. Empty if EDGAR gave none."""
+    sics = source.get("sics") or []
+    return [str(s).strip().zfill(4) for s in (sics if isinstance(sics, list) else [sics]) if s]
+
+
+def one_hit_per_filing(hits: list[dict]) -> list[dict]:
+    """EDGAR lists a filing once for each document that matches. Keep the first of these
+    hits, with the industry codes of all of them, because one can lack the codes."""
+    filings: dict[str, dict] = {}
+    for hit in hits:
+        source = hit["_source"]
+        kept = filings.setdefault(source["adsh"], {**hit, "_source": {**source, "sics": []}})["_source"]["sics"]
+        kept += [code for code in sic_codes(source) if code not in kept]
+    return list(filings.values())
+
+
 def fetch_item_hits(
     item: str,
     start_date: str,
@@ -519,28 +536,12 @@ def fetch_item_hits(
             items_filtered.append(hit)
         else:
             false_positives += 1
-    # Dedupe by accession: EDGAR FTS indexes the same
-    # accession multiple times when a filing has multiple documents (8-K
-    # body + exhibits each get their own `_id` like `{adsh}:{filename}`).
-    # All same-adsh entries carry identical _source metadata (items,
-    # display_names, file_date, sics) for our purposes, so safely keep
-    # first occurrence and discard the rest.
-    deduped: list[dict] = []
-    seen_adsh: set[str] = set()
-    dup_count = 0
-    for hit in items_filtered:
-        adsh = hit.get("_source", {}).get("adsh")
-        if adsh and adsh in seen_adsh:
-            dup_count += 1
-            continue
-        if adsh:
-            seen_adsh.add(adsh)
-        deduped.append(hit)
+    deduped = one_hit_per_filing(items_filtered)
     log.info(
         f"  post-filter on _source.items: kept {len(items_filtered)} / {len(raw_hits)} "
         f"({false_positives} phrase-match false positives discarded, {unknown_items} kept without a usable item list); "
         f"dedup by adsh: kept {len(deduped)} / {len(items_filtered)} "
-        f"({dup_count} duplicate-accession entries discarded)"
+        f"({len(items_filtered) - len(deduped)} duplicate-accession entries discarded)"
     )
     return deduped, cap_hit
 
@@ -549,22 +550,14 @@ def fetch_item_hits(
 # SIC filter (client-side from _source.sics; no HTTP)
 # ---------------------------------------------------------------------------
 
-def filter_by_sic(hits: list[dict], sic_set: set[str]) -> tuple[list[dict], int]:
-    """Split hits into (matched, unmatched_count) based on _source.sics ∩ sic_set.
+def filter_by_sic(hits: list[dict], sic_set: set[str], log: logging.Logger) -> tuple[list[dict], int]:
+    """The hits from the watched industries, and how many have no industry code at all.
 
-    A hit without a SIC code is in no watched industry, so it counts as unmatched."""
-    matched: list[dict] = []
-    unmatched = 0
-    for hit in hits:
-        hit_sics = hit.get("_source", {}).get("sics", [])
-        if not hit_sics:
-            unmatched += 1
-            continue
-        if any(s in sic_set for s in hit_sics):
-            matched.append(hit)
-        else:
-            unmatched += 1
-    return matched, unmatched
+    Those are in no watched industry, so they are left out. The log names them."""
+    unknown = [hit["_source"]["adsh"] for hit in hits if not sic_codes(hit["_source"])]
+    if unknown:
+        log.warning(f"EDGAR gave no industry code (SIC) for {len(unknown)} filings. They are left out: {', '.join(unknown)}")
+    return [hit for hit in hits if sic_set.intersection(sic_codes(hit["_source"]))], len(unknown)
 
 
 # ---------------------------------------------------------------------------
@@ -1060,7 +1053,8 @@ def main() -> int:
         except EdgarSearchError as e:
             main_log.error(f"{e}. No digest written.")
             return 1
-        matched, unmatched = filter_by_sic(hits, params["sic_set"])
+        matched, _ = filter_by_sic(hits, params["sic_set"], main_log)
+        unmatched = len(hits) - len(matched)
         per_item_matched[item] = matched
         per_item_unmatched[item] = unmatched
         per_item_cap_hit[item] = cap_hit

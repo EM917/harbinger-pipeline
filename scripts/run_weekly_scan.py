@@ -35,8 +35,10 @@ What the runner promises:
   a filing whose market cap is unknown is still surfaced.
 
 Search uses the phrase "Item 1.01" and then checks each filing's own item list. A
-hit without a usable item list is kept and read. A hit without a SIC code belongs to no
-watched industry; the week's notes say how many there were (no_sic).
+hit without a usable item list is kept and read. A filing without a SIC code belongs to
+no watched industry and is left out. The end of the scan says how many there were, and
+the log has their accession numbers. They do not make the week partial, because some
+filers never get a code.
 EDGAR's items= parameter returned stale answers in May 2026; the details are in
 edgar_monitor.py.
 
@@ -110,6 +112,7 @@ from edgar_monitor import (  # noqa: E402
     fetch_main_document,
     filter_by_sic,
     load_config,
+    one_hit_per_filing,
     parse_display_name,
     parse_item_codes,
     parse_sic_codes,
@@ -688,16 +691,19 @@ def scan_and_store(
     session = requests.Session()
 
     # ---- Phase 1: hit retrieval (per item), merge unique accessions ----
-    merged: dict[str, dict] = {}  # adsh -> {"hit": hit, "trigger_item": first queried item that matched}
+    all_hits: list[dict] = []
+    trigger_items: dict[str, str] = {}  # adsh -> first queried item that matched
     cap_hit_any = False
     for item in items:
         log.info(f"---- Querying Item {item} ----")
         hits, cap_hit = fetch_item_hits(item, start_date, end_date, session, log)
         cap_hit_any = cap_hit_any or cap_hit
+        all_hits += hits
         for h in hits:
-            merged.setdefault(h["_source"]["adsh"], {"hit": h, "trigger_item": item})
+            trigger_items.setdefault(h["_source"]["adsh"], item)
         time.sleep(SEC_RATE_LIMIT_SLEEP)
-    raw_count_run = len(merged)
+    filings = one_hit_per_filing(all_hits)
+    raw_count_run = len(filings)
     log.info(f"retrieved {raw_count_run} unique accessions across items={items} (pre-SIC)")
     if cap_hit_any:
         log.warning(
@@ -705,11 +711,9 @@ def scan_and_store(
             f"chunk this week via --start-date/--end-date + --scan-week + --allow-rescan"
         )
 
-    # ---- Phase 2: SIC filter (client-side, pre-storage; see 'wrong_sic' reconcile note) ----
-    sic_matched_hits, sic_unmatched_n = filter_by_sic([v["hit"] for v in merged.values()], sic_set)
-    matched_adsh = {h["_source"]["adsh"] for h in sic_matched_hits}
-    no_sic = sum(not v["hit"]["_source"].get("sics") for v in merged.values())
-    log.info(f"SIC filter: {len(matched_adsh)} matched, {sic_unmatched_n} filtered out (counted only, not stored), "
+    # ---- Phase 2: SIC filter ----
+    matched, no_sic = filter_by_sic(filings, sic_set, log)
+    log.info(f"SIC filter: {len(matched)} matched, {raw_count_run - len(matched)} filtered out (counted only, not stored), "
              f"{no_sic} of them because EDGAR gave no SIC code")
 
     # ---- Phase 3: fetch, tag and store each filing ----
@@ -721,11 +725,10 @@ def scan_and_store(
     candidate_tickers: list[str] = []
     exhibit99_failures: list[str] = []
 
-    for adsh, entry in merged.items():
-        if adsh not in matched_adsh:
-            continue
-        src = entry["hit"]["_source"]
-        trigger_item = entry["trigger_item"]
+    for hit in matched:
+        src = hit["_source"]
+        adsh = src["adsh"]
+        trigger_item = trigger_items[adsh]
         display = (src.get("display_names") or [""])[0]
         ticker, company, cik_dn = parse_display_name(display)
         ciks = src.get("ciks", [])
@@ -867,7 +870,7 @@ def scan_and_store(
 
     complete = counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
     note = (
-        f"raw={raw_count_run} preparse_matched={len(matched_adsh)} no_sic={no_sic} "
+        f"raw={raw_count_run} preparse_matched={len(matched)} no_sic={no_sic} "
         f"inserted={counters['inserted']} read_again={counters['read_again']} "
         f"skipped_existing={counters['skipped_existing']} "
         f"meta_unparseable={counters['meta_unparseable']}(new={counters['unparseable_new']}) "
@@ -881,7 +884,7 @@ def scan_and_store(
     )
     return {
         **counters, "status": "success" if complete else "partial", "note": note, "raw_count": raw_count_run,
-        "matched": len(matched_adsh), "candidate_tickers": candidate_tickers,
+        "matched": len(matched), "no_sic": no_sic, "candidate_tickers": candidate_tickers,
         "error": f"cut off: EDGAR lists more than {PAGINATION_MAX_HITS} hits" if cap_hit_any else None,
     }
 
@@ -892,6 +895,7 @@ def print_summary(scan_week: str, start_date: str, end_date: str, items: list[st
     for gap in week["gaps"]:
         print(f"  missing:         {gap}")
     print(f"  filings found:   {run['raw_count']} with Item {'/'.join(items)}, {run['matched']} in the watched industries")
+    print(f"  no SIC code:     {run['no_sic']} (EDGAR gave no industry code, so they are left out; the log names them)")
     print(f"  stored this run: {run['inserted']} new, {run['read_again']} read again, "
           f"{run['skipped_existing']} already stored, "
           f"{run['meta_unparseable']} without a ticker or CIK (kept in meta_unparseable_hits)")
