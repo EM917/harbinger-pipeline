@@ -716,7 +716,7 @@ def fetch_main_document(
     time.sleep(SEC_RATE_LIMIT_SLEEP)
     if text is None:
         return None, f"doc: {error}"
-    if not _ANY_ITEM_RE.search(text):
+    if not _ANY_ITEM_RE.search(text.replace("\u200b", "")):  # a zero-width space can stand in a number
         return None, f"doc: {filename} has no item number, so it is not the filing"
     return text, None
 
@@ -752,6 +752,7 @@ def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str
     """
     if not clean_text:
         return "[empty document body]"
+    clean_text = clean_text.replace("\u200b", "")  # a zero-width space can stand inside "1.01"
     all_matches = list(_ITEM_HEADER_RE.finditer(clean_text))
     if not all_matches:
         return f"[no Item N.NN headers found in body]"

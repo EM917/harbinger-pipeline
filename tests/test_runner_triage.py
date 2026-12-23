@@ -125,6 +125,14 @@ def test_a_stored_filing_is_decided_again_when_edgar_no_longer_gives_a_ticker(ed
     assert rows(db_path, "SELECT scan_status, (SELECT COUNT(*) FROM meta_unparseable_hits) FROM weekly_scans") == [("success", 0)]
 
 
+@pytest.mark.parametrize("number", ["1.\u200b01", "1\u200b.01", "\u200b1.01"])
+def test_a_zero_width_space_in_the_item_number_changes_nothing(edgar, scan, number):
+    edgar.add_filing(SUPPLY_AND_LOAN, f"Item {number} The Company entered into a Supply Agreement for wafers with Example Digital.")
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT body_excerpt, scan_status FROM raw_hits, weekly_scans") == [
+        ("The Company entered into a Supply Agreement for wafers with Example Digital.", "success")]
+
+
 def test_companies_that_file_together_need_one_ticker_between_them(edgar, scan):
     edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.", ciks=["0000000777", "0000000001"],
                      display_names=["Example Sub LLC  (CIK 0000000777)", "Test Filer Inc.  (TEST)  (CIK 0000000001)"],
