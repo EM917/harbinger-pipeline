@@ -227,6 +227,12 @@ def test_results_that_change_places_between_two_pages_are_found_by_reading_again
     assert (result.filings_found, len(sweeps)) == (150, 2)
 
 
+def test_two_incomplete_rounds_are_put_together(sec):
+    rounds = [{0: range(100), 100: range(50)}, {0: range(50, 150), 100: range(50, 100)}]  # 100 different ones in each
+    answer_pages(sec, lambda start, sweep: (150, rounds[sweep - 1][start]))
+    assert find_agreements(*WEEK, limit=1).filings_found == 150
+
+
 def test_a_filing_that_arrives_during_the_search_is_included(sec):
     answer_pages(sec, lambda start, sweep: (150, range(100)) if start == 0 else (151, range(100, 151)))
     assert find_agreements(*WEEK, limit=1).filings_found == 151
@@ -289,6 +295,10 @@ def test_a_search_without_an_end_date_has_both_dates(sec):
     find_agreements(WEEK[0])
     [asked] = sec.searches
     assert (asked["startdt"], asked["enddt"]) == ("2026-08-03", str(date.today() + timedelta(days=1)))
+
+
+def test_a_search_can_start_today(sec):
+    assert find_agreements(date.today()).filings_found == 0
 
 
 def test_no_filings_is_an_empty_result(sec):

@@ -82,6 +82,13 @@ def test_words_are_neither_split_nor_glued(html, text):
     assert html_text(html) == text
 
 
+@pytest.mark.parametrize("tag", ["address", "article", "blockquote", "center", "dd", "div", "dl", "dt", "h1", "h6", "li", "ol",
+                                 "p", "pre", "section", "table", "td", "th", "tr", "ul"])
+def test_two_blocks_side_by_side_are_two_lines(tag):
+    assert html_text(f"<{tag}>its Credit Agreement</{tag}><{tag}>a Supply Agreement</{tag}>") == (
+        "its Credit Agreement\na Supply Agreement")
+
+
 RULE = "<hr style='page-break-after:always'/>"
 WORKIVA = ("<div style='height:42.75pt'><div style='bottom:0;position:absolute'><div style='text-align:center'><span>2</span></div>"
            f"</div></div>{RULE}<div style='min-height:42.75pt'><div><span><br/></span></div></div>")
