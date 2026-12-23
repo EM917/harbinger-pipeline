@@ -1,88 +1,141 @@
-# Harbinger: EDGAR 8-K triage pipeline
+# Harbinger: see which companies just signed a deal
 
-A weekly pipeline that scans SEC EDGAR for material-agreement 8-Ks, rejects
-the noise with deterministic rules, and routes whatever survives to human
-review. This repo is the public subset of a larger private research project.
-The investment write-ups built on top of it are not published here.
+A chip maker lands a long-term supply agreement. A medical-device company licenses
+its patents. If the company is listed in the US and the contract is important, it
+usually has to tell the SEC within four business days, in a form called an 8-K.
 
-This is not a trading system and nothing here is investment advice. It
-works only on public data (EDGAR filings and public market-cap data).
+The deals are public, but they are hard to spot. They are filed under the heading
+**Item 1.01, "Entry into a Material Definitive Agreement"**. In plain words: "we
+just signed an important contract outside our normal business". Bank loans, share
+sales and mergers are filed under the same heading, and there are far more of them.
+In a log of 260 such filings from twelve weeks and a few technology and medical-device
+industries, 181 were labelled as loans, share sales or mergers. (An older version of
+this tool set those labels, except for 18 filings labelled by hand.)
 
-## Design rules
+Harbinger reads those filings and shows you the ones about **supply, licensing,
+distribution, partnership, customer and manufacturing contracts**. For each one it
+gives the exact words that made it stand out, so you can check it yourself.
 
-- **No LLM in the rejection path.** The rule engine is ordered substring
-  rules plus a market-cap band. Every reject is reproducible from
-  `RULES.md`.
-- **Miss loudly, never silently.** A filing whose body can't be fetched, or
-  that passes the content rules but has no market cap available, is surfaced
-  as a candidate for human review instead of being dropped. A hit whose
-  metadata can't be parsed into a ticker and CIK does not reach review; it is
-  stored in a side table (`meta_unparseable_hits`) with its raw search result
-  so it can be recovered.
-- **No fabricated data.** Downstream analysis has to cite sources verbatim.
-  `scripts/verify_claims.py` greps every registered claim against the source
-  corpus and exits with status 1 if any claim can't be found. It is run by
-  hand and is not part of the weekly scan.
+It is **not an earnings tool**. Quarterly results are filed under another heading
+(Item 2.02), and Harbinger does not read them. It does not predict prices, and
+nothing here is investment advice.
 
-## The funnel
+## Try it on a filing in this repository
 
-`scripts/run_weekly_scan.py` runs once a week:
-
-1. Pulls Item 1.01 8-Ks from EDGAR full-text search and filters by SIC code
-   (`config/sic_filters.yaml`).
-2. Fetches each filing's full body. The 300-character search excerpt hides
-   what a filing is actually about. That was an early bug.
-3. Reads EX-99 press releases by the filing index's Type column, not by
-   filename patterns. A filename-based matcher missed a real partnership
-   press release because of how its exhibit file was named.
-4. Hands the text to `scripts/rule_engine.py`, which rejects known
-   non-partnership classes (debt deals, financings, M&A, SPAC noise) and
-   applies a market-cap band.
-5. Logs every hit and every triage decision to SQLite
-   (`data/funnel_schema.sql`).
-
-Over the first twelve weekly scans: 260 filings triaged, 68 surfaced for
-review, and one genuine partnership 8-K routed to review correctly. That was
-the first end-to-end validation.
-
-## Layout
-
-```
-scripts/
-  run_weekly_scan.py   weekly runner
-  edgar_monitor.py     EDGAR fetch + parsing
-  rule_engine.py       deterministic reject rules
-  fetch_market_cap.py  market-cap lookup for the cap band
-  init_funnel_log.py   creates the SQLite triage log
-  verify_claims.py     verbatim-source claim check
-config/sic_filters.yaml
-data/funnel_schema.sql
-data/funnel_log.db     the real triage log from the first twelve scans
-RULES.md               every rule, with the reason it exists
-tests/                 parser, rule-engine regression, and runner tests
-tests/fixtures/        18 committed 8-K bodies the regression tests run on
-```
-
-## Running it
+The repository includes the text of 18 real filings. This one was filed by Nexalin
+Technology in May 2026:
 
 ```
 pip install -r requirements.txt
-pytest tests/
-python scripts/run_weekly_scan.py --help
+python scripts/rule_engine.py --body-file tests/fixtures/week1_bodies/0001829126-26-005453.txt
 ```
 
-The tests run offline against the committed fixtures and triage log.
-Your own scans go to `data/scans.db`, which is created on the first run and
-is not tracked by git. The committed `data/funnel_log.db` is only read.
+```
+surfaced: yes (commercial_tag)
+  noise      merger_acquisition 'Stock Purchase Agreement' at 2051-2075
+  commercial collaboration      'Collaboration Agreement' at 4765-4788
+  commercial license            'License Agreement' at 5247-5264
+```
 
-SEC asks automated clients to put a name and a contact in the User-Agent.
-Set yours before any command that uses `--execute`:
+The filing is about buying a company, and also announces a collaboration. One filing
+often holds several contracts, so Harbinger lists every type it finds, with the
+position of the phrase in the text. A loan filing by CoreWeave is held back:
+
+```
+surfaced: no (noise_only)
+  noise      debt               'credit agreement' at 2543-2559
+```
+
+## Scan a week
+
+SEC asks automated clients to put a name and a contact in the User-Agent. Set yours:
 
 ```
 export EDGAR_USER_AGENT="Your Name you@your-domain"
 ```
 
-Without it, those commands stop with a message and send nothing.
+Without it, commands that use the network stop with a message and send nothing.
+
+```
+python scripts/run_weekly_scan.py --week 2026-W22             # prints the plan
+python scripts/run_weekly_scan.py --week 2026-W22 --execute   # scans
+```
+
+Scan a week after it has ended. The results go to `data/scans.db`, a SQLite file on
+your computer. To list the deals:
+
+```
+sqlite3 data/scans.db "SELECT ticker, filed_date, tag, phrase
+  FROM agreement_tags JOIN raw_hits USING (accession_number)
+  WHERE tag_group = 'commercial' ORDER BY filed_date"
+```
+
+Choose the industries in `config/sic_filters.yaml`.
+
+## How it decides
+
+1. Find the week's Item 1.01 filings with EDGAR full-text search, and keep those in
+   your industries.
+2. Read the full text of each filing.
+3. Tag every agreement type found, with fixed word patterns. No AI model is involved,
+   so the same text always gives the same answer.
+4. Surface the filing if it has a commercial tag, or no known tag at all. Hold it back
+   if it has nothing but loans, share sales, mergers and similar. Held-back filings
+   stay in the database.
+
+[RULES.md](RULES.md) lists the wording for each tag, look-alike names and known limits.
+
+There is no company-size filter unless you ask for one with `--max-market-cap-mm`.
+
+### When something goes wrong
+
+- **The search fails:** the week is stored as `failed` and the command exits with
+  status 1. It is never stored as a week without deals. Run it again later.
+- **A filing cannot be fetched:** it is surfaced for you to read, and the week is
+  marked `partial`.
+- **A search result has no ticker or CIK:** it is kept in a side table,
+  `meta_unparseable_hits`, and the week is marked `partial`.
+
+## What has been tested, and what has not
+
+- The tests run offline, on the 18 filings above, short synthetic texts and a
+  stand-in for EDGAR.
+- The current rules have not been run in a live scan yet.
+- **Accuracy has not been measured.** The rules were written while looking at the
+  filings in this repository, and no person has checked the new tags.
+  [data/eval](data/eval/README.md) has a sheet for that and a script that scores the
+  tags against the rows a person has confirmed.
+- Known weak spot: a mention counts the same as a signature. A loan filing that names
+  an old licence agreement is surfaced too.
+
+`data/funnel_log.db` is the record of the earlier scans: 260 filings from twelve weeks
+(2026-W21 to W32), with the decisions of that time. The older rules gave each filing
+one label and surfaced 68. They also dropped real deals, such as the Netlist and
+Samsung licence and supply agreements. RULES.md explains what changed. The file is
+kept as it was, and new scans are not written to it.
+
+## Files
+
+```
+scripts/
+  run_weekly_scan.py   scan a week and store the results
+  rule_engine.py       the tags and the decision
+  eval_tags.py         build the label sheet, score the tags
+  edgar_monitor.py     EDGAR search, download and text extraction
+  init_funnel_log.py   creates the database
+  fetch_market_cap.py  market-cap lookup for --max-market-cap-mm
+  verify_claims.py     separate tool, see below
+config/sic_filters.yaml
+data/funnel_schema.sql the tables, with comments
+data/funnel_log.db     the record of the earlier scans
+data/eval/             label sheet
+tests/                 run with: pytest
+```
+
+`verify_claims.py` checks that quotes and numbers in a write-up appear in its source
+files. It expects a `cases/` folder that is not in this repository, and it has no
+tests here. It can accept a number that is part of a longer one, and it skips some
+percentages, so check its results by hand.
 
 ## License
 

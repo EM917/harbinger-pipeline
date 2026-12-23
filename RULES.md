@@ -85,13 +85,13 @@ sublease, founder shares and sponsor support agreement.
 
 Off by default. `--max-market-cap-mm 5000` holds back companies worth $5 billion
 or more, with the reason `over_market_cap`. If the market cap is unknown, the
-filing is still surfaced. The first version always applied this limit. It dropped
+filing is still surfaced. The old version always applied this limit. It dropped
 the distribution and cross-licence agreements of West Pharmaceutical (WST) and a
 capacity agreement between AXT and Lumentum (AXTI `0001437749-26-024883`).
 
-## What changed from the first version
+## What changed from the old version
 
-The first version (`rule_engine_v1`) gave each filing one label and stopped at the
+The old version (`rule_engine_v1`) gave each filing one label and stopped at the
 first match. One mention of a loan or a share sale was enough to reject a filing.
 That dropped real deals:
 
@@ -126,7 +126,7 @@ noise tag. For example, BNZI has `debt` and `equity_financing`.
 Only their opening lines are stored, up to about 300 characters. So this shows
 where the rules differ. It does not measure accuracy.
 
-| In the first version | Commercial tag | Noise tags only | No tag in the opening lines |
+| In the old version | Commercial tag | Noise tags only | No tag in the opening lines |
 |---|---|---|---|
 | surfaced (68) | 9 | 31 | 28 |
 | rejected (174) | 2 (Netlist, West) | 133 | 39 |

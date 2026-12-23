@@ -605,7 +605,7 @@ def main() -> int:
     matched_adsh = {h["_source"]["adsh"] for h in sic_matched_hits if h.get("_source", {}).get("adsh")}
     log.info(f"SIC filter: {len(matched_adsh)} matched, {sic_unmatched_n} filtered out (counted only, not stored)")
 
-    # ---- Phase 3: per-hit body fetch + market cap + classify + insert ----
+    # ---- Phase 3: fetch, tag and store each filing ----
     counters = {
         "inserted": 0, "triaged": 0, "candidates": 0, "skipped_existing": 0,
         "meta_unparseable": 0, "unparseable_new": 0, "unparseable_existing": 0,
@@ -652,7 +652,7 @@ def main() -> int:
             continue
         if exists_raw and not exists_tri:
             counters["recovered_triage"] += 1
-            log.warning(f"[recover] {adsh} ({ticker}): raw_hits row exists without triage — re-classifying")
+            log.warning(f"[recover] {adsh} ({ticker}): raw_hits row exists without triage — tagging it again")
 
         # The tagger reads the full filing, never the search excerpt.
         log.info(f"[body] {ticker} {adsh}: fetching filing index + primary 8-K")
@@ -812,7 +812,7 @@ def main() -> int:
     print(f"  press releases:  {counters['exhibit99_fetched']} fetched, {counters['exhibit99_none']} filings had none, "
           f"{counters['exhibit99_failed']} failed")
     print(f"  database:        {_rel(db_path)}")
-    print(f"  Log:             {_rel(log_path)}")
+    print(f"  log:             {_rel(log_path)}")
     return 0
 
 

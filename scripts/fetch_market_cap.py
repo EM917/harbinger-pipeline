@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
 """
-fetch_market_cap.py - Phase 1A Tier 6.2 — market-cap fetch for the cap-band filter.
+fetch_market_cap.py - market-cap lookup for run_weekly_scan.py --max-market-cap-mm.
 
-Source: yfinance ONLY. ALAB / the monitor must NOT take any runtime dependency on
-moomoo / OpenD or any broker gateway (Tier 6.2 §4). Results are cached to
-`data/market_cap_cache.json` (gitignored) with a fetch timestamp, and written back
-to `raw_hits.market_cap_millions` so the funnel log is self-describing.
+A scan uses it when a limit is set. Caps come from yfinance and are cached in
+`data/market_cap_cache.json` (not tracked by git) with the time of the lookup.
 
-Cap-band precedence note: content markers run BEFORE cap-band, so for the 18 Week-1
-baseline hits (all content-rejected) the backfilled market cap does NOT change any
-label — it is purely observability. The regression (R1) is therefore independent of
-market-cap backfill.
+--from-db fills in raw_hits.market_cap_millions for filings already stored. It does
+not change any decision.
 
 CLI:
     python scripts/fetch_market_cap.py --from-db            # backfill all raw_hits tickers
@@ -106,7 +102,7 @@ def main() -> int:
     except (AttributeError, OSError):
         pass
 
-    ap = argparse.ArgumentParser(description="Fetch market caps via yfinance (cap-band filter).")
+    ap = argparse.ArgumentParser(description="Look up market caps with yfinance.")
     ap.add_argument("--db-path", default=str(DEFAULT_DB_PATH))
     ap.add_argument("--cache-path", default=str(DEFAULT_CACHE))
     ap.add_argument("--from-db", action="store_true",
