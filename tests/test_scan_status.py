@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import sys
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -120,6 +121,29 @@ def test_a_run_that_was_stopped_while_it_made_the_database_can_be_repeated(edgar
     code, db_path = scan("--week", WEEK)
     assert (code, status(db_path)) == (0, "success")
     assert {p.name for p in tmp_path.iterdir()} == {"half.sql", "logs", "scan.db"}
+
+
+def test_two_runs_that_start_at_the_same_moment_make_one_database(edgar, scan, monkeypatch):
+    schema = init_funnel_log.SCHEMA_PATH
+
+    def another_run_is_faster(**kwargs):
+        monkeypatch.setattr(init_funnel_log, "SCHEMA_PATH", schema)
+        assert scan("--week", WEEK)[0] == 0
+        return schema.read_text(**kwargs)
+
+    monkeypatch.setattr(init_funnel_log, "SCHEMA_PATH", SimpleNamespace(read_text=another_run_is_faster))
+    code, db_path = scan("--week", "2026-W39")
+    assert code == 0
+    assert rows(db_path, "SELECT scan_week, scan_status FROM weekly_scans ORDER BY 1") == [
+        ("2026-W39", "success"), (WEEK, "success")]
+
+
+def test_a_new_database_does_not_replace_another_file(edgar, scan, tmp_path):
+    trial = tmp_path / "_tmp_scan.db"
+    trial.write_text("another scan")
+    scan("--week", WEEK)
+    assert trial.read_text() == "another scan"
+    assert {p.name for p in tmp_path.iterdir()} == {"_tmp_scan.db", "logs", "scan.db"}
 
 
 @pytest.fixture

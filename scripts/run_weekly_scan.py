@@ -94,6 +94,7 @@ import re
 import sqlite3
 import sys
 import time
+from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -638,13 +639,13 @@ def main() -> int:
     log.info(f"scan_week={scan_week} range={start_date}..{end_date} items={items} sic_n={len(sic_set)}")
 
     try:
-        if not db_path.exists():
+        with suppress(FileExistsError):  # an earlier run made it, or one that started at the same moment
             create_database(db_path)
             log.info(f"created {db_path}")
         conn = sqlite3.connect(str(db_path))
         conn.execute("PRAGMA foreign_keys = ON;")
         run_id = start_run(conn, scan_week, scan_date, start_date, end_date, items, sic_set)
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError) as e:
         _refuse(f"{db_path} cannot be written: {e}")
     run_label = f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}]"
     try:

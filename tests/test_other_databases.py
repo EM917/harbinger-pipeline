@@ -100,6 +100,18 @@ def test_a_database_that_cannot_be_written_stops_the_scan_before_any_request(edg
     assert edgar.search_calls == 0
 
 
+def test_a_new_database_in_a_folder_that_cannot_be_written_stops_the_scan(edgar, scan, tmp_path, capsys):
+    folder = tmp_path / "locked"
+    folder.mkdir(mode=0o555)
+    if os.access(folder, os.W_OK):
+        pytest.skip("this user can write every folder")
+    with pytest.raises(SystemExit) as stop:
+        scan("--week", "2026-W40", "--db-path", str(folder / "scan.db"))
+    assert stop.value.code == 2
+    assert "scan.db cannot be written: " in capsys.readouterr().err
+    assert edgar.search_calls == 0
+
+
 def test_the_market_cap_backfill_fills_a_scan_database(backfill, tmp_path):
     path = tmp_path / "scan.db"
     create_database(path)
