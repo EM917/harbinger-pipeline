@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from harbinger.rule_engine import TRIAGE_METHOD, Tag, triage
-from harbinger.sec import filing_url
+from harbinger.sec import UsageError, filing_url
 
 SCHEMA_VERSION = 1
 
@@ -53,14 +53,41 @@ class Agreement(Classification):
     logged_decision: LoggedDecision | None = None  # only in an export of a scan database
 
 
+@dataclass(frozen=True)
+class SearchResult:
+    schema_version: int
+    start_date: str
+    end_date: str | None           # None: up to today
+    filings_found: int             # Item 1.01 filings that match, before any limit
+    filings_read: int              # how many of them this result covers
+    filings_unread: int            # of those, how many had no readable text (they are surfaced)
+    held_back: int                 # of those, how many were held back
+    next_skip: int | None          # pass this as skip to continue; None: nothing is left
+    agreements: tuple[Agreement, ...]  # newest first
+
+
+@dataclass(frozen=True)
+class FilingText:
+    """Part of one filing's text. start and end are positions in the full text, as in Tag."""
+    schema_version: int
+    agreement: Agreement
+    text: str
+    start: int
+    end: int
+    total_chars: int
+    next_start: int | None         # pass this as start to continue; None: this is the end
+
+
 def classify(text: str) -> Classification:
+    if not text.strip():
+        raise UsageError("there is no text to classify")
     result = triage(text)
     return Classification(SCHEMA_VERSION, result.surfaced, result.reason, result.tags, TRIAGE_METHOD)
 
 
 def agreement(text: str | None, text_scope: str, cik: str, accession: str, **fields) -> Agreement:
     """The record for one filing. Without text it is surfaced, because nobody has read it."""
-    if text is None:
+    if not text or not text.strip():
         found = Classification(SCHEMA_VERSION, True, TEXT_UNAVAILABLE, (), TRIAGE_METHOD)
         text_scope = NO_TEXT
     else:

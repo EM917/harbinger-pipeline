@@ -15,33 +15,19 @@ from __future__ import annotations
 import logging
 import os
 import re
-from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
 
-from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, agreement
+from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, SearchResult, agreement
 from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent
 
 if TYPE_CHECKING:  # edgartools takes over a second to import, so functions import it when needed
     from edgar import EFTSResult
 
 ITEM = "1.01"
-_ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
+ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
 
 log = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class SearchResult:
-    schema_version: int
-    start_date: str
-    end_date: str | None           # None: up to today
-    filings_found: int             # Item 1.01 filings that match, before any limit
-    filings_read: int              # how many of them this result covers
-    filings_unread: int            # of those, how many had no readable text (they are surfaced)
-    held_back: int                 # of those, how many were held back
-    next_skip: int | None          # pass this as skip to continue; None: nothing is left
-    agreements: tuple[Agreement, ...]  # newest first
 
 
 def _connect() -> None:
@@ -94,7 +80,7 @@ def _read(result: EFTSResult, ticker: str | None = None) -> tuple[Agreement, str
     try:
         filing = Filing(cik=int(result.cik), company=result.company, form=result.form,
                         filing_date=result.filed, accession_no=accession)
-        text = filing.text() or None
+        text = filing.text()
     except (IdentityError, TooManyRequestsError) as e:
         raise EdgarSearchError(f"SEC refused the request, so reading stopped. {_short(e)}") from e
     except Exception as e:  # one unreadable filing must not hide the others
@@ -145,14 +131,16 @@ def find_agreements(
 
 def read_filing(accession: str) -> tuple[Agreement, str]:
     """One 8-K by accession number: its record, and the text that the tags point into."""
-    if not _ACCESSION.fullmatch(accession):
+    if not ACCESSION.fullmatch(accession):
         raise UsageError(f"an accession number looks like 0001829126-26-005453, got {accession!r}")
     _connect()
     # Other filings can quote this number, so the match has to be exact.
-    for result in _search(f'"{accession}"'):
-        if result.accession_number == accession:
-            record, text = _read(result)
-            if text is None:
-                raise EdgarSearchError(f"the text of {accession} could not be read. Try again, or open {record.url}")
-            return record, text
-    raise UsageError(f"EDGAR full-text search has no 8-K with the accession number {accession}")
+    result = next((r for r in _search(f'"{accession}"') if r.accession_number == accession), None)
+    if result is None:
+        raise UsageError(f"EDGAR full-text search has no 8-K with the accession number {accession}")
+    if ITEM not in result.items:
+        raise UsageError(f"{accession} does not report Item {ITEM}. Its items are: {', '.join(result.items) or 'none'}")
+    record, text = _read(result)
+    if record.text_scope == NO_TEXT:
+        raise EdgarSearchError(f"the text of {accession} could not be read. Try again, or open {record.url}")
+    return record, text

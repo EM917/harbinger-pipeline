@@ -30,7 +30,8 @@ def edgar_user_agent() -> str:
         raise MissingContactError(
             f"{USER_AGENT_ENV} is not set to a real contact. SEC asks automated clients to say "
             f"who they are. Set it to your own name and email, then run this again:\n"
-            f'  export {USER_AGENT_ENV}="Your Name you@your-domain"'
+            f'  export {USER_AGENT_ENV}="Your Name you@your-domain"\n'
+            f'For an MCP server, set it under "env" in the client\'s configuration.'
         )
     return value
 

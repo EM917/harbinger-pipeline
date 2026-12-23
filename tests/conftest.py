@@ -1,4 +1,4 @@
-"""An offline stand-in for EDGAR, so the runner can be tested end to end."""
+"""Offline stand-ins for EDGAR: one for the scripts, one for the installed package."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import json
 import sys
 from pathlib import Path
 
+import httpx2
 import pytest
+import stamina
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -84,3 +86,68 @@ def scan(monkeypatch, tmp_path):
         return run_weekly_scan.main(), db_path
 
     return run
+
+
+class FakeSec:
+    """Stands in for SEC's servers below edgartools, so that its own code runs in the tests.
+
+    The answers are synthetic and have the shape that edgartools reads. Set `answer`
+    to a function to change them.
+    """
+
+    def __init__(self):
+        self.hits: list[dict] = []
+        self.bodies: dict[str, str] = {}
+        self.requests: list[httpx2.Request] = []
+        self.answer = self.normal_answer
+
+    def add_filing(self, accession: str, body: str = "Item 1.01", items=("1.01", "9.01"), cik: str = "0001282631",
+                   company: str = "NETLIST INC", filed: str = "2026-08-05", document: str = "body.htm") -> None:
+        self.bodies[accession] = body
+        self.hits.append({"_id": f"{accession}:{document}", "_source": {
+            "adsh": accession, "ciks": [cik], "display_names": [f"{company}  (TICK)  (CIK {cik})"],
+            "form": "8-K", "file_type": "8-K", "file_date": filed, "items": list(items), "sics": ["3674"],
+        }})
+
+    @property
+    def searches(self) -> list[dict]:
+        return [dict(r.url.params) for r in self.requests if r.url.host == "efts.sec.gov"]
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        return self.answer(request)
+
+    def normal_answer(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "efts.sec.gov":
+            start = int(request.url.params.get("from", 0))
+            hits = {"total": {"value": len(self.hits), "relation": "eq"}, "hits": self.hits[start:start + 100]}
+            return httpx2.Response(200, json={"hits": hits})
+        if request.url.path.endswith("/company_tickers_mf.json"):  # asked when a ticker is not a company's
+            return httpx2.Response(200, json={"data": []})
+        accession = request.url.path.rpartition("/")[2].removesuffix(".txt")
+        if accession not in self.bodies:
+            return httpx2.Response(404)
+        return httpx2.Response(200, text=(
+            f"<SEC-DOCUMENT>{accession}.txt : 20260805\n<SEC-HEADER>{accession}.hdr.sgml : 20260805\n"
+            f"ACCESSION NUMBER:\t\t{accession}\nCONFORMED SUBMISSION TYPE:\t8-K\nFILED AS OF DATE:\t\t20260805\n"
+            "</SEC-HEADER>\n<DOCUMENT>\n<TYPE>8-K\n<SEQUENCE>1\n<FILENAME>body.htm\n<TEXT>\n"
+            f"<html><body><p>{self.bodies[accession]}</p></body></html>\n</TEXT>\n</DOCUMENT>\n</SEC-DOCUMENT>\n"
+        ))
+
+
+@pytest.fixture
+def sec(monkeypatch, tmp_path) -> FakeSec:
+    monkeypatch.setenv("EDGAR_LOCAL_DATA_DIR", str(tmp_path / "edgartools"))  # before the import: it makes a cache folder
+    monkeypatch.setenv("EDGAR_USER_AGENT", "Test Client contact@test.invalid")
+    monkeypatch.setenv("EDGAR_IDENTITY", "")
+    from edgar import Filing, httpclient
+
+    fake = FakeSec()
+    monkeypatch.setattr(httpclient.HTTP_MGR, "_get_transport", lambda **kwargs: httpx2.MockTransport(fake.handle))
+    httpclient.close_clients()
+    Filing.text.cache_clear()  # edgartools keeps the last texts by accession number
+    Filing.html.cache_clear()
+    stamina.set_testing(True, attempts=1)  # retry without waiting
+    yield fake
+    stamina.set_testing(False)
+    httpclient.close_clients()
