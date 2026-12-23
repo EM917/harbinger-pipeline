@@ -55,7 +55,7 @@ names count for each part: "Manufacturing and Supply Agreement" gets `manufactur
 |---|---|---|
 | `debt` | credit agreement, loan agreement, financing agreement, loan and security agreement, credit facility, credit line, credit increase, line of credit, senior note, senior secured note, senior unsecured note, convertible note, convertible promissory note, promissory note, bridge note, bridge loan, note purchase agreement, notes offering, indenture, debenture, delayed draw, securitization facility | CRWV `0001769628-26-000236` |
 | `equity_financing` | underwriting agreement, securities purchase agreement, common stock purchase agreement, preferred stock purchase agreement, common stock sales agreement, equity distribution agreement, any market purchase agreement, registration rights agreement, investor rights agreement, rights agreement, subscription agreement, private placement, registered direct, placement agent, placement agency, pre-funded warrant, equity line, at market issuance, at-the-market | QTI `0001628280-26-037242` |
-| `merger_acquisition` | merger agreement, plan of merger, plan of reorganization, reorganization agreement, business combination agreement, asset purchase agreement, share purchase agreement, stock purchase agreement, unit purchase agreement, intellectual property purchase agreement, membership interest purchase, acquisition agreement, share exchange agreement, sale and purchase agreement, purchase and sale agreement, share sale deed, put option agreement | SKIL `0001437749-26-017991` |
+| `merger_acquisition` | merger agreement, plan of merger, plan of reorganization, reorganization agreement, business combination agreement, asset purchase agreement, share purchase agreement, stock purchase agreement, unit purchase agreement, intellectual property purchase agreement, membership interest purchase, acquisition agreement, share exchange agreement, stock exchange agreement, sale and purchase agreement, purchase and sale agreement, share sale deed, put option agreement | SKIL `0001437749-26-017991` |
 | `spac` | sponsor earnout, sponsor letter agreement, sponsor support agreement, founder shares | NVTS `0001104659-26-065731` |
 | `lease` | lease agreement, office lease, sublease, lease amendment, amendment to lease | SIBN `0001459839-26-000059` |
 | `employment` | employment agreement, separation agreement, severance agreement, offer letter | STSS `0001493152-26-026381` |
@@ -72,23 +72,39 @@ development agreement, co-development agreement, strategic collaboration, strate
 cooperation, strategic partnership, strategic alliance, strategic commercial
 relationship, master service agreement, customer agreement, commercial agreement,
 product sales agreement, equipment sales agreement, manufacturing agreement,
-manufacturing services agreement, senior secured note, senior unsecured note, sponsor
-support agreement, founder shares, sublease, separation agreement, severance agreement,
-warrant exercise agreement.
+manufacturing services agreement, senior secured note, senior unsecured note, stock
+exchange agreement, sponsor support agreement, founder shares, sublease, separation
+agreement, severance agreement, warrant exercise agreement.
 KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing agreement.
 
 ### Names that look alike
 
 | Text | What it is | How it is handled |
 |---|---|---|
-| Equity Distribution Agreement | a share sale program | `equity_financing`, not `distribution`, even when the filing shortens it to "the Distribution Agreement" |
-| Sales Agreement | often a share sale program | `equity_financing` only if a registration statement is named within 300 characters |
-| Transition Services Agreement | a side agreement of a merger | not `customer_services` |
-| Share Exchange Agreement | an acquisition | `merger_acquisition`, not `warrant_exchange` |
+| Equity Distribution Agreement | a share sale program | `equity_financing`, not `distribution` |
+| Separation and Distribution Agreement | the split of a company | no tag, not `distribution` |
+| Transition or Transitional Services Agreement | a side agreement of a merger | no tag, not `customer_services` |
+| Limited Partnership Agreement | the contract that sets up a partnership | no tag, not `collaboration` |
+| Share or Stock Exchange Agreement | an acquisition | `merger_acquisition`, not `warrant_exchange` |
 | Release Agreement | a settlement | not `lease` |
+| Sales Agreement | often a share sale program | `equity_financing` only if a registration statement is named within 300 characters |
 | Stock Purchase Agreement | in the log, usually the purchase of a company | `merger_acquisition`; `equity_financing` if it says common or preferred stock |
 | Equity Purchase Agreement | either | `equity_financing` if an "Investor" is named within 300 characters, else `merger_acquisition` |
 | Customer contracts | a general mention, as in the CoreWeave loan filing | no tag |
+
+Filings often shorten the first five names: 'an Equity Distribution Agreement (the
+"Distribution Agreement")'. The name in quotes belongs to the nearest agreement,
+contract or arrangement before it. If that is the look-alike, and the text does not say
+"entered into" in between, the name in quotes does not count. Neither does "the
+Distribution Agreement" after it (or this, such, said, each), if it has a capital
+letter. Every other mention counts as a contract of its own: "an exclusive Distribution
+Agreement", "the distribution agreement with Acme", "Master Services Agreement". Two
+limits:
+
+- A heading that only says "Distribution Agreement" counts too. So a share sale filing
+  with such a heading is surfaced.
+- If a filing writes "the Distribution Agreement" for the share sale and also for a second
+  contract, the second one is only found where it is named in another way.
 
 ## Market-cap limit
 
@@ -152,6 +168,8 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   wording it is surfaced as `no_tag`.
 - **A company name can look like a contract.** "Example Supply and Logistics Loan
   Agreement" is tagged `supply`.
+- **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
+  sells shares for the company is tagged `distribution`.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic
   Agreement with CoreWeave is tagged `collaboration`, although it may be closer to
   a customer contract.

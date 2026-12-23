@@ -145,6 +145,70 @@ def test_lookalikes(text, tags):
     assert set(phrases(text)) == tags
 
 
+# ---- a look-alike with a short name, next to a real contract ----
+
+@pytest.mark.parametrize("text, tag, phrase", [
+    # The quotes define the real contract, not the share sale.
+    ("the Company entered into an Equity Distribution Agreement with Example Securities LLC. On the same date, the "
+     "Company entered into an exclusive Distribution Agreement with Example Medical GmbH (the “Distribution "
+     "Agreement”), under which Example Medical will distribute the Company’s products in Germany.",
+     "distribution", "Distribution Agreement"),
+    ("the Company closed the Asset Purchase Agreement. The parties signed a Transition Services Agreement and a "
+     "Master Services Agreement (the “Services Agreement”) under which the Company will process claims for the buyer.",
+     "customer_services", "Master Services Agreement"),
+    # The quotes define the look-alike, and the real contract is another one.
+    ("in connection with the Asset Purchase Agreement, the parties entered into a Transition Services Agreement (the "
+     "“Services Agreement”). Separately, the Company and Acme entered into a Master Services Agreement for cloud "
+     "hosting worth $50 million.", "customer_services", "Master Services Agreement"),
+    ("the Company entered into a Separation and Distribution Agreement (the “Distribution Agreement”) and a Tax "
+     "Matters Agreement. The Company also entered into an Exclusive Distribution Agreement with Acme for its pumps, "
+     "and amended its Credit Agreement.", "distribution", "Distribution Agreement"),
+    ("the Company entered into an Equity Distribution Agreement (the “Distribution Agreement”). It also entered into "
+     "a distribution agreement with Acme for its pumps.", "distribution", "distribution agreement"),
+    # The quotes define a contract that has another name.
+    ("the Company entered into an Equity Distribution Agreement with a bank and a five-year sales contract with Acme "
+     "(the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    ("the Company entered into an Equity Distribution Agreement with a bank and an exclusive arrangement with Acme "
+     "(the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    ("the Company entered into an Equity Distribution Agreement with a bank. It also entered into a distributorship "
+     "with Acme (the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
+    # Without capitals it is not the short name.
+    ("the Company entered into an Equity Distribution Agreement (the “Distribution Agreement”). It also extended the "
+     "distribution agreement with Acme.", "distribution", "distribution agreement"),
+    # The share sale has no short name, so "the Distribution Agreement" is a contract of its own.
+    ("the Company entered into an Equity Distribution Agreement and extended the Distribution Agreement with Acme.",
+     "distribution", "Distribution Agreement"),
+])
+def test_a_real_contract_next_to_a_lookalike_is_surfaced(text, tag, phrase):
+    result = triage(f"Item 1.01 Entry into a Material Definitive Agreement. On August 4, 2026, {text}")
+    assert (result.surfaced, result.reason) == (True, "commercial_tag")
+    assert {t.tag: t.phrase for t in result.tags}[tag] == phrase
+
+
+BANKS = ", ".join(f"Example Securities Number {n} LLC" for n in range(12))
+
+
+@pytest.mark.parametrize("text, tags", [
+    ('an Equity Distribution Agreement (the "Distribution Agreement," and the offering, the "Offering"). Sales under '
+     "the Distribution Agreement are made by the agent.", {"equity_financing"}),
+    (f"an Equity Distribution Agreement with {BANKS} (the “Distribution Agreement”). Such Distribution Agreement ends "
+     "in 2027.", {"equity_financing"}),
+    ("Equity Distribution Agreements with two banks (each, a “Distribution Agreement”). Each Distribution Agreement "
+     "ends in 2027.", {"equity_financing"}),
+    ("a Merger Agreement and a Separation and Distribution Agreement (the “Spin-Off Agreement” or the “Distribution "
+     "Agreement”). The Distribution Agreement sets out the split.", {"merger_acquisition"}),
+    ("a Merger Agreement and a Transitional Services Agreement (the “Services Agreement”). This Services Agreement ends "
+     "after a year.", {"merger_acquisition"}),
+    ("a Loan Agreement and a Limited Partnership Agreement (the “Partnership Agreement”). The Partnership Agreement "
+     "names the general partner.", {"debt"}),
+    ("a Stock Exchange Agreement (the “Exchange Agreement”). Under the Exchange Agreement, all shares of Target are "
+     "exchanged for shares of the Company.", {"merger_acquisition"}),
+])
+def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
+    result = triage(f"On August 4, 2026, the Company entered into {text}")
+    assert ({t.tag for t in result.tags}, result.surfaced) == (tags, False)
+
+
 # ---- time ----
 
 @pytest.mark.parametrize("start, repeated", [

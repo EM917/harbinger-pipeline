@@ -45,6 +45,7 @@ _NAME_WORDS = (
     r"supply|licen[cs]e|distribution|manufacturing|collaboration|services|development|"
     r"commerciali[sz]ation|marketing|purchase|release|option"
 )
+_QUOTE = "[\"\u201c\u201d]"
 
 
 def _compile(patterns: list[str]) -> re.Pattern[str]:
@@ -123,7 +124,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         "merger agreement", "plan of (?:merger|reorganization)", "reorganization agreement",
         "business combination agreement", "(?:asset|share|unit|intellectual property) purchase agreement",
         r"(?<!common\s)(?<!preferred\s)stock purchase agreement", "membership interest purchase",
-        "equity purchase agreement(?!.{0,300}investor)", "acquisition agreement", "share exchange agreement",
+        "equity purchase agreement(?!.{0,300}investor)", "acquisition agreement", "(?:share|stock) exchange agreement",
         "sale and purchase agreement", "purchase and sale agreement", "share sale deed", "put option agreement",
     )),
     "spac": (NOISE, _phrases(
@@ -146,28 +147,50 @@ _COMPILED = {tag: _compile(patterns) for tag, (_, patterns) in _TAGS.items()}
 COMMERCIAL_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == COMMERCIAL)
 NOISE_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == NOISE)
 
+
+def _lookalike(full_name: str, short_name: str) -> re.Pattern[str]:
+    [full], [short] = _phrases(full_name), _phrases(short_name)
+    return re.compile(
+        f"(?P<full>{_START}{full})"
+        rf"|(?P<definition>{_QUOTE}{short}[,.;]?{_QUOTE})"
+        rf"|(?P<reference>\b(?i:the|this|such|said|each)\s+(?=[A-Z]){short})"
+        rf"|(?P<other>(?i:entered\s+into|(?:agreement|contract|arrangement)s?)(?![a-z])(?![,.;]?{_QUOTE}))"
+    )
+
+
 # Full names that contain a tag's wording but mean something else, with the short
 # name that filings often define for them: 'Equity Distribution Agreement (the
 # "Distribution Agreement")' is a share sale, not a distribution deal.
 _LOOKALIKES = {
-    "distribution": [
-        ("equity distribution agreement", "distribution agreement"),
-        ("separation and distribution agreement", "distribution agreement"),
-    ],
-    "customer_services": [("transition(?:al)? services agreement", "services agreement")],
-    "collaboration": [("limited partnership agreement", "partnership agreement")],
-    "warrant_exchange": [("(?:share|stock) exchange agreement", "exchange agreement")],
+    "distribution": _lookalike("(?:equity|separation and) distribution agreement", "distribution agreement"),
+    "customer_services": _lookalike("transition(?:al)? services agreement", "services agreement"),
+    "collaboration": _lookalike("limited partnership agreement", "partnership agreement"),
+    "warrant_exchange": _lookalike("(?:share|stock) exchange agreement", "exchange agreement"),
 }
 
 
 def _hide_lookalikes(tag: str, body_text: str) -> str:
-    """Blank out the tag's look-alike names, keeping every other character in place."""
-    for full_name, short_name in _LOOKALIKES.get(tag, ()):
-        full, short = (f"{_START}{name}" for name in _phrases(full_name, short_name))
-        defines_short = re.search(rf"{full}.{{0,300}}?[\u201c\"]{short}[\u201d\"]", body_text, re.DOTALL)
-        names = f"{full}|{short}" if defines_short else full
-        body_text = re.sub(names, lambda m: " " * len(m.group()), body_text, flags=re.DOTALL)
-    return body_text
+    """Blank out the tag's look-alike names, keeping every other character in place.
+
+    A quoted short name stands for the nearest agreement named before it. If that is the
+    look-alike, "the Distribution Agreement" further on means the look-alike too. "An
+    exclusive Distribution Agreement" or "the distribution agreement with Acme", without
+    capitals, never does: it is a contract of its own."""
+    if tag not in _LOOKALIKES:
+        return body_text
+    nearest = short_name = False  # does it stand for the look-alike?
+
+    def hide(m: re.Match[str]) -> str:
+        nonlocal nearest, short_name
+        if m.lastgroup == "definition":
+            short_name = nearest
+        elif m.lastgroup == "reference":
+            nearest = short_name
+        else:
+            nearest = m.lastgroup == "full"
+        return " " * len(m.group()) if nearest else m.group()
+
+    return _LOOKALIKES[tag].sub(hide, body_text)
 
 
 # ---------------------------------------------------------------------------
