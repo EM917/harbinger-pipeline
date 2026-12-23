@@ -143,6 +143,22 @@ def test_a_ticker_that_moved_is_looked_up_again_each_time(sec):
         assert int(sec.searches[-1]["ciks"]) == cik
 
 
+def test_a_ticker_is_found_again_in_a_list_that_did_not_change(sec):
+    def answer(request):
+        if request.url.path != "/files/company_tickers.json":
+            return sec.normal_answer(request)
+        if "If-Modified-Since" in request.headers:  # edgartools has a copy, so SEC does not send the list
+            return httpx2.Response(304)
+        tickers = sec.normal_answer(request)
+        tickers.headers["Last-Modified"] = "Tue, 04 Aug 2026 12:00:00 GMT"
+        return tickers
+
+    sec.add_filing(SUPPLY)
+    sec.answer = answer
+    for _ in range(2):
+        assert find_agreements(*WEEK, ticker="NLST").filings_found == 1
+
+
 def no_answer(request):
     raise httpx2.ConnectError("no route to host")
 
