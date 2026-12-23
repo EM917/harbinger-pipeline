@@ -38,7 +38,8 @@ Wording is matched in any letter case, with spaces, dashes or nothing between th
 last word can be singular or plural. A noise name has to end at the end of a word, so
 "registered directly" and "noteholders" do not count. Characters that do not show on the
 page, such as zero-width spaces, are ignored, and so is a page number on a line of its own
-between two words. "Example" is a filing in `data/funnel_log.db`.
+between two words, also with "Table of Contents" behind it.
+"Example" is a filing in `data/funnel_log.db`.
 
 The cover page of a form 8-K lists the company's securities, such as "8.50% Senior Notes due
 2028". So noise wording does not count in front of the first heading with an item number, such

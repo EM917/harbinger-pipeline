@@ -662,7 +662,8 @@ def test_hidden_characters_and_glued_words_do_not_hide_a_name(text, phrase):
     assert (tag.tag, tag.phrase, text[tag.start:tag.end]) == ("supply", phrase, phrase)
 
 
-@pytest.mark.parametrize("gap", ["\n2\n", "\n- 2 -\n", "\nPage 2 of 5\n", "\n\n      2\n\n\n", "\n2\n3\n", "\n 2 \n<PAGE>\n  "])
+@pytest.mark.parametrize("gap", ["\n2\n", "\n- 2 -\n", "\nPage 2 of 5\n", "\n\n      2\n\n\n", "\n2\n3\n", "\n 2 \n<PAGE>\n  ", "\n2\n\nTable of Contents\n",
+                                 "\n2\nTABLE OF CONTENTS\n"])
 @pytest.mark.parametrize("name", ["Supply{}Agreement", "Supply and{}License Agreement", "Supply,{}License and Services Agreement"])
 def test_a_page_number_does_not_split_a_name(name, gap):
     name = name.format(gap)

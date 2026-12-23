@@ -38,12 +38,12 @@ OVER_MARKET_CAP = "over_market_cap"
 
 # Left out before names are matched. Soft hyphens, zero-width spaces and similar characters do
 # not show on the page. A page number on a line of its own can stand in the middle of a name:
-# "a Supply", "- 2 -", "Agreement".
+# "a Supply", "- 2 -", "Agreement". Some pages start with a link to the table of contents.
 _DASH = "[-\u2010-\u2015]+"
 _SKIPPED = re.compile(
     "[\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff]"
     rf"|(?<=[^\W\d_]|[,&/-])(?:\s*\n[ \t]*(?:{_DASH}[ \t]*)?(?i:page[ \t]+)?\d{{1,3}}(?i:[ \t]+of[ \t]+\d{{1,3}})?"
-    rf"(?:[ \t]*{_DASH})?(?:\s*<PAGE>)?){{1,3}}(?=\s*\n\s*[^\W\d_])"
+    rf"(?:[ \t]*{_DASH})?(?:\s*(?:<PAGE>|(?i:table of contents)))?){{1,3}}(?=\s*\n\s*[^\W\d_])"
 )
 
 # A phrase may start at a word start, or where HTML cleaning glued two words
