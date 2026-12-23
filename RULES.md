@@ -23,7 +23,7 @@ is no AI model in it, so the same text always gives the same answer.
 | The filing has | Decision | Reason stored |
 |---|---|---|
 | at least one commercial tag | surfaced | `commercial_tag` |
-| no tag at all | surfaced, because the rules do not know this agreement | `no_tag` |
+| no tag at all | surfaced, because the rules cannot say what kind of agreement it is | `no_tag` |
 | only noise tags | held back | `noise_only` |
 
 A noise tag never cancels a commercial tag. A supply agreement stays visible even

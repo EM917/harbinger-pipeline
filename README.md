@@ -151,7 +151,7 @@ filing has the same fields, also in the MCP tools:
 | `company`, `ticker`, `cik` | who filed. The ticker comes from the list inside edgartools and is `null` if the company is not on it |
 | `form`, `filed_date` | `8-K`, or `8-K/A` for an amendment |
 | `surfaced` | `false` if only loans, share sales, mergers and similar were found |
-| `reason` | `commercial_tag`, `no_tag` (an agreement type the rules do not know), `noise_only`, or `text_unavailable` |
+| `reason` | `commercial_tag`, `no_tag` (the rules cannot say what kind of agreement it is), `noise_only`, or `text_unavailable` |
 | `tags` | every agreement type found: `tag`, `group` (`commercial` or `noise`), `phrase`, `start`, `end`. The positions count characters in the text that was read |
 | `text_scope` | `full_text`, `opening_lines` (only in old logs) or `none` |
 | `rules` | version of the rules |

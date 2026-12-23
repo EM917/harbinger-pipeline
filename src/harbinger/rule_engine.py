@@ -10,7 +10,7 @@ position: body_text[tag.start:tag.end] == tag.phrase.
 The decision is one rule: surface a filing that has a commercial tag, or that
 has no tag at all. Only a filing with noise tags and nothing else is held back.
 So a loan mentioned in passing cannot hide a supply agreement, and an agreement
-type the rules do not know goes to a person instead of disappearing.
+that the rules cannot place goes to a person instead of disappearing.
 
 Fixed patterns only. No model, no network, no clock: the same text always gives
 the same answer. RULES.md explains the wording, the evidence and the known limits.
