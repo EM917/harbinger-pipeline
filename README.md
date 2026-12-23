@@ -217,8 +217,9 @@ kept as it was, and new scans are not written to it.
   SEC's answers are synthetic.
 - **The `harbinger` command and the current rules have not been run against the live
   EDGAR yet.**
-- The MCP server is tested over stdio with a scripted client. It has not been tried
-  inside Claude yet.
+- The MCP server is tested over stdio with a scripted client. Claude Code connects to it
+  with the command above. Nobody has asked Claude a question through it yet, and the
+  Claude Desktop setup has not been tried.
 - **Accuracy has not been measured.** The rules were written while looking at the
   filings in this repository. The tags in [data/eval](data/eval/README.md) are the
   machine's own suggestions, and no person has confirmed them yet. That folder has a
