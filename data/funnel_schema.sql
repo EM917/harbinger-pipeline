@@ -53,8 +53,9 @@ CREATE TABLE agreement_tags (
     PRIMARY KEY (accession_number, tag)
 );
 
--- One row per run of run_weekly_scan.py. A week can take several runs (a retry, or
--- a week split by date), so the week's status is worked out from these rows.
+-- One row per run of run_weekly_scan.py, written before its first request. A week can
+-- take several runs (a retry, or a week split by date), so the week's status is worked
+-- out from these rows and from the stored filings.
 CREATE TABLE scan_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     scan_week TEXT NOT NULL,
@@ -63,8 +64,11 @@ CREATE TABLE scan_runs (
     end_date TEXT NOT NULL,
     items TEXT NOT NULL,               -- JSON array
     sic_codes TEXT NOT NULL,           -- JSON array
-    run_status TEXT NOT NULL,          -- 'success' / 'partial' / 'failed'
-    raw_count INTEGER,                 -- NULL when the search failed: the count is unknown, not zero
+    run_status TEXT NOT NULL,          -- 'failed'  did not finish. Every run starts like this
+                                       -- 'partial' finished with gaps: cut off at 1000 hits, a text that
+                                       --           could not be fetched, or a hit without ticker or CIK
+                                       -- 'success' finished without gaps
+    raw_count INTEGER,                 -- NULL for a failed run: the count is unknown, not zero
     error TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

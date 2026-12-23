@@ -12,12 +12,14 @@ For every Item 1.01 filing in the week from a watched industry (SIC code):
 
 What the runner promises:
 
-- A search that did not finish is stored as a failed week and exits 1. It is
-  never stored as a week with no filings. The same week can then be run again.
+- A run is stored as failed when it starts, and only a run that gets to its end
+  changes that. So an outage, Ctrl-C, a crash or a power cut leaves a failed week,
+  never a missing one and never a week with no filings. Run the same command again:
+  it skips the filings already stored.
 - The number of different hits is compared with the total that EDGAR reports. If
   hits are still missing after three passes over all pages, the run has failed.
-- A filing whose text could not be fetched is surfaced, not dropped, and the
-  week is marked partial.
+- A filing whose text could not be fetched is surfaced, not dropped, and
+  the week is marked partial.
 - A hit without a ticker and CIK cannot go into raw_hits. It is kept with its
   full search result in meta_unparseable_hits, and the week is marked partial.
 - The tagger reads the filing itself, never the 300-character excerpt. Press
@@ -35,6 +37,9 @@ A finished week is not scanned again without --allow-rescan. Filings already
 stored are skipped, so runs may overlap. A week with more than 1000 hits must be
 split by date; see the last two examples. A failed part keeps the week at
 "failed" until a later run covers the same dates.
+
+Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
+2 the request has to change and nothing was sent, 130 stopped with Ctrl-C.
 
 CLI:
     python scripts/run_weekly_scan.py --week 2026-W22              # dry run: prints the plan
@@ -245,24 +250,22 @@ def week_status(conn: sqlite3.Connection, scan_week: str) -> str:
     return "partial" if any(r[4] == "partial" for r in runs) else "success"
 
 
-def save_run(
-    conn: sqlite3.Connection, scan_week: str, scan_date: str, start_date: str, end_date: str,
-    items: list[str], sic_set: set[str], run_status: str, raw_count: int | None,
-    note: str, duration: float, error: str | None = None,
+# ---------------------------------------------------------------------------
+# Recording a run
+# ---------------------------------------------------------------------------
+
+def refresh_week(
+    conn: sqlite3.Connection, scan_week: str, scan_date: str,
+    note: str | None = None, duration: float | None = None,
 ) -> dict:
-    """Record one run and refresh the week's summary row. Returns the week's figures."""
-    conn.execute(
-        "INSERT INTO scan_runs (scan_week, scan_date, start_date, end_date, items, sic_codes, "
-        "run_status, raw_count, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (scan_week, scan_date, start_date, end_date, json.dumps(items), json.dumps(sorted(sic_set)),
-         run_status, raw_count, error),
-    )
+    """Work out the week's summary row again. Returns the week's figures."""
     week = recompute_week(conn, scan_week)
     week["scan_status"] = week_status(conn, scan_week)
     week["raw_count"] = conn.execute(
         "SELECT COALESCE(SUM(raw_count), 0) FROM scan_runs WHERE scan_week = ?", (scan_week,)
     ).fetchone()[0]
     old = conn.execute("SELECT notes FROM weekly_scans WHERE scan_week = ?", (scan_week,)).fetchone()
+    notes = " | ".join(n for n in (old and old[0], note) if n) or None
     conn.execute(
         """
         INSERT OR REPLACE INTO weekly_scans (
@@ -275,9 +278,39 @@ def save_run(
             scan_week, scan_date, week["raw_count"], week["parsed_count"], week["sic_match_count"],
             week["cap_match_count"], week["triaged_count"], week["candidate_count"],
             json.dumps(week["rejection_distribution"], sort_keys=True),
-            week["scan_status"], duration, f"{old[0]} | {note}" if old else note,
+            week["scan_status"], duration, notes,
         ),
     )
+    return week
+
+
+def start_run(
+    conn: sqlite3.Connection, scan_week: str, scan_date: str, start_date: str, end_date: str,
+    items: list[str], sic_set: set[str],
+) -> int:
+    """Record a run before its first request, as failed. Only finish_run changes that, so
+    a run that is killed leaves a failed week, not a missing or an old one."""
+    run_id = conn.execute(
+        "INSERT INTO scan_runs (scan_week, scan_date, start_date, end_date, items, sic_codes, "
+        "run_status, error) VALUES (?, ?, ?, ?, ?, ?, 'failed', 'did not finish')",
+        (scan_week, scan_date, start_date, end_date, json.dumps(items), json.dumps(sorted(sic_set))),
+    ).lastrowid
+    refresh_week(conn, scan_week, scan_date)
+    conn.commit()
+    return run_id
+
+
+def finish_run(
+    conn: sqlite3.Connection, run_id: int, run_status: str, note: str, duration: float,
+    raw_count: int | None = None, error: str | None = None,
+) -> dict:
+    """Store how a run ended and refresh its week. Returns the week's figures."""
+    conn.execute(
+        "UPDATE scan_runs SET run_status = ?, raw_count = ?, error = ? WHERE id = ?",
+        (run_status, raw_count, error, run_id),
+    )
+    scan_week, scan_date = conn.execute("SELECT scan_week, scan_date FROM scan_runs WHERE id = ?", (run_id,)).fetchone()
+    week = refresh_week(conn, scan_week, scan_date, note, duration)
     conn.commit()
     return week
 
@@ -485,7 +518,6 @@ def main() -> int:
     excerpt_max_chars = int(config.get("excerpt_max_chars", 300))
 
     db_path = Path(args.db_path).resolve()
-    cache_path = Path(args.cache_path).resolve()
     scan_date = datetime.now(NY_TZ).date().isoformat()
 
     def _rel(p: Path) -> str:
@@ -564,6 +596,47 @@ def main() -> int:
         conn.close()
         return 1
 
+    run_id = start_run(conn, scan_week, scan_date, start_date, end_date, items, sic_set)
+    run_label = f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}]"
+    try:
+        run = scan_and_store(conn, args, scan_week, scan_date, start_date, end_date, items, sic_set,
+                             excerpt_max_chars, log)
+        week = finish_run(conn, run_id, run["status"], f"{run_label} {run['note']}", round(time.time() - t0, 1),
+                          raw_count=run["raw_count"])
+    except KeyboardInterrupt:
+        code, word, error = 130, "STOPPED", "stopped with Ctrl-C"
+    except EdgarSearchError as e:
+        code, word, error = 1, "FAILED", str(e)
+        log.error(f"SCAN FAILED: {e}")
+    except Exception as e:
+        code, word, error = 1, "FAILED", f"{type(e).__name__}: {e}"
+        log.exception("SCAN FAILED")
+    else:
+        conn.close()
+        log.info("==== run_weekly_scan complete ====")
+        print_summary(scan_week, start_date, end_date, items, run, week)
+        print(f"  database:        {_rel(db_path)}")
+        print(f"  log:             {_rel(log_path)}")
+        return 0
+    conn.rollback()  # a half-stored filing; the finished ones are committed
+    finish_run(conn, run_id, "failed", f"{run_label} {word}: {error}", round(time.time() - t0, 1), error=error)
+    conn.close()
+    print()
+    print(f"{word}: the scan of {scan_week} did not finish. This is not an empty week. "
+          f"Run the same command again to complete it.", file=sys.stderr)
+    return code
+
+
+def scan_and_store(
+    conn: sqlite3.Connection, args: argparse.Namespace, scan_week: str, scan_date: str, start_date: str,
+    end_date: str, items: list[str], sic_set: set[str], excerpt_max_chars: int, log: logging.Logger,
+) -> dict:
+    """Search, then read, tag and store each filing. Returns the figures of this run.
+
+    Raises EdgarSearchError if the search did not finish. Every filing is committed on
+    its own, so after an interruption the next run skips the ones already stored.
+    """
+    cache_path = Path(args.cache_path).resolve()
     cap_cache = _load_cache(cache_path) if args.max_market_cap_mm is not None else {}
     session = requests.Session()
 
@@ -572,24 +645,10 @@ def main() -> int:
     cap_hit_any = False
     for item in items:
         log.info(f"---- Querying Item {item} ----")
-        try:
-            hits, cap_hit = fetch_item_hits(item, start_date, end_date, session, log)
-        except EdgarSearchError as e:
-            log.error(f"SCAN FAILED, nothing was triaged: {e}")
-            save_run(
-                conn, scan_week, scan_date, start_date, end_date, items, sic_set, "failed", None,
-                note=f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}] FAILED: {e}",
-                duration=round(time.time() - t0, 1), error=str(e),
-            )
-            conn.close()
-            print(f"\nFAILED: the EDGAR search for {scan_week} did not finish. This is not an empty week. "
-                  f"Run the same command again later.", file=sys.stderr)
-            return 1
+        hits, cap_hit = fetch_item_hits(item, start_date, end_date, session, log)
         cap_hit_any = cap_hit_any or cap_hit
         for h in hits:
-            adsh = h.get("_source", {}).get("adsh")
-            if adsh and adsh not in merged:
-                merged[adsh] = {"hit": h, "trigger_item": item}
+            merged.setdefault(h["_source"]["adsh"], {"hit": h, "trigger_item": item})
         time.sleep(SEC_RATE_LIMIT_SLEEP)
     raw_count_run = len(merged)
     log.info(f"retrieved {raw_count_run} unique accessions across items={items} (pre-SIC)")
@@ -619,7 +678,7 @@ def main() -> int:
     for adsh, entry in merged.items():
         if adsh not in matched_adsh:
             continue
-        src = entry["hit"].get("_source", {})
+        src = entry["hit"]["_source"]
         trigger_item = entry["trigger_item"]
         display = (src.get("display_names") or [""])[0]
         ticker, company, cik_dn = parse_display_name(display)
@@ -776,13 +835,8 @@ def main() -> int:
     if args.max_market_cap_mm is not None:
         _save_cache(cache_path, cap_cache)
 
-    # ---- Phase 4: weekly_scans upsert (db-derived stages recomputed; raw accumulates) ----
-    run_status = "success" if (
-        counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
-    ) else "partial"
-    duration = round(time.time() - t0, 1)
-    note_line = (
-        f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}] "
+    complete = counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
+    note = (
         f"raw={raw_count_run} preparse_matched={len(matched_adsh)} no_sic={no_sic} "
         f"inserted={counters['inserted']} skipped_existing={counters['skipped_existing']} "
         f"meta_unparseable={counters['meta_unparseable']}(new={counters['unparseable_new']}) "
@@ -794,27 +848,24 @@ def main() -> int:
         + (f" exhibit99_failures={exhibit99_failures}" if exhibit99_failures else "")
         + (" PAGINATION-CAP-HIT(raw under-counts; chunk the range)" if cap_hit_any else "")
     )
-    agg = save_run(
-        conn, scan_week, scan_date, start_date, end_date, items, sic_set, run_status, raw_count_run,
-        note=note_line, duration=duration,
-    )
-    conn.close()
+    return {
+        **counters, "status": "success" if complete else "partial", "note": note, "raw_count": raw_count_run,
+        "matched": len(matched_adsh), "candidate_tickers": candidate_tickers,
+    }
 
-    log.info("==== run_weekly_scan complete ====")
+
+def print_summary(scan_week: str, start_date: str, end_date: str, items: list[str], run: dict, week: dict) -> None:
     print()
-    print(f"{scan_week} ({start_date} .. {end_date}): {agg['scan_status']}")
-    print(f"  filings found:   {raw_count_run} with Item {'/'.join(items)}, {len(matched_adsh)} in the watched industries")
-    print(f"  stored this run: {counters['inserted']} new, {counters['skipped_existing']} already stored, "
-          f"{counters['meta_unparseable']} without a ticker or CIK (kept in meta_unparseable_hits)")
-    print(f"  not read:        {counters['fetch_failed']} (text could not be fetched; surfaced anyway)")
-    print(f"  surfaced:        {agg['candidate_count']} of {agg['triaged_count']} for the week"
-          + (f"; this run: {', '.join(candidate_tickers)}" if candidate_tickers else ""))
-    print(f"  held back:       {json.dumps(agg['rejection_distribution'], sort_keys=True)}")
-    print(f"  press releases:  {counters['exhibit99_fetched']} fetched, {counters['exhibit99_none']} filings had none, "
-          f"{counters['exhibit99_failed']} failed")
-    print(f"  database:        {_rel(db_path)}")
-    print(f"  log:             {_rel(log_path)}")
-    return 0
+    print(f"{scan_week} ({start_date} .. {end_date}): {week['scan_status']}")
+    print(f"  filings found:   {run['raw_count']} with Item {'/'.join(items)}, {run['matched']} in the watched industries")
+    print(f"  stored this run: {run['inserted']} new, {run['skipped_existing']} already stored, "
+          f"{run['meta_unparseable']} without a ticker or CIK (kept in meta_unparseable_hits)")
+    print(f"  not read:        {run['fetch_failed']} (text could not be fetched; surfaced anyway)")
+    print(f"  surfaced:        {week['candidate_count']} of {week['triaged_count']} for the week"
+          + (f"; this run: {', '.join(run['candidate_tickers'])}" if run["candidate_tickers"] else ""))
+    print(f"  held back:       {json.dumps(week['rejection_distribution'], sort_keys=True)}")
+    print(f"  press releases:  {run['exhibit99_fetched']} fetched, {run['exhibit99_none']} filings had none, "
+          f"{run['exhibit99_failed']} failed")
 
 
 if __name__ == "__main__":
