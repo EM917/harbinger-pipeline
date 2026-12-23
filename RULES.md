@@ -43,10 +43,13 @@ Agreement" gets `manufacturing` and `supply`. "Example" is a filing in
 A joined name ends at a company suffix, so "ABC Distribution, LLC Credit Agreement" is only
 a credit agreement. The suffixes are: LLC, LLP, LP, PLC, Inc, Incorporated, Corp,
 Corporation, Ltd, GmbH, AG, SA, NV, BV, SE, SRL, Pte, Pty. A suffix with full stops, such as
-"S.p.A.", ends the name too. "Limited", "Company", "Co", "Holding" and "Holdings" are ordinary
-words as well. They count as a suffix only in front of credit, loan, lease, merger, employment,
-or securities, stock, share, asset or note purchase, with up to three words between them but no
-"and". So "Supply and Limited Warranty Agreement" is a supply agreement.
+"S.p.A.", ends the name too. Straight after "and" these letters are not a suffix, as in
+"Supply and PLC Integration Agreement".
+
+"Limited", "Company", "Co", "Holding" and "Holdings" are ordinary words as well. They count
+as a suffix only in front of credit, loan, lease, merger, employment, or securities, stock,
+share, asset or note purchase, with up to three words between them but no "and". So "Supply
+and Limited Warranty Agreement" is a supply agreement.
 
 ### Commercial
 

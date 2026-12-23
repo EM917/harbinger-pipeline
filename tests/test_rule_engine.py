@@ -443,7 +443,9 @@ def test_an_ordinary_word_is_a_company_suffix_in_front_of_a_loan_and_the_like(co
     ("Collaboration, Option and Company Support Agreement", "collaboration"),
     ("License, Co-Development and Commercialization Agreement", "license"),
     ("Supply and Co Marketing Agreement", "supply"),
-    ("Supply and LP-Gas Storage Agreement", "supply"),
+    ("Supply, LP-Gas Storage and Transport Agreement", "supply"),
+    ("Supply and PLC Integration Agreement", "supply"),
+    ("Supply & PLC Integration Agreement", "supply"),
 ])
 def test_an_agreement_name_can_hold_a_word_that_looks_like_a_company_suffix(name, tag):
     result = triage(f"On October 6, 2026, the Company entered into a {name} with Example Motors for battery cells. The "
