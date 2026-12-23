@@ -226,7 +226,18 @@ in the database has a status, and `harbinger export` names the weeks that are no
 |---|---|---|
 | `failed` | a scan did not finish: the search gave fewer results than EDGAR reported, SEC refused the requests, or the scan was interrupted | run the same command again. It skips the filings it already has |
 | `partial` | a weekday was not scanned, a filing's text could not be fetched, a result has no ticker, or a search was cut off at 1000 results | the end of the scan says what is missing. Add `--allow-rescan` to run the week again and fetch missing texts. For a cut-off search, scan a few days at a time with `--start-date` and `--end-date` |
-| `success` | Monday to Friday were scanned, and every filing was read | nothing |
+| `success` | Monday to Friday were scanned, and every filing was read, by the script or by you | nothing |
+
+Some texts can never be fetched, for example when the main document is not HTML.
+`harbinger export` shows these filings with the reason `text_unavailable`. Read such a
+filing on sec.gov and store your decision: `is_candidate` is 1 for a commercial contract and
+0 for anything else. The next scan of the week with `--allow-rescan` keeps the decision and
+counts the filing as read:
+
+```
+sqlite3 data/scans.db "UPDATE triage_decisions SET is_candidate = 1, manual_override = 1,
+  override_reason = 'read on sec.gov' WHERE accession_number = '0000000000-26-000000'"
+```
 
 A scan is stored as `failed` when it starts, and the status changes when it gets to the
 end. So Ctrl-C or a power cut never looks like a week without deals. There is no

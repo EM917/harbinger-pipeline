@@ -50,8 +50,13 @@ together, so split a week with more than 1000 hits by date; see the last two exa
 
 A partial or finished week is not scanned again without --allow-rescan. Filings
 already stored are skipped, except those without their text: they are fetched again,
-and the text, tags and decision are replaced. A decision that a person changed
-(manual_override) is never replaced.
+and the text, tags and decision are replaced.
+
+Some texts can never be fetched, for example when the main document is not HTML. Read
+such a filing on sec.gov and store your decision in triage_decisions, with
+manual_override = 1. A filing with that mark counts as read. A scan does not fetch or
+change it again, also when its text is missing. The week's status is worked out again
+by the next run, so start one with --allow-rescan.
 
 Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
 2 the request has to change and nothing was sent, 130 stopped with Ctrl-C.
@@ -272,8 +277,9 @@ def week_status(conn: sqlite3.Connection, scan_week: str) -> tuple[str, list[str
         not_scanned |= not_covered(weekdays, items, sics, runs)
     # By date as well: a run for another week whose dates overlap may have stored a filing first.
     of_this_week = "(scan_week = ? OR filed_date BETWEEN ? AND ?)"
-    unread, = conn.execute(
-        f"SELECT COUNT(*) FROM raw_hits WHERE {of_this_week} AND body_text IS NULL", (scan_week, monday, sunday)
+    unread, = conn.execute(  # a person has read the filings with manual_override
+        f"SELECT COUNT(*) FROM raw_hits WHERE {of_this_week} AND body_text IS NULL AND accession_number NOT IN "
+        "(SELECT accession_number FROM triage_decisions WHERE manual_override)", (scan_week, monday, sunday)
     ).fetchone()
     unparseable, = conn.execute(
         f"SELECT COUNT(*) FROM meta_unparseable_hits WHERE {of_this_week} "
@@ -285,7 +291,8 @@ def week_status(conn: sqlite3.Connection, scan_week: str) -> tuple[str, list[str
         ("no complete scan", not_scanned - failed - cut_off),
     ) if days]
     if unread:
-        gaps.append(f"the text of {unread} filings; run the week again with --allow-rescan to fetch it")
+        gaps.append(f"the text of {unread} filings; run the week again with --allow-rescan to fetch it. If that does "
+                    "not help, read them on sec.gov and set manual_override = 1 in triage_decisions before the next run")
     if unparseable:
         gaps.append(f"the ticker or CIK of {unparseable} hits; look them up in meta_unparseable_hits")
     return "failed" if failed else "partial" if gaps else "success", gaps

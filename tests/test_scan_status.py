@@ -283,6 +283,27 @@ def test_a_decision_changed_by_a_person_is_never_replaced(edgar, scan):
     assert rows(db_path, "SELECT * FROM raw_hits JOIN triage_decisions USING (accession_number)") == before
 
 
+def test_a_filing_that_a_person_decided_on_counts_as_read(three_filings, scan, capsys):
+    three_filings.documents = lambda url: (
+        three_filings.normal_document(url) if folder(THIRD) in url or url.endswith("-index.htm")
+        else Response(body="Supply Agreement", content_type="text/plain"))
+    _, db_path = scan("--week", WEEK)
+    assert "the text of 2 filings" in capsys.readouterr().out
+
+    def decide(accession):
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("UPDATE triage_decisions SET is_candidate = 1, manual_override = 1, "
+                         "override_reason = 'read on sec.gov' WHERE accession_number = ?", (accession,))
+        scan("--week", WEEK, "--allow-rescan")
+
+    decide(FIRST)
+    assert status(db_path) == "partial"
+    assert "the text of 1 filings" in capsys.readouterr().out
+    decide(SECOND)
+    assert status(db_path) == "success"
+    assert "missing" not in capsys.readouterr().out
+
+
 def test_a_hit_without_a_ticker_makes_the_week_partial_until_it_has_one(edgar, scan, capsys):
     edgar.add_filing(FIRST, HEADER + "Supply Agreement.", display_names=["Test Filer Inc.  (CIK 0000000001)"])
     code, db_path = scan("--week", WEEK)
