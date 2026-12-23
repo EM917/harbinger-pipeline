@@ -31,7 +31,7 @@ What the runner promises:
   a filing whose market cap is unknown is still surfaced.
 
 Search uses the phrase "Item 1.01" and then checks each filing's own item list. A
-hit without an item list is kept and read. A hit without a SIC code belongs to no
+hit without a usable item list is kept and read. A hit without a SIC code belongs to no
 watched industry; the week's notes say how many there were (no_sic).
 EDGAR's items= parameter returned stale answers in May 2026; the details are in
 edgar_monitor.py.

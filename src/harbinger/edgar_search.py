@@ -22,7 +22,7 @@ from datetime import date, timedelta
 
 from harbinger.filing_text import submission_text
 from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, SearchResult, agreement
-from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent
+from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent, item_codes
 
 # edgartools takes over a second to import, so the functions import it when they need it.
 
@@ -87,7 +87,7 @@ class _Hit:
     company: str
     form: str
     filed: str
-    items: tuple[str, ...]  # empty if EDGAR does not say
+    items: tuple[str, ...]  # empty if they are unknown
 
 
 def _hit(result: dict) -> _Hit:
@@ -99,11 +99,10 @@ def _hit(result: dict) -> _Hit:
             raise ValueError("no accession number, document or form")
         cik = str(int(source["ciks"][0]))
         name = (source.get("display_names") or [f"CIK {cik}"])[0]
-        items = source.get("items")
         return _Hit(
             accession, result["_id"], cik, form=source["form"], filed=date.fromisoformat(source["file_date"]).isoformat(),
             company=re.sub(r"\s{2,}\([^)]*\)", "", name).strip(),  # EDGAR adds "  (TICKER)  (CIK 0001282631)"
-            items=tuple(filter(None, items)) if isinstance(items, list) else (),
+            items=item_codes(source),
         )
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
         raise EdgarSearchError(
@@ -248,8 +247,8 @@ def find_agreements(
     # EDGAR ignores the dates if one is missing. Tomorrow, because its day can be ahead of ours.
     last = end or (date.today() + timedelta(days=1)).isoformat()
     results = _search(q=f'"Item {ITEM}"', dateRange="custom", startdt=start, enddt=last, **company)
-    # A filing appears once for each of its documents that has the phrase. One without an
-    # item list is read too, because it may report Item 1.01.
+    # A filing appears once for each of its documents that has the phrase. One with
+    # unknown items is read too, because it may report Item 1.01.
     filings = {r.accession: r for r in results if ITEM in r.items or not r.items}
     newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession), reverse=True)
     if newest and skip >= len(newest):

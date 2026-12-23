@@ -36,6 +36,14 @@ def edgar_user_agent() -> str:
     return value
 
 
+def item_codes(source: dict) -> tuple[str, ...]:
+    """The items of a search result, like ("1.01", "9.01"). Empty if they are unknown: EDGAR
+    gave no list, or one with something else in it. Then the filing has to be read."""
+    items = source.get("items")
+    known = isinstance(items, list) and all(isinstance(i, str) and re.fullmatch(r"\d\.\d\d", i) for i in items)
+    return tuple(items) if known else ()
+
+
 def filing_url(cik: str, accession: str) -> str:
     """The filing's index page on EDGAR. The CIK may have leading zeros."""
     folder = accession.replace("-", "")

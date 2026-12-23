@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -67,13 +68,13 @@ def test_the_whole_text_is_tagged_and_not_only_its_opening(edgar, scan):
                          "FROM raw_hits JOIN triage_decisions USING (accession_number)") == [(1, 1, 1)]
 
 
-@pytest.mark.parametrize("items", [None, []])
-def test_a_hit_without_an_item_list_is_read(edgar, scan, items):
+@pytest.mark.parametrize("items", [None, [], ["Item 1.01"], "2.02"])
+def test_a_hit_without_a_usable_item_list_is_read(edgar, scan, items):
     edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.", items=items or ())
     edgar.filings[SUPPLY_AND_LOAN][0]["items"] = items
     _, db_path = scan("--week", WEEK)
     assert rows(db_path, "SELECT items, is_candidate FROM raw_hits JOIN triage_decisions USING (accession_number)") == [
-        ("[]", 1)]
+        (json.dumps(items or []), 1)]
 
 
 def test_a_hit_that_lists_other_items_is_left_out(edgar, scan):

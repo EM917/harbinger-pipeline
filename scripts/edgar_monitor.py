@@ -28,8 +28,8 @@ caching bug:
   Slight false-positive risk (8-K body text mentioning "Item N.NN" when
   referring to prior filings); mitigated by client-side post-filter
   requiring the requested item to be present in `_source.items` (which
-  is the filing's authoritative item list). A hit without that list is
-  kept, because its items are unknown.
+  is the filing's authoritative item list). A hit without a usable list
+  is kept, because its items are unknown.
 
 Timezone: all date math in US/Eastern (EDGAR's timezone). If
 script runs at 23:00 PT, "today" is the next ET date.
@@ -84,7 +84,7 @@ import requests
 import yaml
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
-from harbinger.sec import EdgarSearchError, MissingContactError, edgar_user_agent, filing_url
+from harbinger.sec import EdgarSearchError, MissingContactError, edgar_user_agent, filing_url, item_codes
 
 # Modern 8-K filings embed inline XBRL (iXBRL); bs4 emits XMLParsedAsHTMLWarning
 # when parsing them with the lxml HTML parser, which is what we want for text
@@ -489,7 +489,7 @@ def fetch_item_hits(
     to keep only hits where the requested item is present in
     `_source.items` (eliminates phrase-match false positives where 8-K
     body text mentions "Item N.NN" referring to prior filings). A hit
-    without an item list is kept: its items are unknown, so a person has
+    without a usable list is kept: its items are unknown, so a person has
     to see the filing.
     """
     params = {
@@ -505,7 +505,7 @@ def fetch_item_hits(
     false_positives = 0
     unknown_items = 0
     for hit in raw_hits:
-        hit_items = hit["_source"].get("items")
+        hit_items = item_codes(hit["_source"])
         if not hit_items:
             unknown_items += 1
         if not hit_items or item in hit_items:
@@ -531,7 +531,7 @@ def fetch_item_hits(
         deduped.append(hit)
     log.info(
         f"  post-filter on _source.items: kept {len(items_filtered)} / {len(raw_hits)} "
-        f"({false_positives} phrase-match false positives discarded, {unknown_items} kept without an item list); "
+        f"({false_positives} phrase-match false positives discarded, {unknown_items} kept without a usable item list); "
         f"dedup by adsh: kept {len(deduped)} / {len(items_filtered)} "
         f"({dup_count} duplicate-accession entries discarded)"
     )

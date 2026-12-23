@@ -44,8 +44,8 @@ def test_the_contact_wins_over_an_older_one_of_edgartools(sec, monkeypatch):
     assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
 
 
-@pytest.mark.parametrize("items", [None, [], [None], "", "2.02", ...])
-def test_a_filing_without_an_item_list_is_read(sec, items):
+@pytest.mark.parametrize("items", [None, [], [None], "", "2.02", ["Item 1.01"], ["101"], ...])
+def test_a_filing_without_a_usable_item_list_is_read(sec, items):
     sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
     source = sec.hits[0]["_source"]
     source["items"] = items
