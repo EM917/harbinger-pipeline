@@ -237,7 +237,7 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 database of every filing in the industries you choose in `config/sic_filters.yaml`,
 with the full text and the decision. For the surfaced filings it also stores the press
 releases, up to three for each. A press release that could not be fetched is not fetched
-again.
+again. The end of the scan says for how many filings this happened, and its log names them.
 
 Install what the scripts need, and print the plan for a week:
 

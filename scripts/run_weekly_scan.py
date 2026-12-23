@@ -139,7 +139,6 @@ DEFAULT_ITEMS = "1.01"
 # filing rarely carries more than 2-3 EX-99.* docs; overflow is logged and
 # noted inside the stored text (no silent cap).
 EXHIBIT_99_MAX_DOCS = 3
-EX99_NONE_NOTE = "no EX-99 exhibit in filing index"
 
 ISO_WEEK = "%G-W%V"  # for strftime, like 2026-W22
 _WEEK_RE = re.compile(r"([0-9]{4})-W([0-9]{2})")
@@ -452,15 +451,15 @@ def extract_exhibit99_entries(index_html: bytes | str) -> list[tuple[str, str]]:
 
 def fetch_exhibit_99_text(
     cik: str, adsh: str, session: requests.Session, log: logging.Logger,
-) -> tuple[str | None, str]:
-    """Fetch + clean the EX-99.* documents of one filing. Returns (text, note);
-    text is None on no-EX-99 / total failure, with the reason in note.
+) -> tuple[str | None, str | None]:
+    """Fetch the EX-99.* documents of one filing. Returns (text, problem). The problem says
+    what could not be fetched. Without a text and a problem, the filing has no EX-99.
 
     Called only for surfaced filings and only after the decision, so no outcome
     here can change it. Multiple EX-99 docs are concatenated under
-    '[EX-99.N filename]' headers, capped at EXHIBIT_99_MAX_DOCS (overflow
-    logged + noted in the stored text). The full text of each document is stored,
-    never a truncated excerpt.
+    '[EX-99.N filename]' headers, capped at EXHIBIT_99_MAX_DOCS. The stored text
+    names the documents that are missing in it. The full text of each document is
+    stored, never a truncated excerpt.
     """
     try:
         cik_int = str(int(cik))
@@ -480,7 +479,7 @@ def fetch_exhibit_99_text(
     except Exception as e:
         return None, f"EX-99 index parse failed: {e}"
     if not entries:
-        return None, EX99_NONE_NOTE
+        return None, None
 
     dropped = entries[EXHIBIT_99_MAX_DOCS:]
     entries = entries[:EXHIBIT_99_MAX_DOCS]
@@ -496,22 +495,18 @@ def fetch_exhibit_99_text(
         time.sleep(SEC_RATE_LIMIT_SLEEP)
         if text is None:
             failures.append(f"{ftype} {fname}: {err}")
-            log.warning(f"  {adsh}: EX-99 doc fetch failed ({ftype} {fname}: {err})")
+            parts.append(f"[{ftype} {fname} could not be fetched: {err}]")
         else:
             parts.append(f"[{ftype} {fname}] {text}")
-    if not parts:
-        return None, f"all {len(entries)} EX-99 fetch(es) failed: {'; '.join(failures)}"
+    problem = f"{len(failures)} of {len(entries)} EX-99 fetches failed: {'; '.join(failures)}" if failures else None
+    if len(failures) == len(entries):
+        return None, problem
     if dropped:
         parts.append(
             f"[{len(dropped)} additional EX-99 doc(s) beyond cap {EXHIBIT_99_MAX_DOCS} "
             f"not fetched: {', '.join(f for _, f in dropped)}]"
         )
-    note = f"fetched {len(parts) - (1 if dropped else 0)}/{len(entries)} EX-99 doc(s)"
-    if failures:
-        note += f"; failed: {'; '.join(failures)}"
-    if dropped:
-        note += f"; {len(dropped)} beyond cap skipped"
-    return "\n\n".join(parts), note
+    return "\n\n".join(parts), problem
 
 
 # ---------------------------------------------------------------------------
@@ -807,21 +802,21 @@ def scan_and_store(
         if is_cand:
             log.info(f"[ex99] {ticker} {adsh}: locating EX-99 exhibits via filing-index Type column")
             try:
-                exhibit_99_text, ex_note = fetch_exhibit_99_text(cik, adsh, session, log)
+                exhibit_99_text, problem = fetch_exhibit_99_text(cik, adsh, session, log)
             except EdgarSearchError:  # SEC refuses: stop now, the next run reads this filing again
                 raise
             except Exception as e:  # defensive: an exhibit bug must never kill the scan loop
-                exhibit_99_text, ex_note = None, f"EX-99 fetch raised {type(e).__name__}: {e}"
-            if exhibit_99_text is not None:
-                counters["exhibit99_fetched"] += 1
-                log.info(f"[ex99] {ticker} {adsh}: {ex_note} ({len(exhibit_99_text)} chars)")
-            elif ex_note == EX99_NONE_NOTE:
-                counters["exhibit99_none"] += 1
-                log.info(f"[ex99] {ticker} {adsh}: {ex_note} — exhibit_99_text stays NULL")
-            else:
+                problem = f"EX-99 fetch raised {type(e).__name__}: {e}"
+            if problem:
                 counters["exhibit99_failed"] += 1
-                exhibit99_failures.append(f"{ticker} {adsh}: {ex_note}")
-                log.warning(f"[ex99] {ticker} {adsh}: {ex_note} — exhibit_99_text stays NULL (triage unchanged)")
+                exhibit99_failures.append(f"{ticker} {adsh}: {problem}")
+                log.warning(f"[ex99] {ticker} {adsh}: {problem} (triage unchanged)")
+            elif exhibit_99_text is None:
+                counters["exhibit99_none"] += 1
+                log.info(f"[ex99] {ticker} {adsh}: no EX-99 exhibit in filing index")
+            else:
+                counters["exhibit99_fetched"] += 1
+                log.info(f"[ex99] {ticker} {adsh}: fetched ({len(exhibit_99_text)} chars)")
 
         filing_type = src.get("form") or (src.get("root_forms") or ["8-K"])[0]
         sics = src.get("sics", [])
@@ -905,8 +900,8 @@ def print_summary(scan_week: str, start_date: str, end_date: str, items: list[st
     print(f"  surfaced:        {week['candidate_count']} of {week['triaged_count']} for the week"
           + (f"; this run: {', '.join(run['candidate_tickers'])}" if run["candidate_tickers"] else ""))
     print(f"  held back:       {json.dumps(week['rejection_distribution'], sort_keys=True)}")
-    print(f"  press releases:  {run['exhibit99_fetched']} fetched, {run['exhibit99_none']} filings had none, "
-          f"{run['exhibit99_failed']} failed")
+    print(f"  press releases:  fetched for {run['exhibit99_fetched']} filings, {run['exhibit99_none']} filings had none, "
+          f"not complete for {run['exhibit99_failed']} filings (the log names them)")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,8 @@ CREATE TABLE raw_hits (
                                        -- agreement_tags positions point into. NULL if the fetch failed
     exhibit_99_text TEXT,              -- press releases (Exhibit 99), surfaced filings only. Stored for the
                                        -- reader; they never change the decision. NULL if the filing was held
-                                       -- back, has none, or the fetch failed (reason in weekly_scans.notes)
+                                       -- back, has none, or none could be fetched. If only some could, the text
+                                       -- names the others. The reasons are in weekly_scans.notes
     fetch_status TEXT NOT NULL,        -- 'success' / 'partial' / 'failed'
     fetch_error TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

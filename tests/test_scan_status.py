@@ -48,6 +48,11 @@ def three_filings(edgar):
     return edgar
 
 
+def filing_index(*documents):
+    lines = [f"<tr><td>1</td><td>x</td><td>{name}</td><td>{kind}</td><td>9</td></tr>" for name, kind in documents]
+    return Response(body=f"<table>{''.join(lines)}</table>")
+
+
 def outage(params):
     return Response(503)
 
@@ -213,9 +218,7 @@ def test_the_scan_stops_when_sec_refuses(three_filings, scan, code, page, refuse
 
 def test_a_refusal_at_a_press_release_does_not_lose_the_press_release(edgar, scan):
     edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
-    index = Response(body="".join(f"<tr><td>1</td><td>x</td><td>{name}</td><td>{kind}</td><td>9</td></tr>"
-                                  for name, kind in (("body.htm", "8-K"), ("press.htm", "EX-99.1"))).join(
-                                      ["<table>", "</table>"]))
+    index = filing_index(("body.htm", "8-K"), ("press.htm", "EX-99.1"))
     normal = lambda url: index if url.endswith("-index.htm") else edgar.normal_document(url)  # noqa: E731
     edgar.documents = lambda url: Response(403) if url.endswith("press.htm") else normal(url)
     code, db_path = scan("--week", WEEK)
@@ -224,6 +227,27 @@ def test_a_refusal_at_a_press_release_does_not_lose_the_press_release(edgar, sca
     edgar.documents = normal
     assert scan("--week", WEEK)[0] == 0
     assert rows(db_path, "SELECT exhibit_99_text FROM raw_hits")[0][0].startswith("[EX-99.1 press.htm]")
+
+
+@pytest.mark.parametrize("missing, stored, summary", [
+    ((), "[EX-99.1 one.htm] News | [EX-99.2 two.htm] News", "fetched for 1 filings, 0 filings had none, not complete for 0"),
+    (("one.htm",), "[EX-99.1 one.htm could not be fetched: doc fetch failed] | [EX-99.2 two.htm] News",
+     "fetched for 0 filings, 0 filings had none, not complete for 1"),
+    (("one.htm", "two.htm"), None, "fetched for 0 filings, 0 filings had none, not complete for 1"),
+])
+def test_a_press_release_that_could_not_be_fetched_is_named(edgar, scan, capsys, missing, stored, summary):
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
+    index = filing_index(("body.htm", "8-K"), ("one.htm", "EX-99.1"), ("two.htm", "EX-99.2"))
+    edgar.documents = lambda url: (
+        index if url.endswith("-index.htm") else edgar.normal_document(url) if url.endswith("body.htm")
+        else Response(503) if url.endswith(missing) else Response(body="<p>News</p>"))
+    _, db_path = scan("--week", WEEK)
+    assert f"press releases:  {summary} filings (the log names them)" in capsys.readouterr().out
+    assert rows(db_path, "SELECT replace(exhibit_99_text, char(10, 10), ' | '), is_candidate, scan_status FROM "
+                         "raw_hits JOIN triage_decisions USING (accession_number) JOIN weekly_scans USING (scan_week)"
+                ) == [(stored, 1, "success")]
+    [(notes,)] = rows(db_path, "SELECT notes FROM weekly_scans")
+    assert [name for name in ("one.htm", "two.htm") if name in notes] == list(missing)
 
 
 @pytest.mark.parametrize("code", [404, 500])
