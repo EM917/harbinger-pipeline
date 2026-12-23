@@ -52,7 +52,8 @@ Engine features:
 Exit codes:
     0 = all VERIFIED, no UNATTRIBUTED, no NOT_FOUND (INDETERMINATE allowed)
     1 = any NOT_FOUND OR any UNATTRIBUTED
-    2 = unrecoverable error (YAML missing/malformed, case dir missing)
+    2 = nothing was checked: the case folder or the YAML file is missing, the YAML file is
+        malformed, or there is no write-up or no source file
 
 Output:
     cases/{slug}/verify_report.md  (full report, overwrite each run)
@@ -126,7 +127,7 @@ VALID_MATCH_TYPES = {"regex", "literal", "substring"}
 
 
 def load_registry(registry_path: Path) -> dict:
-    """Load + validate the per-case verify_registry.yaml. Exits with code 1
+    """Load + validate the per-case verify_registry.yaml. Exits with code 2
     on any unrecoverable validation error, printing a clear pointer."""
     if not registry_path.exists():
         print(
@@ -135,10 +136,10 @@ def load_registry(registry_path: Path) -> dict:
             f"       Pass --registry <path> to override.",
             file=sys.stderr,
         )
-        sys.exit(1)
+        sys.exit(2)
 
     try:
-        with open(registry_path, encoding="utf-8") as f:
+        with open(registry_path, "rb") as f:
             data = yaml.safe_load(f)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
@@ -148,16 +149,16 @@ def load_registry(registry_path: Path) -> dict:
             f"       {getattr(e, 'problem', str(e))}",
             file=sys.stderr,
         )
-        sys.exit(1)
+        sys.exit(2)
 
     if not isinstance(data, dict):
         print(f"ERROR: registry root must be a mapping (dict), got {type(data).__name__}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2)
 
     # Required top-level keys
     if "claims" not in data or not isinstance(data["claims"], list):
         print("ERROR: registry missing required `claims:` list", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2)
 
     # Default source_corpus if omitted (covers minimal-registry case)
     data.setdefault("source_corpus", ["inputs/sec_filings/*.htm", "inputs/sec_filings/*.html", "inputs/sec_filings/*.xml"])
@@ -170,7 +171,7 @@ def load_registry(registry_path: Path) -> dict:
     for idx, claim in enumerate(data["claims"]):
         if not isinstance(claim, dict):
             print(f"ERROR: claim at index {idx} is not a mapping", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(2)
         for field in ("id", "type", "description"):
             if field not in claim:
                 print(
@@ -178,45 +179,45 @@ def load_registry(registry_path: Path) -> dict:
                     f"missing required field `{field}`",
                     file=sys.stderr,
                 )
-                sys.exit(1)
+                sys.exit(2)
         if claim["type"] not in VALID_CLAIM_TYPES:
             print(
                 f"ERROR: claim {claim['id']} has unknown type `{claim['type']}`; "
                 f"expected one of {sorted(VALID_CLAIM_TYPES)}",
                 file=sys.stderr,
             )
-            sys.exit(1)
+            sys.exit(2)
 
         ctype = claim["type"]
         if ctype in {"regex_grep", "cooccurrence_grep", "form4_footnote"}:
             if "text" not in claim or not isinstance(claim["text"], list) or not claim["text"]:
                 print(f"ERROR: claim {claim['id']} ({ctype}) missing non-empty `text:` list", file=sys.stderr)
-                sys.exit(1)
+                sys.exit(2)
             if claim.get("match_type") not in VALID_MATCH_TYPES:
                 print(
                     f"ERROR: claim {claim['id']} ({ctype}) has invalid match_type "
                     f"`{claim.get('match_type')}`; expected one of {sorted(VALID_MATCH_TYPES)}",
                     file=sys.stderr,
                 )
-                sys.exit(1)
+                sys.exit(2)
         if ctype in {"regex_grep", "cooccurrence_grep"}:
             if "sources" not in claim or not isinstance(claim["sources"], list) or not claim["sources"]:
                 print(f"ERROR: claim {claim['id']} ({ctype}) missing non-empty `sources:` list", file=sys.stderr)
-                sys.exit(1)
+                sys.exit(2)
         if ctype == "cooccurrence_grep" and len(claim["text"]) != 2:
             print(
                 f"ERROR: claim {claim['id']} (cooccurrence_grep) requires exactly 2 entries in `text:` "
                 f"(pattern_a, pattern_b); got {len(claim['text'])}",
                 file=sys.stderr,
             )
-            sys.exit(1)
+            sys.exit(2)
         if ctype in {"form4_lookup", "form4_footnote"}:
             if "lookup_by" not in claim or not isinstance(claim["lookup_by"], dict):
                 print(f"ERROR: claim {claim['id']} ({ctype}) missing `lookup_by:` mapping", file=sys.stderr)
-                sys.exit(1)
+                sys.exit(2)
             if "name_contains" not in claim["lookup_by"]:
                 print(f"ERROR: claim {claim['id']} ({ctype}) missing `lookup_by.name_contains`", file=sys.stderr)
-                sys.exit(1)
+                sys.exit(2)
 
     # Normalize allowed_derived entries to (token, reason) dicts
     normalized = []
@@ -227,7 +228,7 @@ def load_registry(registry_path: Path) -> dict:
             normalized.append({"token": entry["token"], "reason": entry.get("reason", "")})
         else:
             print(f"ERROR: allowed_derived[{idx}] must be a string or {{token, reason}} dict", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(2)
     data["allowed_derived"] = normalized
 
     return data
@@ -639,6 +640,11 @@ def run_form4_footnote(claim: dict, form4_index: list[dict]) -> dict:
 # Bidirectional token sweep
 # ---------------------------------------------------------------------------
 
+def write_ups(case_dir: Path) -> list[Path]:
+    """The .md files in inputs/extracts, without those that have _archive_ in their path."""
+    return [f for f in sorted((case_dir / "inputs" / "extracts").rglob("*.md")) if "_archive_" not in str(f)]
+
+
 def sweep_tokens_in_extracts(
     case_dir: Path,
     corpus: dict[str, dict],
@@ -646,16 +652,10 @@ def sweep_tokens_in_extracts(
     user_allowlist_lookup: dict[str, str],
     form4_auto_allowlist: set[str],
 ) -> list[dict]:
-    extracts_dir = case_dir / "inputs" / "extracts"
-    if not extracts_dir.exists():
-        return []
-
     findings: list[dict] = []
     source_normalized_blobs = {fname: _normalize_token(c["plain_text"]) for fname, c in corpus.items()}
 
-    for md_file in sorted(extracts_dir.rglob("*.md")):
-        if "_archive_" in str(md_file):
-            continue
+    for md_file in write_ups(case_dir):
         try:
             text = md_file.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
@@ -1213,6 +1213,13 @@ def main() -> int:
     print(f"[verify_claims] Building Form 4 index from `{form4_glob}`...")
     form4_index = build_form4_index(case_dir, form4_glob)
     print(f"[verify_claims]   parsed {len(form4_index)} Form 4 filings")
+
+    if not write_ups(case_dir):
+        print(f"ERROR: there is no write-up (.md) in {case_dir / 'inputs' / 'extracts'}", file=sys.stderr)
+        return 2
+    if not corpus and not form4_index:
+        print(f"ERROR: there is no source file in {case_dir} for {source_globs}", file=sys.stderr)
+        return 2
 
     if args.no_form4_auto_allowlist:
         form4_auto_allowlist: set[str] = set()

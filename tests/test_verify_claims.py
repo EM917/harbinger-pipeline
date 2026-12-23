@@ -74,3 +74,27 @@ def test_a_right_percentage_passes(case):
 ])
 def test_what_the_script_says_it_does_not_check(case, text):
     assert case(text) == 0
+
+
+# ---- a run that checked nothing is an error ----
+
+@pytest.mark.parametrize("registry", [None, "claims: [", "- a list", "case: {}", "claims: [{id: C1}]", b"claims: \xff"])
+def test_a_missing_or_malformed_registry_exits_with_2(case, tmp_path, capsys, registry):
+    path = tmp_path / "cases" / "my-case" / "verify_registry.yaml"
+    path.unlink() if registry is None else path.write_bytes(registry if isinstance(registry, bytes) else registry.encode())
+    with pytest.raises(SystemExit) as stop:
+        case("It is worth $15 million.")
+    assert stop.value.code == 2
+    assert "ERROR" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("folder, message", [("extracts", "no write-up"), ("sec_filings", "no source file")])
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "empty"])
+def test_a_missing_or_empty_inputs_folder_exits_with_2(case, tmp_path, capsys, folder, message, missing):
+    assert case("It is worth $15 million.") == 0
+    [file] = (tmp_path / "cases" / "my-case" / "inputs" / folder).iterdir()
+    file.unlink()
+    if missing:
+        file.parent.rmdir()
+    assert verify_claims.main() == 2
+    assert message in capsys.readouterr().err
