@@ -85,6 +85,16 @@ def test_newest_first_and_continued_with_skip(sec):
     assert rest.next_skip is None
 
 
+def test_a_filing_that_arrives_between_two_parts_is_shown_without_skip(sec):
+    for n in range(4):
+        sec.add_filing(accession(n), filed=f"2026-08-0{3 + n}")
+    first = find_agreements(*WEEK, limit=2)
+    sec.add_filing(SUPPLY, filed="2026-08-07")
+    second = find_agreements(*WEEK, limit=2, skip=first.next_skip)
+    assert SUPPLY not in [a.accession for a in second.agreements]  # the limit that the messages and the README name
+    assert find_agreements(*WEEK, limit=2).agreements[0].accession == SUPPLY
+
+
 def test_skipping_every_filing_is_an_error_that_names_their_number(sec):
     assert find_agreements(*WEEK, skip=1).filings_found == 0  # nothing to skip is an empty result
     sec.add_filing(SUPPLY)

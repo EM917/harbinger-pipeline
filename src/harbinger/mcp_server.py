@@ -58,7 +58,8 @@ def _explained() -> Iterator[None]:
     "List recent 8-K filings in which a company reports a supply, licensing, distribution, collaboration, customer "
     "or manufacturing contract. Each has the company, ticker, accession number, date, filing URL, and tags with the "
     f"exact phrase and position. {TAGS} If next_skip is set, there are older filings: call again with skip set to "
-    f"it. {UNTRUSTED}"
+    "it. A filing that arrives between two calls can be missing from the later parts: start again without "
+    f"skip to see it. {UNTRUSTED}"
 ))
 def find_recent_agreements(
     start_date: Annotated[date, Field(description="First filing date, YYYY-MM-DD.")],

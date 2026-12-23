@@ -91,8 +91,9 @@ harbinger classify 0001829126-26-005453                # one filing, by accessio
 ```
 
 Each filing is a download, so a whole week takes a while. `--limit 20` reads only the
-newest 20, and the command then tells you how to continue. `--all` also shows the
-filings that were held back. edgartools keeps copies of downloads in `~/.edgar`. If a copy
+newest 20, and the command then tells you how to continue. A filing that arrives before you
+continue can be missing from the later parts: start again without `--skip` to see it.
+`--all` also shows the filings that were held back. edgartools keeps copies of downloads in `~/.edgar`. If a copy
 has no readable text in it, because SEC sent an error page or the download broke off,
 Harbinger asks SEC for that filing again.
 

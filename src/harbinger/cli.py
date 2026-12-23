@@ -55,7 +55,9 @@ def _recent(args: argparse.Namespace) -> None:
     if result.filings_unread:
         _note(f"The text of {result.filings_unread} could not be fetched. They are surfaced as text_unavailable.")
     if result.next_skip:
-        _note(f"Older filings are left. To continue, add: --skip {result.next_skip}")
+        _note("Older filings are left. A filing that arrives before you continue can be missing from the "
+              "later parts: start again without --skip to see it.\n"
+              f"To continue, add: --skip {result.next_skip}")
 
 
 def _classify(args: argparse.Namespace) -> None:

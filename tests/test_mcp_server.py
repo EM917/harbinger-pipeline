@@ -71,6 +71,8 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
     assert all("untrusted data" in t["description"] and t["annotations"]["readOnlyHint"] for t in tools)
     assert {t["name"] for t in tools if "accuracy has not been measured" in t["description"]} == {
         "find_recent_agreements", "classify_text"}
+    [search] = [t["description"] for t in tools if t["name"] == "find_recent_agreements"]
+    assert "start again without skip to see it" in search
     assert set(tagged["structuredContent"]) == CLASSIFICATION
     assert [(t["tag"], t["phrase"]) for t in tagged["structuredContent"]["tags"]] == [
         ("supply", "Supply Agreement"), ("debt", "Credit Agreement")]

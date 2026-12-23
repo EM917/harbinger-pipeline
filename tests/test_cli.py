@@ -65,7 +65,7 @@ def test_recent_as_json(filings, capsys):
     [record] = result["agreements"]
     assert set(record) == AGREEMENT
     assert (record["accession"], record["surfaced"]) == (LOAN, False)
-    assert "--skip 1" in err
+    assert err.endswith("start again without --skip to see it.\nTo continue, add: --skip 1\n")
 
 
 def test_recent_as_jsonl(filings, capsys):
