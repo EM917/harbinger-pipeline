@@ -159,20 +159,20 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     "debt": (NOISE, _phrases(
         # Renewable energy and carbon credits are goods.
         rf"(?<!equity\sline\sof\s)(?<!renewable{_SPACE}energy{_SPACE})(?<!carbon{_SPACE})credit agreement",
-        "credit facilit(?:y|ie)", "credit increase", "credit line", r"(?<!equity\s)line of credit",
-        "(?:loan|financing) agreement", "loan and security agreement",
+        "credit facilit(?:y|ie)", "credit increase", "credit line", r"(?<!equity\s)lines? of credit",
+        "(?:loan|financing) agreement", "(?:credit|loan) and (?:security|guarant(?:y|ee)) agreement",
         "senior(?: secured| unsecured)? note", "convertible(?: promissory)? note", "promissory note",
         "note purchase agreement", "notes offering", "bridge (?:loan|note)", "debenture", "indenture",
-        "delayed draw", "securitization facility",
+        "delayed draw", "securitization facilit(?:y|ie)",
     )),
     "equity_financing": (NOISE, [
         *_phrases(
             # An insurer underwrites risks, not shares.
             rf"(?<!insurance\s)underwriting agreement(?!{_NEAR}insur)",
             "securities purchase agreement", "(?:common|preferred) stock purchase agreement",
-            "private placement", "registered direct", "placement agen(?:t|cy)", "pre funded warrant",
+            "private placement", "registered direct", "placement agen(?:t|cy|cie)", "pre funded warrant",
             # Not "at the market price", which is a price for goods.
-            f"at the market{_QUOTE}? (?:offering|sale|equity|issuance|program|facilit(?:y|ie)|transaction)",
+            f"at the market{_QUOTE}? (?:offering|sale|equit(?:y|ie)|issuance|program|facilit(?:y|ie)|transaction)",
             "at market issuance", "common stock sales agreement", "equity distribution agreement", "equity line",
             "any market purchase agreement", "(?:registration|investor|stockholder|shareholder) rights agreement",
             # A bare "Sales Agreement" is an at-the-market share sale only if it sells registered shares.

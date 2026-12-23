@@ -79,8 +79,12 @@ def test_noise_alone_is_held_back():
     assert (result.surfaced, result.reason) == (False, "noise_only")
 
 
-def test_an_unknown_agreement_goes_to_a_person():
-    result = triage("On May 26, 2026, the Company entered into a Cooperation Agreement with a shareholder.")
+@pytest.mark.parametrize("name", [
+    "Cooperation Agreement", "Credit, Pledge and Security Agreement",  # noise names are not joined with others
+    "Equity Sales Agreement",  # the word in front of this name is not a sign
+])
+def test_an_unknown_agreement_goes_to_a_person(name):
+    result = triage(f"On May 26, 2026, the Company entered into a {name} with a shareholder.")
     assert (result.surfaced, result.reason, result.tags) == (True, "no_tag", ())
 
 
@@ -121,6 +125,8 @@ def test_market_cap_limit(cap, surfaced, reason, resolved):
     ("SUPPLY, LICENSE, AND SUPPORT AGREEMENT", "supply", "SUPPLY, LICENSE, AND SUPPORT AGREEMENT"),
     ("a Material Definitive AgreementSupply Agreement", "supply", "Supply Agreement"),
     ("a Second Amendment to Credit Agreement", "debt", "Credit Agreement"),
+    ("two lines of credit", "debt", "lines of credit"),
+    ("a Revolving Credit and Security Agreement", "debt", "Credit and Security Agreement"),
     ("a Common Stock Purchase Agreement", "equity_financing", "Common Stock Purchase Agreement"),
     ("a Stock Purchase Agreement", "merger_acquisition", "Stock Purchase Agreement"),
     ("the Third Amendment to Lease", "lease", "Amendment to Lease"),
@@ -669,6 +675,12 @@ def test_every_wording_is_found_with_any_dash_or_space_or_nothing_between_its_wo
     for tag, wording in LISTED:
         name = re.sub("[ -]", space, wording)
         assert phrases(f"The Company signed the {name}.").get(tag) == name, name
+
+
+@pytest.mark.parametrize("tag, wording", [(tag, wording) for tag, wording in LISTED if not wording.endswith("s")])
+def test_every_wording_in_rules_md_can_be_plural(tag, wording):
+    plural = re.sub("ys$", "ies", wording + "s")
+    assert phrases(f"The Company signed the {plural}.").get(tag) == plural
 
 
 def test_rules_md_says_which_wordings_were_not_seen_in_a_filing():

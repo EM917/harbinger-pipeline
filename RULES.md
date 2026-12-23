@@ -34,9 +34,9 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 
 ## The tags
 
-Wording is matched in any letter case, singular or plural, with spaces, dashes or
-nothing between the words. Characters that do not show on the page, such as zero-width
-spaces, are ignored, and so is a page number on a line of its own between two words.
+Wording is matched in any letter case, with spaces, dashes or nothing between the words.
+The last word can be singular or plural. Characters that do not show on the page, such as
+zero-width spaces, are ignored, and so is a page number on a line of its own between two words.
 "Example" is a filing in `data/funnel_log.db`.
 
 The cover page of a form 8-K lists the company's securities, such as "8.50% Senior Notes due
@@ -51,7 +51,8 @@ A contract can have a joined name. "Manufacturing and Supply Agreement" gets the
 `manufacturing` and `supply`, and "license and royalty agreement" gets `license`. This holds
 for the commercial wordings that end in "agreement". A comma, a slash, "and" or "&" has to
 follow the wording, and then one to seven more words and "agreement". The letter case does
-not matter.
+not matter. Noise names are found only as they stand in the table, so "Credit, Pledge and
+Security Agreement" gets no tag.
 
 If one of these comes before "agreement", it is not a joined name:
 
@@ -88,14 +89,14 @@ If one of these comes before "agreement", it is not a joined name:
 | `license` | license agreement, licence agreement, licensing agreement, patent license agreement, cross-license agreement, sublicense agreement, cross-license, media rights agreement, naming rights agreement, marketing rights agreement | VPRB `0001213900-26-080635` |
 | `distribution` | distribution agreement, distributor agreement, distributorship agreement, reseller agreement | WST `0000105770-26-000093` |
 | `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, joint development agreement, master development agreement, co-development agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
-| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, hosting agreement, co-location agreement, data center lease, data centre lease, statement of work | OM `0001193125-26-274135` |
+| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, hosting agreement, co-location agreement, data center lease, data centre lease, statement of work, statements of work | OM `0001193125-26-274135` |
 | `manufacturing` | manufacturing agreement, manufacturing services agreement | KRMD `0001161697-26-000139` |
 
 ### Noise
 
 | Tag | Wording | Example |
 |---|---|---|
-| `debt` | credit agreement, loan agreement, financing agreement, loan and security agreement, credit facility, credit line, credit increase, line of credit, senior note, senior secured note, senior unsecured note, convertible note, convertible promissory note, promissory note, bridge note, bridge loan, note purchase agreement, notes offering, indenture, debenture, delayed draw, securitization facility | CRWV `0001769628-26-000236` |
+| `debt` | credit agreement, loan agreement, financing agreement, loan and security agreement, loan and guaranty agreement, loan and guarantee agreement, credit and security agreement, credit and guaranty agreement, credit and guarantee agreement, credit facility, credit line, credit increase, line of credit, lines of credit, senior note, senior secured note, senior unsecured note, convertible note, convertible promissory note, promissory note, bridge note, bridge loan, note purchase agreement, notes offering, indenture, debenture, delayed draw, securitization facility | CRWV `0001769628-26-000236` |
 | `equity_financing` | underwriting agreement, securities purchase agreement, common stock purchase agreement, preferred stock purchase agreement, common stock sales agreement, equity distribution agreement, any market purchase agreement, registration rights agreement, investor rights agreement, stockholder rights agreement, shareholder rights agreement, private placement, registered direct, placement agent, placement agency, pre-funded warrant, equity line, at market issuance, at-the-market offering, at-the-market sale, at-the-market equity, at-the-market issuance, at-the-market program, at-the-market facility, at-the-market transaction | QTI `0001628280-26-037242` |
 | `merger_acquisition` | merger agreement, plan of merger, plan of reorganization, reorganization agreement, business combination agreement, asset purchase agreement, share purchase agreement, stock purchase agreement, intellectual property purchase agreement, membership interest purchase, share exchange agreement, stock exchange agreement, share sale deed, put option agreement | SKIL `0001437749-26-017991` |
 | `spac` | sponsor earnout, sponsor letter agreement, sponsor support agreement, founder shares | NVTS `0001104659-26-065731` |
@@ -144,8 +145,8 @@ The list for the first three rows of the table:
   "To purchase the gas for its business" does not count
 - real property, oil and gas properties, acres
 
-A word directly in front of these names is a sign too, as in "Securities Exchange
-Agreement": share, stock, equity, securities, asset, note, debt or warrant.
+For the first three rows, a word directly in front of the name is a sign too, as in "Securities
+Exchange Agreement": share, stock, equity, securities, asset, note, debt or warrant.
 
 Without a sign the name gets no tag. If the filing has no other tag, it is surfaced as
 `no_tag`. That is right for "a Railcar Purchase and Sale Agreement". It also happens to a
@@ -168,12 +169,14 @@ cooperation, strategic partnership, strategic alliance, strategic commercial
 relationship, master service agreement, customer agreement, commercial agreement,
 product sales agreement, equipment sales agreement, master subscription agreement,
 software subscription agreement, SaaS subscription agreement, hosting agreement,
-co-location agreement, data center lease, data centre lease, manufacturing agreement,
-manufacturing services agreement, senior secured note, senior unsecured note,
-stockholder rights agreement, shareholder rights agreement, at-the-market equity,
-at-the-market issuance, at-the-market program, at-the-market facility, at-the-market
-transaction, stock exchange agreement, sponsor support agreement, founder shares,
-sublease, separation agreement, severance agreement, warrant exercise agreement.
+co-location agreement, data center lease, data centre lease, statements of work,
+manufacturing agreement, manufacturing services agreement, loan and guaranty agreement,
+loan and guarantee agreement, credit and security agreement, credit and guarantee
+agreement, lines of credit, senior secured note, senior unsecured note, stockholder
+rights agreement, shareholder rights agreement, at-the-market equity, at-the-market
+issuance, at-the-market program, at-the-market facility, at-the-market transaction,
+stock exchange agreement, sponsor support agreement, founder shares, sublease,
+separation agreement, severance agreement, warrant exercise agreement.
 KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing agreement.
 
 ### Names that look alike
