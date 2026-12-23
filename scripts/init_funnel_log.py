@@ -19,6 +19,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = REPO_ROOT / "data" / "funnel_schema.sql"
+SCHEMA_VERSION = 2  # as in the last line of the schema
 
 # New scans go here (gitignored). data/funnel_log.db is the committed record of
 # the first twelve scans and is only ever read.
@@ -39,13 +40,16 @@ def create_database(db_path: Path) -> None:
 
 
 def is_scan_database(db_path: Path) -> bool:
-    """Whether an existing file is a database for new scans. The file is not changed."""
+    """Whether an existing file was created with the current schema. The file is not changed."""
     try:
         # Not opened read-only: after a power cut in the middle of a write, SQLite has to
         # undo that write before anything can be read.
         conn = sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True)
         try:
-            return conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'scan_runs'").fetchone() is not None
+            return conn.execute(  # other programs number their files too, so look for a table as well
+                "SELECT 1 FROM sqlite_master, pragma_user_version WHERE name = 'scan_runs' AND user_version = ?",
+                (SCHEMA_VERSION,),
+            ).fetchone() is not None
         finally:
             conn.close()
     except sqlite3.DatabaseError:  # not an SQLite file

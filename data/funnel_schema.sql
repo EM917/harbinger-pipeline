@@ -121,3 +121,8 @@ CREATE INDEX idx_raw_hits_ticker ON raw_hits(ticker);
 CREATE INDEX idx_triage_accession ON triage_decisions(accession_number);
 CREATE INDEX idx_triage_label ON triage_decisions(rejection_label);
 CREATE INDEX idx_meta_unparseable_scan_week ON meta_unparseable_hits(scan_week);
+
+-- The version of this schema, also in scripts/init_funnel_log.py. Files of the first
+-- version have no number; in them, a run that was cut off at 1000 hits has no error.
+-- The number is set last, so a file that was only half created has none either.
+PRAGMA user_version = 2;

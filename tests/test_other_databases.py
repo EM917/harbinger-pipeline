@@ -11,7 +11,7 @@ import pytest
 
 import eval_tags
 import fetch_market_cap
-from init_funnel_log import create_database
+from init_funnel_log import SCHEMA_VERSION, create_database
 
 COMMITTED_LOG = Path(__file__).resolve().parent.parent / "data" / "funnel_log.db"
 
@@ -28,14 +28,19 @@ def backfill(monkeypatch, tmp_path):
     return run
 
 
-@pytest.fixture(params=["committed log", "other tables", "text file", "empty file"])
+@pytest.fixture(params=["committed log", "older version", "other tables", "text file", "empty file"])
 def wrong_database(request, tmp_path):
     path = tmp_path / "wrong.db"
     if request.param == "committed log":
         shutil.copy(COMMITTED_LOG, path)
+    elif request.param == "older version":  # the same tables, but a cut-off run had no error
+        create_database(path)
+        with sqlite3.connect(path) as conn:
+            conn.execute("PRAGMA user_version = 0")
     elif request.param == "other tables":
         with sqlite3.connect(path) as conn:
             conn.execute("CREATE TABLE other (x)")
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     else:
         path.write_text("These are only words. " * 100 if request.param == "text file" else "")
     return path
