@@ -187,8 +187,10 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
   different documents than it reported, Harbinger reads the list up to three times and
   then stops with both numbers.
 - **A filing cannot be read:** it is surfaced with the reason `text_unavailable`, so
-  that you can open it yourself.
-- **SEC refuses the requests:** reading stops, and the command exits with status 1.
+  that you can open it yourself. If none of the filings can be read, that is an outage:
+  the command prints no result and exits with status 1.
+- **SEC refuses a request (HTTP 403 or 429):** the command stops at once, prints no result
+  and exits with status 1.
 
 ## Scan week by week
 

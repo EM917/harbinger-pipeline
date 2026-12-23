@@ -271,15 +271,46 @@ def test_a_filing_that_cannot_be_read_is_surfaced_next_to_the_others(sec):
     assert result.filings_unread == 1
 
 
+AUTOMATED_TOOL = "<html>Your Request Originates from an Undeclared Automated Tool</html>"
+
+
 @pytest.mark.parametrize("refusal", [
-    httpx2.Response(429), httpx2.Response(403, html="<html>Your Request Originates from an Undeclared Automated Tool</html>"),
-], ids=["429", "403"])
+    httpx2.Response(429), httpx2.Response(403), httpx2.Response(403, html=AUTOMATED_TOOL),
+    httpx2.Response(403, html="<html>Access Denied</html>"),
+    httpx2.Response(403, html="<html>Request Rate Threshold Exceeded</html>"),
+    httpx2.Response(200, html=AUTOMATED_TOOL),
+])
 def test_reading_stops_when_sec_refuses(sec, refusal):
+    for n in range(3):
+        sec.add_filing(accession(n))
+    read = []
+
+    def answer(request):
+        if request.url.host == "efts.sec.gov" or not read.append(request) and len(read) == 1:
+            return sec.normal_answer(request)  # the first filing can still be read
+        return refusal
+    sec.answer = answer
+    with pytest.raises(EdgarSearchError, match="reading stopped at .*(refused|identity)"):
+        find_agreements(*WEEK)
+    assert len(read) == 2
+
+
+@pytest.mark.parametrize("outage", [
+    httpx2.Response(404), httpx2.Response(500), httpx2.Response(503, html="<html>Service Unavailable</html>"),
+    httpx2.Response(200, html="<html>Under maintenance</html>"), httpx2.Response(200),
+])
+def test_an_outage_while_reading_is_an_error(sec, outage):
     sec.add_filing(SUPPLY)
     sec.add_filing(LOAN)
-    sec.answer = lambda r: sec.normal_answer(r) if r.url.host == "efts.sec.gov" else refusal
-    with pytest.raises(EdgarSearchError, match="refused"):
+    sec.answer = lambda r: sec.normal_answer(r) if r.url.host == "efts.sec.gov" else outage
+    with pytest.raises(EdgarSearchError, match=f"none of the 2 filings could be read, for example https://.*{LOAN}"):
         find_agreements(*WEEK)
+
+
+def test_a_filing_that_was_read_and_has_no_text_is_not_an_outage(sec):
+    sec.add_filing(SUPPLY, " ")
+    [found] = find_agreements(*WEEK).agreements
+    assert (found.reason, found.text_scope) == ("text_unavailable", "none")
 
 
 # ---- one filing ----

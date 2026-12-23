@@ -28,6 +28,7 @@ from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent
 ITEM = "1.01"
 ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
 SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
+ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
 RESULT_WINDOW = 10_000  # EDGAR does not list more search results than this
 SWEEPS = 3  # how often all pages are read before missing results are an error
 
@@ -46,15 +47,25 @@ def _short(text: str) -> str:
     return " ".join(text.split())[:300]
 
 
+class _Refused(EdgarSearchError):
+    """SEC refuses this contact or this address for now, so more requests make no sense."""
+
+
 def _get(url: str, params: dict | None = None):
     """SEC's answer to one request, sent by edgartools. Anything but HTTP 200 is an error."""
     try:
         from edgar.httprequests import get_with_retry
         response = get_with_retry(url, params=params)
+        status = response.status_code
     except Exception as e:
-        raise EdgarSearchError(f"no answer from {url}. {type(e).__name__}: {_short(str(e))}") from e
-    if response.status_code != 200:
-        raise EdgarSearchError(f"SEC answered with HTTP {response.status_code} to {url}")
+        status = getattr(e, "status_code", None)
+        if status != 429:  # edgartools turns this one into an exception
+            raise EdgarSearchError(f"no answer from {url}. {type(e).__name__}: {_short(str(e))}") from e
+    if status in (403, 429):
+        raise _Refused(f"SEC refused the request with HTTP {status}. Check EDGAR_USER_AGENT and wait before "
+                       f"you try again. {url}")
+    if status != 200:
+        raise EdgarSearchError(f"SEC answered with HTTP {status} to {url}")
     return response
 
 
@@ -151,20 +162,19 @@ def _cik(ticker: str) -> str:
 
 
 def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | None]:
-    """Fetch and classify one filing. Returns its record and the text that was read, or None."""
-    from edgar import Filing
-    from edgar.exceptions import IdentityError, TooManyRequestsError
+    """Fetch and classify one filing. Returns its record and its text: None if it could not be read."""
+    from edgar.exceptions import IdentityError
     from edgar.reference.tickers import find_ticker
+    from edgar.sgml import FilingSGML
 
     accession = result.accession
+    folder = accession.replace("-", "")
     try:
-        filing = Filing(cik=int(result.cik), company=result.company, form=result.form,
-                        filing_date=result.filed, accession_no=accession)
-        text = filing.text()
-    except (IdentityError, TooManyRequestsError) as e:
-        raise EdgarSearchError(f"SEC refused the request, so reading stopped. {type(e).__name__}: {_short(str(e))}") from e
+        text = FilingSGML.from_text(_get(f"{ARCHIVES}/{result.cik}/{folder}/{accession}.txt").text).text() or ""
+    except (_Refused, IdentityError) as e:
+        raise EdgarSearchError(f"reading stopped at {accession}. {_short(str(e))}") from e
     except Exception as e:  # one unreadable filing must not hide the others
-        log.warning("%s could not be read. %s", accession, _short(str(e)))
+        log.warning("%s could not be read. %s: %s", accession, type(e).__name__, _short(str(e)))
         text = None
     record = agreement(
         text, FULL_TEXT, result.cik, accession, company=result.company, form=result.form, filed_date=result.filed,
@@ -198,10 +208,15 @@ def find_agreements(
     filings = {r.accession: r for r in results if ITEM in r.items}
     newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession), reverse=True)
     batch = newest[skip:][:limit]
-    records = []
+    records, unread = [], []
     for i, result in enumerate(batch, 1):
         log.info("reading %d of %d: %s, %s", i, len(batch), result.company, result.filed)
-        records.append(_read(result, ticker and ticker.upper())[0])
+        record, text = _read(result, ticker and ticker.upper())
+        records.append(record)
+        if text is None:
+            unread.append(record.url)
+    if batch and len(unread) == len(batch):  # an outage is more likely than a week of unreadable filings
+        raise EdgarSearchError(f"none of the {len(batch)} filings could be read, for example {unread[0]}")
     return SearchResult(
         schema_version=SCHEMA_VERSION, start_date=start, end_date=end,
         filings_found=len(newest), filings_read=len(batch),

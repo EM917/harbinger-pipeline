@@ -140,13 +140,11 @@ def sec(monkeypatch, tmp_path) -> FakeSec:
     monkeypatch.setenv("EDGAR_LOCAL_DATA_DIR", str(tmp_path / "edgartools"))  # before the import: it makes a cache folder
     monkeypatch.setenv("EDGAR_USER_AGENT", "Test Client contact@test.invalid")
     monkeypatch.setenv("EDGAR_IDENTITY", "")
-    from edgar import Filing, httpclient
+    from edgar import httpclient
 
     fake = FakeSec()
     monkeypatch.setattr(httpclient.HTTP_MGR, "_get_transport", lambda **kwargs: httpx2.MockTransport(fake.handle))
     httpclient.close_clients()
-    Filing.text.cache_clear()  # edgartools keeps the last texts by accession number
-    Filing.html.cache_clear()
     stamina.set_testing(True, attempts=1)  # retry without waiting
     yield fake
     stamina.set_testing(False)
