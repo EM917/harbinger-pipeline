@@ -147,8 +147,9 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     "debt": (NOISE, _phrases(
         # Renewable energy and carbon credits are goods.
         r"(?<!equity\sline\sof\s)(?<!renewable\senergy\s)(?<!carbon\s)credit agreement",
-        "credit facilit(?:y|ie)", "credit increase", "credit line", r"(?<!equity\s)line of credit", "(?:loan|financing) agreement",
-        "loan and security agreement", "senior(?: secured| unsecured)? note", "convertible(?: promissory)? note", "promissory note",
+        "credit facilit(?:y|ie)", "credit increase", "credit line", r"(?<!equity\s)line of credit",
+        "(?:loan|financing) agreement", "loan and security agreement",
+        "senior(?: secured| unsecured)? note", "convertible(?: promissory)? note", "promissory note",
         "note purchase agreement", "notes offering", "bridge (?:loan|note)", "debenture", "indenture",
         "delayed draw", "securitization facility",
     )),

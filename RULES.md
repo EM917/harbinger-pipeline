@@ -110,12 +110,12 @@ The list:
   "To purchase the gas for its business" does not count
 - real property, oil and gas properties, acres
 
-The word can also stand in front of the name, as in "Securities Exchange Agreement":
-share, stock, equity, securities, asset, note, debt or warrant.
+A word directly in front of these names is a sign too, as in "Securities Exchange
+Agreement": share, stock, equity, securities, asset, note, debt or warrant.
 
 Without a sign the name gets no tag. If the filing has no other tag, it is surfaced as
 `no_tag`. That is right for "a Railcar Purchase and Sale Agreement". It also happens to a
-share sale or a company purchase if the sign stands in front of the name ("sold 5,000 shares
+share sale or a company purchase if the sign stands further in front ("sold 5,000 shares
 under a Subscription Agreement"), or if the text uses other words ("an Acquisition Agreement
 to acquire 100% of Target GmbH").
 
@@ -166,7 +166,8 @@ count, unless one of these stands between the two:
   word of another name in quotes
 - "entered into", "signed" or "executed", unless on, as of, by, with, between, among or in
   follows, as in "originally entered into on May 1"
-- the start of a new sentence
+- the start of a new sentence. A period after an initial or "& Co", as in "J.P. Morgan" or
+  "Example & Co. LLC", does not end one
 
 If the name in quotes belongs to the look-alike, "the Distribution Agreement" after it (or
 this, such, said, each) does not count either, if it has a capital letter. Every other
