@@ -76,6 +76,25 @@ def test_market_cap_limit_is_applied_only_on_request(edgar, scan, monkeypatch):
     assert rows(db_path, "SELECT triaged_count, cap_match_count FROM weekly_scans") == [(1, 0)]
 
 
+@pytest.mark.parametrize("args, decision", [
+    ((), (1, None, None)),
+    (("--max-market-cap-mm", "7000"), (1, None, 1)),
+    (("--max-market-cap-mm", "5000"), (0, "over_market_cap", 1)),
+])
+def test_a_filing_held_back_by_the_limit_is_decided_again(edgar, scan, monkeypatch, args, decision):
+    edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.")
+    edgar.add_filing(LOAN, HEADER + "the Company entered into a Credit Agreement with a bank.")
+    monkeypatch.setattr(run_weekly_scan, "get_market_cap_mm", lambda *args, **kwargs: 6_000.0)
+    scan("--week", WEEK, "--max-market-cap-mm", "5000")
+    edgar.documents = lambda url: Response(503)  # the stored text is enough
+    _, db_path = scan("--week", WEEK, "--allow-rescan", *args)
+    assert rows(db_path, "SELECT is_candidate, rejection_label, cap_resolved FROM triage_decisions ORDER BY accession_number") == [
+        decision, (0, "noise_only", None)]
+    assert rows(db_path, "SELECT scan_status, candidate_count FROM weekly_scans") == [("success", decision[0])]
+    assert rows(db_path, "SELECT accession_number, tag FROM agreement_tags ORDER BY 1") == [
+        (SUPPLY_AND_LOAN, "supply"), (LOAN, "debt")]
+
+
 def test_the_whole_text_is_tagged_and_not_only_its_opening(edgar, scan):
     edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Credit Agreement. " + "More words. " * 200
                      + "It also signed a Supply Agreement.")

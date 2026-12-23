@@ -57,7 +57,9 @@ together, so split a week with more than 1000 hits by date; see the last two exa
 
 A partial or finished week is not scanned again without --allow-rescan. Filings
 already stored are skipped, except those without their text: they are fetched again,
-and the text, tags and decision are replaced.
+and the text, tags and decision are replaced. A filing that was held back only by a
+market-cap limit is decided again from its stored text, because this run can have
+another limit or none.
 
 Some texts can never be fetched, for example when the main document is not HTML. Read
 such a filing on sec.gov and store your decision in triage_decisions, with
@@ -708,7 +710,7 @@ def scan_and_store(
 
     # ---- Phase 3: fetch, tag and store each filing ----
     counters = {
-        "inserted": 0, "read_again": 0, "candidates": 0, "skipped_existing": 0,
+        "inserted": 0, "decided_again": 0, "candidates": 0, "skipped_existing": 0,
         "meta_unparseable": 0, "unparseable_new": 0, "fetch_failed": 0,
         "exhibit99_fetched": 0, "exhibit99_none": 0, "exhibit99_failed": 0,
     }
@@ -739,21 +741,23 @@ def scan_and_store(
             continue
 
         stored = conn.execute(
-            "SELECT r.body_text IS NOT NULL, t.accession_number IS NOT NULL, t.manual_override "
-            "FROM raw_hits r LEFT JOIN triage_decisions t USING (accession_number) WHERE accession_number = ?", (adsh,)
+            "SELECT body_text, rejection_label, manual_override "
+            "FROM raw_hits JOIN triage_decisions USING (accession_number) WHERE accession_number = ?", (adsh,)
         ).fetchone()
-        has_text, has_decision, by_a_person = stored or (False, False, False)
-        if by_a_person or (has_text and has_decision):
+        body, label, by_a_person = stored or (None, None, False)
+        if by_a_person or (body is not None and label != OVER_MARKET_CAP):
             counters["skipped_existing"] += 1
             log.info(f"[skip] {adsh} ({ticker}): already stored")
             continue
         if stored:
-            log.info(f"[again] {adsh} ({ticker}): stored without its text or decision")
+            log.info(f"[again] {adsh} ({ticker}): stored without its text, or held back by a market-cap limit")
 
         # The tagger reads the full filing, never the search excerpt.
-        log.info(f"[body] {ticker} {adsh}: fetching filing index + primary 8-K")
-        body, body_err = fetch_main_document(cik, adsh, session, log)
-        if body is None and has_decision:
+        body_err = None
+        if body is None:
+            log.info(f"[body] {ticker} {adsh}: fetching filing index + primary 8-K")
+            body, body_err = fetch_main_document(cik, adsh, session, log)
+        if body is None and stored:
             counters["fetch_failed"] += 1
             log.warning(f"[{ticker}] {adsh}: body fetch failed again ({body_err}) — still surfaced")
             continue
@@ -846,7 +850,7 @@ def scan_and_store(
             "VALUES (?, ?, ?, ?, ?, ?)",
             [(adsh, t.tag, t.group, t.phrase, t.start, t.end) for t in tags],
         )
-        counters["read_again" if stored else "inserted"] += 1
+        counters["decided_again" if stored else "inserted"] += 1
         if is_cand:
             counters["candidates"] += 1
             candidate_tickers.append(ticker)
@@ -861,7 +865,7 @@ def scan_and_store(
     complete = counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
     note = (
         f"raw={raw_count_run} preparse_matched={len(matched)} no_sic={no_sic} "
-        f"inserted={counters['inserted']} read_again={counters['read_again']} "
+        f"inserted={counters['inserted']} decided_again={counters['decided_again']} "
         f"skipped_existing={counters['skipped_existing']} "
         f"meta_unparseable={counters['meta_unparseable']}(new={counters['unparseable_new']}) "
         f"fetch_failed={counters['fetch_failed']} "
@@ -886,7 +890,7 @@ def print_summary(scan_week: str, start_date: str, end_date: str, items: list[st
         print(f"  missing:         {gap}")
     print(f"  filings found:   {run['raw_count']} with Item {'/'.join(items)}, {run['matched']} in the watched industries")
     print(f"  no SIC code:     {run['no_sic']} (EDGAR gave no industry code, so they are left out; the log names them)")
-    print(f"  stored this run: {run['inserted']} new, {run['read_again']} read again, "
+    print(f"  stored this run: {run['inserted']} new, {run['decided_again']} decided again, "
           f"{run['skipped_existing']} already stored, "
           f"{run['meta_unparseable']} without a ticker or CIK (kept in meta_unparseable_hits)")
     print(f"  not read:        {run['fetch_failed']} (text could not be fetched; surfaced anyway)")

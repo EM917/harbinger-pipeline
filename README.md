@@ -281,7 +281,8 @@ the week again.
 
 A scan is stored as `failed` when it starts, and the status changes when it gets to the
 end. So Ctrl-C or a power cut never looks like a week without deals. There is no
-company-size filter unless you ask for one with `--max-market-cap-mm`. This version of the
+company-size filter unless you ask for one with `--max-market-cap-mm`. A filing held back
+by such a limit is decided again when you scan its week again. This version of the
 script has been tested offline and has not been run against the live EDGAR yet.
 
 `data/funnel_log.db` is the record of the earlier scans: 260 filings from twelve weeks
