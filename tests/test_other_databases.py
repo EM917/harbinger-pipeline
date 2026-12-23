@@ -30,15 +30,15 @@ def backfill(monkeypatch, tmp_path):
     return run
 
 
-@pytest.fixture(params=["committed log", "older version", "other tables", "text file", "empty file"])
+@pytest.fixture(params=["committed log", "version 1", "version 2", "other tables", "text file", "empty file"])
 def wrong_database(request, tmp_path):
     path = tmp_path / "wrong.db"
     if request.param == "committed log":
         shutil.copy(COMMITTED_LOG, path)
-    elif request.param == "older version":  # the same tables, but a cut-off run had no error
+    elif request.param.startswith("version"):  # the same tables; the schema says what is different
         create_database(path)
         with sqlite3.connect(path) as conn:
-            conn.execute("PRAGMA user_version = 0")
+            conn.execute(f"PRAGMA user_version = {0 if request.param == 'version 1' else 2}")
     elif request.param == "other tables":
         with sqlite3.connect(path) as conn:
             conn.execute("CREATE TABLE other (x)")

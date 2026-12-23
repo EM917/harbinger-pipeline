@@ -123,6 +123,8 @@ CREATE INDEX idx_triage_accession ON triage_decisions(accession_number);
 CREATE INDEX idx_triage_label ON triage_decisions(rejection_label);
 CREATE INDEX idx_meta_unparseable_scan_week ON meta_unparseable_hits(scan_week);
 
--- The version of this schema, also in scripts/init_funnel_log.py. Files of the first
--- version have no number; in them, a run that was cut off at 1000 hits has no error.
-PRAGMA user_version = 2;
+-- The version of this schema, also in scripts/init_funnel_log.py. Files of the earlier
+-- versions have the same tables, but the scripts refuse them. Version 1 has no number, and a
+-- run that was cut off at 1000 hits has no error in it. In version 2, a run could cover
+-- several weeks and was stored under one of them.
+PRAGMA user_version = 3;

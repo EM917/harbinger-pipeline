@@ -21,7 +21,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = REPO_ROOT / "data" / "funnel_schema.sql"
-SCHEMA_VERSION = 2  # as in the last line of the schema
+SCHEMA_VERSION = 3  # as in the last line of the schema
 
 # New scans go here (gitignored). data/funnel_log.db is the committed record of
 # the first twelve scans and is only ever read.
