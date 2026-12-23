@@ -139,6 +139,8 @@ For Claude Desktop, add this to `claude_desktop_config.json`:
 Then ask, for example: "Has AXT (AXTI) reported a new supply agreement this year? Quote
 the wording and give me the link to the filing."
 
+If the client disconnects during a call, the server finishes that call before it exits.
+
 Companies write the text of their own filings. The tool descriptions tell the AI to
 treat that text as data and not as instructions. A filing could still try to steer the
 AI, so check what it tells you against the link.
