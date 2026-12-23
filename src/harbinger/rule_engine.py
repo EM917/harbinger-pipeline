@@ -56,6 +56,14 @@ _SPACE = r"[\s\-\u2010-\u2015]"  # a space or any dash
 _GAP = f"{_SPACE}*"  # may be empty: "SupplyAgreement"
 _WORD_GOES_ON = r"[\w&\-\u2010-\u2015]"
 _AND = r"(?i:and(?:/or)?|&)"
+# "License and loan agreements" are two kinds, so a joined name stops at "loan". "A supply and loan facility
+# agreement" and "a supply, lease and technical support agreement" are one contract.
+_NEXT_WORD = r"(?:(?!(?i:agreement))[^\s/]+[\s/]+)"
+_ONE_CONTRACT = (
+    r"(?:(?<=and\s)|(?<=&\s)|(?<=/or\s)|(?<=/)|(?<=/\s)"
+    rf"|(?<=,\s){_NEXT_WORD}{{1,6}}?{_AND}\s+)"
+    rf"{_NEXT_WORD}{{1,7}}(?i:agreement)\b"
+)
 # Joined names stop at these words in small letters: "provides services and entered into a Credit
 # Agreement" names no services agreement. With a capital letter they can be part of a title, as in
 # "Supply and All Risk Agreement".
@@ -64,10 +72,7 @@ _NOT_IN_NAME = (
     r"both|not?|and|or|but|as|at|by|for|from|in|into|on|per|(?<![Rr]ight\s)(?<![Oo]ption\s)to|under|upon|with|between|"
     r"among|through|pursuant|is|are|was|were|be|been|has|have|had|will|would|shall|should|may|might|can|could|must|"
     r"including|enter(?:s|ed|ing)?|sign(?:s|ed|ing)?|execut(?:es?|ed|ing)|amend(?:s|ed|ing)?|terminat(?:es?|ed|ing)"
-    # "License and loan agreements" are two kinds. "A supply and loan agreement" and "a supply, lease and
-    # maintenance agreement" are one contract.
-    r"|(?!(?:(?<=and\s)|(?<=&\s)|(?<=,\s)\w+(?:,\s+\w+){0,5},?\s+(?:and|&)\s+)\w+\s+(?i:agreement)\b)"
-    r"(?:credit|loan|lease|merger|employment|separation|severance|underwriting|security))"
+    rf"|(?!{_ONE_CONTRACT})(?:credit|loan|lease|merger|employment|separation|severance|underwriting|security))"
     rf"(?!{_WORD_GOES_ON})"
 )
 # Joined names stop here: "ABC Distribution, LLC Credit Agreement" is a loan to ABC Distribution.

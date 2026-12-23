@@ -69,9 +69,10 @@ If one of these comes before "agreement", it is not a joined name:
   "Supply and All Risk Agreement"
 - the first word of a noise name, in small letters: credit, loan, lease, merger, employment,
   separation, severance, underwriting, security. So "license and loan agreements" is no
-  licence. In a list with "and" that ends in "agreement" (not "agreements"), the word is
-  part of the name, as in "a supply and loan agreement" or "a supply, lease and maintenance
-  agreement"
+  licence. But if the name ends in "agreement" (not "agreements"), such a word is part of it
+  straight after "and", "and/or", "&" or a slash, as in "a supply and loan facility
+  agreement". Straight after a comma it is part of the name if "and" or "&" follows later, as
+  in "a supply, lease and technical support agreement"
 - a company suffix. So "ABC Distribution, LLC Credit Agreement" is only a credit agreement.
   The suffixes are: LLC, LLP, LP, PLC, Inc, Incorporated, Corp, Corporation, Ltd, GmbH, AG, SA,
   NV, BV, SE, SRL, Pte, Pty. Of the words with full stops, only U.S., U.K. and E.U. can
