@@ -34,39 +34,48 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 
 ## The tags
 
-Wording is matched in any letter case, singular or plural, with spaces or dashes.
-Joined names count for each part: "Manufacturing and Supply Agreement" gets
-`manufacturing` and `supply`. "Example" is a filing in `data/funnel_log.db`.
+Wording is matched in any letter case, singular or plural, with spaces or dashes. Joined
+names count for each part: "Manufacturing and Supply Agreement" gets `manufacturing` and
+`supply`. "Example" is a filing in `data/funnel_log.db`.
 
 ### Commercial
 
 | Tag | Wording | Example |
 |---|---|---|
 | `supply` | supply agreement, supplier agreement, supply contract, capacity reservation agreement, offtake agreement | AXTI `0001437749-26-020978` |
-| `license` | license or licensing agreement, also cross-, sub- and patent license; "cross-license" on its own | VPRB `0001213900-26-080635` |
-| `distribution` | distribution, distributor, distributorship or reseller agreement | WST `0000105770-26-000093` |
-| `collaboration` | collaboration, partnership, strategic, joint venture, joint / master / co-development agreement; strategic collaboration, cooperation, partnership, alliance or commercial relationship | VVOS `0001493152-26-028775` |
-| `customer_services` | (master) services, customer, commercial, purchasing, product sales or equipment sales agreement; statement of work | OM `0001193125-26-274135` |
-| `manufacturing` | manufacturing or manufacturing services agreement | KRMD `0001161697-26-000139` |
+| `license` | license agreement, licence agreement, licensing agreement, patent license agreement, cross-license agreement, sublicense agreement, cross-license | VPRB `0001213900-26-080635` |
+| `distribution` | distribution agreement, distributor agreement, distributorship agreement, reseller agreement | WST `0000105770-26-000093` |
+| `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, joint development agreement, master development agreement, co-development agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
+| `customer_services` | services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, statement of work | OM `0001193125-26-274135` |
+| `manufacturing` | manufacturing agreement, manufacturing services agreement | KRMD `0001161697-26-000139` |
 
 ### Noise
 
 | Tag | Wording | Example |
 |---|---|---|
-| `debt` | credit, loan or financing agreement; credit facility, credit line, credit increase, line of credit; senior, convertible, promissory or bridge notes; note purchase agreement, notes offering, indenture, debenture, delayed draw, securitization facility | CRWV `0001769628-26-000236` |
-| `equity_financing` | underwriting, securities purchase, common or preferred stock purchase, subscription, equity distribution or rights agreement; private placement, registered direct, placement agent, pre-funded warrant, at-the-market, equity line | QTI `0001628280-26-037242` |
-| `merger_acquisition` | merger agreement, plan of merger or reorganization, business combination agreement; asset, share, stock, unit, membership interest or intellectual property purchase; acquisition, share exchange, sale and purchase, put option agreement | SKIL `0001437749-26-017991` |
+| `debt` | credit agreement, loan agreement, financing agreement, loan and security agreement, credit facility, credit line, credit increase, line of credit, senior note, senior secured note, senior unsecured note, convertible note, convertible promissory note, promissory note, bridge note, bridge loan, note purchase agreement, notes offering, indenture, debenture, delayed draw, securitization facility | CRWV `0001769628-26-000236` |
+| `equity_financing` | underwriting agreement, securities purchase agreement, common stock purchase agreement, preferred stock purchase agreement, common stock sales agreement, equity distribution agreement, any market purchase agreement, registration rights agreement, investor rights agreement, rights agreement, subscription agreement, private placement, registered direct, placement agent, placement agency, pre-funded warrant, equity line, at market issuance, at-the-market | QTI `0001628280-26-037242` |
+| `merger_acquisition` | merger agreement, plan of merger, plan of reorganization, reorganization agreement, business combination agreement, asset purchase agreement, share purchase agreement, stock purchase agreement, unit purchase agreement, intellectual property purchase agreement, membership interest purchase, acquisition agreement, share exchange agreement, sale and purchase agreement, purchase and sale agreement, share sale deed, put option agreement | SKIL `0001437749-26-017991` |
 | `spac` | sponsor earnout, sponsor letter agreement, sponsor support agreement, founder shares | NVTS `0001104659-26-065731` |
-| `lease` | lease agreement, office lease, sublease, lease amendment | SIBN `0001459839-26-000059` |
-| `employment` | employment, separation or severance agreement, offer letter | STSS `0001493152-26-026381` |
-| `warrant_exchange` | exchange agreement, inducement letter or agreement, warrant exercise agreement | SMSI `0001437749-26-020391` |
+| `lease` | lease agreement, office lease, sublease, lease amendment, amendment to lease | SIBN `0001459839-26-000059` |
+| `employment` | employment agreement, separation agreement, severance agreement, offer letter | STSS `0001493152-26-026381` |
+| `warrant_exchange` | exchange agreement, inducement letter, inducement agreement, inducement offer, warrant inducement, warrant exercise agreement | SMSI `0001437749-26-020391` |
 
-Some wordings are ordinary contract names that do not appear in the stored text of
-the log, so they have not been tried on a real filing: supply contract, offtake,
-reseller, partnership, joint venture, joint development, co-development, customer,
-commercial, product sales, equipment sales, severance, separation and warrant
-exercise agreement; strategic collaboration, cooperation, partnership and alliance;
-sublease, founder shares and sponsor support agreement.
+### Wordings that were not seen in a filing
+
+These do not appear word for word in the log or in the 18 full texts that are stored
+here, so they have only been tried on made-up sentences:
+supply contract, capacity reservation agreement, offtake agreement, licence agreement,
+licensing agreement, sublicense agreement, distributor agreement, reseller agreement,
+partnership agreement, joint venture agreement, joint development agreement, master
+development agreement, co-development agreement, strategic collaboration, strategic
+cooperation, strategic partnership, strategic alliance, strategic commercial
+relationship, master service agreement, customer agreement, commercial agreement,
+product sales agreement, equipment sales agreement, manufacturing agreement,
+manufacturing services agreement, senior secured note, senior unsecured note, sponsor
+support agreement, founder shares, sublease, separation agreement, severance agreement,
+warrant exercise agreement.
+KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing agreement.
 
 ### Names that look alike
 
@@ -138,7 +147,11 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   licence agreement is surfaced with a `license` tag. Read the phrase in its place
   before you rely on it.
 - **A commercial deal under a name the rules do not know can be held back** if the
-  filing also has noise wording. Without noise wording it is surfaced as `no_tag`.
+  filing also has noise wording. "An agreement to supply wafers", "a manufacturing
+  contract" or "a Master Purchase Agreement" next to a loan is held back. Without noise
+  wording it is surfaced as `no_tag`.
+- **A company name can look like a contract.** "Example Supply and Logistics Loan
+  Agreement" is tagged `supply`.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic
   Agreement with CoreWeave is tagged `collaboration`, although it may be closer to
   a customer contract.

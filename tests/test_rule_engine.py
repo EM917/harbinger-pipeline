@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -158,6 +159,29 @@ def test_a_long_run_of_the_same_words_takes_no_longer_than_other_text(start, rep
     assert time.perf_counter() - began < 20
 
 
-def test_rules_md_names_every_tag():
-    rules = (ROOT / "RULES.md").read_text(encoding="utf-8")
-    assert [t for t in (*COMMERCIAL_TAGS, *NOISE_TAGS) if f"`{t}`" not in rules] == []
+# ---- RULES.md ----
+
+RULES = (ROOT / "RULES.md").read_text(encoding="utf-8")
+LISTED = [(tag, wording) for tag, wordings in re.findall(r"^\| `(\w+)` \| (.+?) \| [A-Z]+ `", RULES, re.MULTILINE)
+          for wording in wordings.split(", ")]
+
+
+def test_rules_md_lists_every_tag():
+    assert {tag for tag, _ in LISTED} == {*COMMERCIAL_TAGS, *NOISE_TAGS}
+
+
+@pytest.mark.parametrize("tag, wording", LISTED)
+def test_every_wording_in_rules_md_gets_its_tag(tag, wording):
+    assert phrases(f"The Company signed the {wording}.")[tag].lower() == wording.lower()
+
+
+def test_rules_md_says_which_wordings_were_not_seen_in_a_filing():
+    def flat(text):
+        return re.sub(r"[\s\-\u2010-\u2015]+", " ", text).lower()
+
+    with committed_log() as conn:
+        texts = [flat(text) for (text,) in conn.execute("SELECT body_excerpt FROM raw_hits WHERE body_excerpt != ''")]
+    texts += [flat(p.read_text(encoding="utf-8")) for p in (FIXTURES / "week1_bodies").glob("*.txt")]
+    unseen = [flat(wording) for _, wording in LISTED if not any(flat(wording) in text for text in texts)]
+    [listed] = re.findall(r"tried on made-up sentences:\n(.+?)\.\n", RULES, re.DOTALL)
+    assert flat(listed).split(", ") == unseen
