@@ -402,6 +402,7 @@ def test_an_agreement_name_can_hold_a_word_that_looks_like_a_company_suffix(name
     ("a Supply \u200bAgreement", "Supply \u200bAgreement"),
     ("a Supply Agree\u00adment", "Supply Agree\u00adment"),
     ("a Sup\u2060ply\ufeffAgreement\u200b", "Sup\u2060ply\ufeffAgreement"),
+    ("the\u200bSupply Agreement", "Supply Agreement"),
     ("a SupplyAgreement", "SupplyAgreement"),
     ("MATERIAL DEFINITIVE AGREEMENTSUPPLY AGREEMENT", "SUPPLY AGREEMENT"),
     ("a material definitive agreementsupply agreement", "supply agreement"),

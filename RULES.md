@@ -244,6 +244,9 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   Carbon Credit Agreements. An "Emission Credit Agreement" is still tagged `debt`.
 - **A company name can look like a contract.** "Example Supply and Logistics Loan
   Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc.
+- **A hidden character can be the only gap between two words.** It is ignored, so "THE" and
+  "SUPPLY AGREEMENT" become one word and the name is not found. If the letter case changes
+  there, as in "the" and "Supply Agreement", it is found.
 - **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
   sells shares for the company is tagged `distribution`.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic
