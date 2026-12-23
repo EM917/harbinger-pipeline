@@ -56,9 +56,9 @@ _SPACE = r"[\s\-\u2010-\u2015]"  # a space or any dash
 _GAP = f"{_SPACE}*"  # may be empty: "SupplyAgreement"
 _WORD_GOES_ON = r"[\w&\-\u2010-\u2015]"
 _AND = r"(?i:and(?:/or)?|&)"
+_NEXT_WORD = r"(?:(?!(?i:agreement))[^\s/]+[\s/]+)"  # any word but "agreement"
 # "License and loan agreements" are two kinds, so a joined name stops at "loan". "A supply and loan facility
 # agreement" and "a supply, lease and technical support agreement" are one contract.
-_NEXT_WORD = r"(?:(?!(?i:agreement))[^\s/]+[\s/]+)"
 _ONE_CONTRACT = (
     r"(?:(?<=and\s)|(?<=&\s)|(?<=/or\s)|(?<=/)|(?<=/\s)"
     rf"|(?<=,\s){_NEXT_WORD}{{1,6}}?{_AND}\s+)"
