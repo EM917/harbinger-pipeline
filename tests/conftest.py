@@ -49,7 +49,7 @@ class FakeEdgar:
         source = {
             "adsh": accession, "items": list(items), "sics": ["3674"], "ciks": ["0000000001"],
             "display_names": [f"Test Filer Inc.  ({ticker})  (CIK 0000000001)"],
-            "file_date": "2026-09-29", "file_type": "8-K", **fields,
+            "file_date": "2026-09-29", "form": "8-K", "file_type": "8-K", **fields,
         }
         self.filings[accession] = (source, body)
 

@@ -108,7 +108,7 @@ CREATE TABLE meta_unparseable_hits (
     cik TEXT,                          -- partial parse; may be NULL
     display_name TEXT,                 -- raw FTS display_names[0]
     sic_code TEXT,                     -- _source.sics[0] if present
-    filing_type TEXT,                  -- _source.file_type / root_forms[0]
+    filing_type TEXT,                  -- _source.form / root_forms[0]
     filed_date TEXT,                   -- _source.file_date
     items TEXT,                        -- JSON array of _source.items
     raw_source_json TEXT,              -- full FTS _source dict as JSON (maximal recoverability)

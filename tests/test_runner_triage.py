@@ -95,6 +95,17 @@ def test_a_filing_held_back_by_the_limit_is_decided_again(edgar, scan, monkeypat
         (SUPPLY_AND_LOAN, "supply"), (LOAN, "debt")]
 
 
+@pytest.mark.parametrize("fields, form", [
+    ({"form": "8-K/A", "file_type": "EX-10.1", "root_forms": ["8-K"]}, "8-K/A"),
+    ({"form": None, "file_type": "EX-10.1", "root_forms": ["8-K"]}, "8-K"),
+])
+@pytest.mark.parametrize("ticker, table", [("  (TEST)", "raw_hits"), ("", "meta_unparseable_hits")])
+def test_the_form_is_that_of_the_filing_and_not_of_the_document_that_matched(edgar, scan, fields, form, ticker, table):
+    edgar.add_filing(LOAN, HEADER, display_names=[f"Test Filer Inc.{ticker}  (CIK 0000000001)"], **fields)
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, f"SELECT filing_type FROM {table}") == [(form,)]
+
+
 def test_the_whole_text_is_tagged_and_not_only_its_opening(edgar, scan):
     edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Credit Agreement. " + "More words. " * 200
                      + "It also signed a Supply Agreement.")

@@ -397,7 +397,7 @@ def record_unparseable_hit(
     ciks = src.get("ciks", [])
     cik = ciks[0] if ciks else cik_dn
     sics = src.get("sics", [])
-    filing_type = src.get("file_type") or (src.get("root_forms") or ["8-K"])[0]
+    filing_type = src.get("form") or (src.get("root_forms") or ["8-K"])[0]
     cur = conn.execute(
         """
         INSERT OR IGNORE INTO meta_unparseable_hits (
@@ -820,7 +820,7 @@ def scan_and_store(
                 exhibit99_failures.append(f"{ticker} {adsh}: {ex_note}")
                 log.warning(f"[ex99] {ticker} {adsh}: {ex_note} — exhibit_99_text stays NULL (triage unchanged)")
 
-        filing_type = src.get("file_type") or (src.get("root_forms") or ["8-K"])[0]
+        filing_type = src.get("form") or (src.get("root_forms") or ["8-K"])[0]
         sics = src.get("sics", [])
 
         for table in ("agreement_tags", "triage_decisions", "raw_hits"):  # replace what an unread filing left
