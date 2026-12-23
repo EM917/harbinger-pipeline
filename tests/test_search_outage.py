@@ -61,6 +61,10 @@ def later_page_reports_less(params):
     return search_answer(150, hits(0, 100)) if params["from"] == 0 else search_answer(100, [])
 
 
+def repeated_hits_in_a_list_of_exactly_1000(params):
+    return search_answer(1000, (hits(0, 5) + hits(0, 995))[params["from"]:params["from"] + 100])
+
+
 def over_the_cap_but_the_pages_end_early(params):
     return search_answer(1500, hits(0, 300)[params["from"]:params["from"] + 100])
 
@@ -96,8 +100,9 @@ def hit_without_an_accession(params):
 OUTAGES = [
     unavailable, not_a_hit_list, transient_message, empty_despite_total, second_page_fails,
     fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more, later_page_reports_less,
-    over_the_cap_but_the_pages_end_early, total_is_missing, total_is_a_plain_number, total_is_not_a_count,
-    total_is_negative, search_timed_out, part_of_the_index_failed, hit_without_an_accession,
+    repeated_hits_in_a_list_of_exactly_1000, over_the_cap_but_the_pages_end_early, total_is_missing,
+    total_is_a_plain_number, total_is_not_a_count, total_is_negative, search_timed_out, part_of_the_index_failed,
+    hit_without_an_accession,
 ]
 
 
@@ -191,6 +196,13 @@ def test_a_search_with_more_hits_than_the_cap_is_partial(edgar, scan, total):
     code, db_path = scan("--week", WEEK)
     assert code == 0
     assert week_row(db_path) == ("partial", min(reported, 1000), 0)
+
+
+def test_a_total_that_is_only_a_lower_bound_does_not_end_the_search(edgar, scan):
+    edgar.search = lambda params: search_answer(
+        {"value": 100, "relation": "gte"}, hits(params["from"], min(params["from"] + 100, 250)))
+    _, db_path = scan("--week", WEEK)
+    assert week_row(db_path) == ("partial", 250, 0)
 
 
 def test_repeated_hits_in_a_search_over_the_cap_do_not_lose_the_filings(edgar, scan, capsys):
