@@ -182,7 +182,8 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 2. Read the full text of each filing's main document. Every paragraph and every table cell
    gets its own line. The exhibits are not read.
 3. Tag every agreement type found, with fixed word patterns. No AI model is involved,
-   so the same text always gives the same answer.
+   so the same text always gives the same answer. The cover page lists the company's
+   securities, so a loan or share sale counts only behind the first item heading.
 4. Surface the filing if it has a commercial tag, or no known tag at all. Hold it back
    if it has nothing but loans, share sales, mergers and similar.
 

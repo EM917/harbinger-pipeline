@@ -275,6 +275,10 @@ def _hide_lookalikes(tag: str, body_text: str) -> str:
 # Tagging and the decision
 # ---------------------------------------------------------------------------
 
+# A heading, not "incorporated into this Item 1.01". It can be glued to the text before it: "oItem 1.01".
+_ITEM_HEADING = re.compile(
+    r"(?i)(?<!\bthis\s)(?<!\bin\s)(?<!\bto\s)(?<!\bof\s)(?<!\bunder\s)(?<!\bsee\s)items?\s*\d\.\d\d")
+
 @dataclass(frozen=True)
 class Tag:
     tag: str      # a key of _TAGS
@@ -293,16 +297,21 @@ class TriageResult:
 
 
 def find_tags(body_text: str) -> tuple[Tag, ...]:
-    """Every agreement type named in the text, each at its first mention, in text order."""
+    """Every agreement type named in the text, each at its first mention, in text order.
+
+    A noise name counts only behind the first heading like "Item 1.01", if there is one. The
+    cover page in front of it lists the company's securities, such as "8.50% Senior Notes"."""
     kept, last = [], 0
     for m in _SKIPPED.finditer(body_text):
         kept += range(last, m.start())
         last = m.end()
     kept += range(last, len(body_text))
     visible = "".join(body_text[i] for i in kept)
+    heading = _ITEM_HEADING.search(visible)
+    cover_end = heading.start() if heading else 0
     found = []
     for tag, (group, _) in _TAGS.items():
-        m = _COMPILED[tag].search(_hide_lookalikes(tag, visible))
+        m = _COMPILED[tag].search(_hide_lookalikes(tag, visible), cover_end if group == NOISE else 0)
         if m:
             start, end = kept[m.start()], kept[m.end() - 1] + 1
             found.append(Tag(tag, group, body_text[start:end], start, end))

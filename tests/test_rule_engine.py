@@ -487,6 +487,42 @@ def test_a_sign_counts_up_to_400_characters_behind_the_name(distance, tags):
     assert set(phrases(f"an Exchange Agreement{gap}acres")) == tags
 
 
+# ---- the cover page ----
+
+COVER = """FORM 8-K
+Example Hosting, Inc.
+Securities registered pursuant to Section 12(b) of the Act:
+{}
+The Nasdaq Stock Market
+"""
+
+
+@pytest.mark.parametrize("security", [
+    "8.50% Senior Notes due 2028", "Convertible Notes", "Debentures", "Senior Secured Notes", "Pre-Funded Warrants",
+])
+@pytest.mark.parametrize("heading", ["Item 1.01", "ITEM 1.01.", "Items 1.01 and 9.01", "Item\n1.01", "Item\u00a01.01", "\u2610Item 1.01", "oItem 1.01", "Item 7.01"])
+def test_a_security_on_the_cover_page_is_not_noise(security, heading):
+    text = COVER.format(security) + heading + " The Company will build a plant for Example Digital."
+    assert (triage(text).surfaced, triage(text).reason) == (True, "no_tag")
+    text += "\u200b It also signed a Credit Agreement."
+    [tag] = find_tags(text)
+    assert (tag.tag, text[tag.start:tag.end]) == ("debt", "Credit Agreement")
+    assert not triage(text).surfaced
+
+
+@pytest.mark.parametrize("ending", [
+    "", "See section 1.01, item 5 or item 10.", "It is incorporated into this Item 1.01.", "It is described in Item 2.03.",
+    "It refers to Item 2.03.", "It is part of Items 1.01 and 2.03.", "It is reported under Item 2.03.", "See Item 2.03.",
+])
+def test_without_a_heading_the_whole_text_counts(ending):
+    assert triage(f"The Company signed a Credit Agreement. {ending}").reason == "noise_only"
+
+
+def test_a_commercial_name_counts_in_front_of_the_first_item_too():
+    text = "The Supply Agreement and the Credit Agreement were signed.\nItem 1.01 See above."
+    assert phrases(text) == {"supply": "Supply Agreement"}
+
+
 # ---- company names, hidden characters, glued words ----
 
 @pytest.mark.parametrize("company", [

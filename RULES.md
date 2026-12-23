@@ -39,6 +39,12 @@ nothing between the words. Characters that do not show on the page, such as zero
 spaces, are ignored, and so is a page number on a line of its own between two words.
 "Example" is a filing in `data/funnel_log.db`.
 
+The cover page of a form 8-K lists the company's securities, such as "8.50% Senior Notes due
+2028". So noise wording does not count in front of the first heading with an item number, such
+as "Item 1.01". "This Item 1.01" is not a heading, and neither is an item number after in, to,
+of, under or see. In a text without such a heading, all of it counts. Commercial wording counts
+everywhere.
+
 ### Joined names
 
 A contract can have a joined name. "Manufacturing and Supply Agreement" gets the tags
