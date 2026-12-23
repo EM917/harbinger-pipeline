@@ -199,7 +199,11 @@ def main() -> int:
     ap.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"Database with the filings (default: {DEFAULT_DB}).")
     ap.add_argument("--labels", type=Path, default=DEFAULT_LABELS, help=f"The label sheet (default: {DEFAULT_LABELS}).")
     args = ap.parse_args()
-    return (build if args.command == "build" else score)(args.db, args.labels)
+    try:
+        return (build if args.command == "build" else score)(args.db, args.labels)
+    except sqlite3.Error as e:
+        print(f"ERROR: cannot read filings from {args.db}: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

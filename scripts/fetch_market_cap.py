@@ -6,7 +6,8 @@ A scan uses it when a limit is set. Caps come from yfinance and are cached in
 `data/market_cap_cache.json` (not tracked by git) with the time of the lookup.
 
 --from-db fills in raw_hits.market_cap_millions for filings already stored. It does
-not change any decision.
+not change any decision. It refuses a database that run_weekly_scan.py did not make,
+such as data/funnel_log.db, the committed log.
 
 CLI:
     python scripts/fetch_market_cap.py --from-db            # backfill all raw_hits tickers
@@ -128,6 +129,15 @@ def main() -> int:
             print(f"ERROR: db not found: {db_path}", file=sys.stderr)
             return 1
         conn = sqlite3.connect(str(db_path))
+        try:
+            is_scan = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'scan_runs'").fetchone()
+        except sqlite3.DatabaseError:  # not an SQLite file
+            is_scan = None
+        if not is_scan:
+            print(f"ERROR: {db_path} was not made by this version of run_weekly_scan.py; nothing was changed",
+                  file=sys.stderr)
+            conn.close()
+            return 1
         rows = conn.execute("SELECT DISTINCT ticker FROM raw_hits ORDER BY ticker").fetchall()
         n_ok = 0
         n_null = 0
