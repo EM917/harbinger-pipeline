@@ -316,6 +316,7 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Carbon Credit Agreement with Example Airline, which will buy 2 million credits", None),
     ("an Underwriting Agreement with Example Insurance, which will insure the extended warranties that the Company "
      "sells", None),
+    ("an Insurance Underwriting Agreement with Example Re for the extended warranties that the Company sells", None),
     ("an agreement, by accepting an Offer Letter from the U.S. Army for 500 radar units worth $90 million", None),
 ])
 def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):

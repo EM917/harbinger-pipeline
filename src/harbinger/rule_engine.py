@@ -155,7 +155,8 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     )),
     "equity_financing": (NOISE, [
         *_phrases(
-            f"underwriting agreement(?!{_NEAR}insur)",  # an insurer can underwrite risks, not shares
+            # An insurer underwrites risks, not shares.
+            rf"(?<!insurance\s)underwriting agreement(?!{_NEAR}insur)",
             "securities purchase agreement", "(?:common|preferred) stock purchase agreement",
             "private placement", "registered direct", "placement agen(?:t|cy)", "pre funded warrant",
             # Not "at the market price", which is a price for goods.

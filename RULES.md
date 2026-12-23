@@ -89,8 +89,9 @@ a sign follows within 400 characters.
 | equity purchase agreement | `equity_financing` | "investor"; without it the tag is `merger_acquisition` |
 | offer letter | `employment` | "employment" or "salary" |
 
-An underwriting agreement works the other way round. It is `equity_financing` unless a word
-such as insurance, insure or reinsurer follows within 400 characters.
+An underwriting agreement works the other way round. It is `equity_financing` unless
+"insurance" stands directly in front, or a word such as insurance, insure or reinsurer follows
+within 400 characters.
 
 The list:
 
