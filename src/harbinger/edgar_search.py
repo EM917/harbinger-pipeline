@@ -1,9 +1,10 @@
 """
 Find and read Item 1.01 filings on SEC EDGAR.
 
-edgartools (https://github.com/dgunning/edgartools) does the searching, the
-downloading and the text extraction. This module decides what to ask for, and
-makes sure that an incomplete answer is an error and not a short list.
+edgartools (https://github.com/dgunning/edgartools) sends the requests and gets the
+text out of the filings. This module decides what to ask for, and makes sure that an
+incomplete answer is an error and not a short list. It reads the search results itself,
+because edgartools takes some broken answers for "no results".
 
 The search asks for the phrase "Item 1.01" and then checks each filing's own item
 list. EDGAR's items= filter can return filings with other items
@@ -12,20 +13,22 @@ list. EDGAR's items= filter can return filings with other items
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
-from datetime import date
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from datetime import date, timedelta
 
 from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, SearchResult, agreement
 from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent
 
-if TYPE_CHECKING:  # edgartools takes over a second to import, so functions import it when needed
-    from edgar import EFTSResult
+# edgartools takes over a second to import, so the functions import it when they need it.
 
 ITEM = "1.01"
 ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
+SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
+RESULT_WINDOW = 10_000  # EDGAR does not list more search results than this
 
 log = logging.getLogger(__name__)
 
@@ -38,53 +41,116 @@ def _connect() -> None:
         set_identity(contact)
 
 
-def _short(error: Exception) -> str:
-    return f"{type(error).__name__}: {' '.join(str(error).split())[:200]}"
+def _short(text: str) -> str:
+    return " ".join(text.split())[:300]
 
 
-def _search(query: str, **filters) -> list[EFTSResult]:
-    """All 8-K results of a full-text search, from every page.
-
-    edgartools returns an empty page without an error when EDGAR stops early, so the
-    number of results is compared with the total that EDGAR reported.
-    """
-    from edgar import CompanyNotFoundError, search_filings
-    from edgar.search.efts import EFTS_RESULT_WINDOW
-
+def _get(url: str, params: dict | None = None):
+    """SEC's answer to one request, sent by edgartools. Anything but HTTP 200 is an error."""
     try:
-        page = search_filings(query, forms="8-K", limit=100, **filters)
-        results = list(page)
-        while len(results) < page.total < EFTS_RESULT_WINDOW:
-            total, page = page.total, page.next()
-            if page is None or page.empty:
-                raise EdgarSearchError(f"EDGAR reported {total} search results but gave only {len(results)}")
-            results += page
-    except CompanyNotFoundError as e:
-        raise UsageError(f"SEC lists no company with the ticker {filters['ticker']!r}") from e
-    except EdgarSearchError:
-        raise
-    except Exception as e:  # whatever went wrong, the list is incomplete
-        raise EdgarSearchError(f"the EDGAR search did not finish. {_short(e)}") from e
-    if page.total >= EFTS_RESULT_WINDOW:
-        raise UsageError(f"EDGAR lists at most {EFTS_RESULT_WINDOW:,} search results, and there are more. Use fewer days.")
+        from edgar.httprequests import get_with_retry
+        response = get_with_retry(url, params=params)
+    except Exception as e:
+        raise EdgarSearchError(f"no answer from {url}. {type(e).__name__}: {_short(str(e))}") from e
+    if response.status_code != 200:
+        raise EdgarSearchError(f"SEC answered with HTTP {response.status_code} to {url}")
+    return response
+
+
+@dataclass(frozen=True)
+class _Hit:
+    """One document in the search results."""
+    accession: str
+    cik: str
+    company: str
+    form: str
+    filed: str
+    items: tuple[str, ...]
+
+
+def _hit(result: dict) -> _Hit:
+    """Raises EdgarSearchError if EDGAR left out something that every filing has."""
+    try:
+        source = result["_source"]
+        accession = re.sub(r"(\d{10})(\d{2})(\d{6})", r"\1-\2-\3", source["adsh"].replace("-", ""))
+        if not ACCESSION.fullmatch(accession) or not source["form"]:
+            raise ValueError("no accession number or no form")
+        cik = str(int(source["ciks"][0]))
+        name = (source.get("display_names") or [f"CIK {cik}"])[0]
+        return _Hit(
+            accession, cik, form=source["form"], filed=date.fromisoformat(source["file_date"]).isoformat(),
+            company=re.sub(r"\s{2,}\([^)]*\)", "", name).strip(),  # EDGAR adds "  (TICKER)  (CIK 0001282631)"
+            items=tuple(source.get("items") or ()),
+        )
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
+        raise EdgarSearchError(
+            f"EDGAR gave a search result that cannot be used ({type(e).__name__}: {e}): {_short(json.dumps(result))}") from e
+
+
+def _page(params: dict) -> tuple[int, list[_Hit]]:
+    """One page of search results, and the number of results on all pages.
+
+    A broken answer can look like a search without results, so everything that says
+    "this is the whole answer" has to be there.
+    """
+    response = _get(SEARCH_URL, params)
+    try:
+        answer = response.json()
+    except ValueError as e:
+        raise EdgarSearchError(f"the EDGAR search answered with something that is not JSON: {_short(response.text)}") from e
+    try:
+        total, results = answer["hits"]["total"]["value"], answer["hits"]["hits"]
+        exact = answer["hits"]["total"].get("relation", "eq") == "eq"
+        partial = answer.get("timed_out") or answer.get("_shards", {}).get("failed")
+        if type(total) is not int or type(results) is not list:
+            raise TypeError
+    except (AttributeError, KeyError, TypeError) as e:
+        raise EdgarSearchError(f"the EDGAR search answered without results and their number: {_short(response.text)}") from e
+    if total >= RESULT_WINDOW:
+        raise UsageError(f"EDGAR lists at most {RESULT_WINDOW:,} search results, and there are more. Use fewer days.")
+    if partial or not exact:
+        raise EdgarSearchError(f"EDGAR searched only a part of its filings: {_short(response.text)}")
+    return total, [_hit(r) for r in results]
+
+
+def _search(**params: str) -> list[_Hit]:
+    """All 8-K results of a full-text search, from every page."""
+    params["forms"] = "8-K"
+    total, results = _page(params)
+    while len(results) < total:
+        total, more = _page({**params, "from": len(results)})
+        if not more:
+            raise EdgarSearchError(f"EDGAR reported {total} search results but gave only {len(results)}")
+        results += more
     return results
 
 
-def _read(result: EFTSResult, ticker: str | None = None) -> tuple[Agreement, str | None]:
+def _cik(ticker: str) -> str:
+    from edgar import Company, CompanyNotFoundError
+
+    try:
+        return str(Company(ticker).cik)
+    except CompanyNotFoundError as e:
+        raise UsageError(f"SEC lists no company with the ticker {ticker!r}") from e
+    except Exception as e:
+        raise EdgarSearchError(f"the ticker {ticker!r} could not be looked up. {type(e).__name__}: {_short(str(e))}") from e
+
+
+def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | None]:
     """Fetch and classify one filing. Returns its record and the text that was read, or None."""
     from edgar import Filing
     from edgar.exceptions import IdentityError, TooManyRequestsError
     from edgar.reference.tickers import find_ticker
 
-    accession = result.accession_number
+    accession = result.accession
     try:
         filing = Filing(cik=int(result.cik), company=result.company, form=result.form,
                         filing_date=result.filed, accession_no=accession)
         text = filing.text()
     except (IdentityError, TooManyRequestsError) as e:
-        raise EdgarSearchError(f"SEC refused the request, so reading stopped. {_short(e)}") from e
+        raise EdgarSearchError(f"SEC refused the request, so reading stopped. {type(e).__name__}: {_short(str(e))}") from e
     except Exception as e:  # one unreadable filing must not hide the others
-        log.warning("%s could not be read. %s", accession, _short(e))
+        log.warning("%s could not be read. %s", accession, _short(str(e)))
         text = None
     record = agreement(
         text, FULL_TEXT, result.cik, accession, company=result.company, form=result.form, filed_date=result.filed,
@@ -109,11 +175,14 @@ def find_agreements(
     if cik and not cik.isdigit():
         raise UsageError(f"a CIK is a number, got {cik!r}")
     _connect()
+    company = {"ciks": (cik or _cik(ticker)).zfill(10)} if cik or ticker else {}
     start, end = start_date.isoformat(), end_date and end_date.isoformat()
-    results = _search(f'"Item {ITEM}"', start_date=start, end_date=end, ticker=ticker, cik=cik)
+    # EDGAR ignores the dates if one is missing. Tomorrow, because its day can be ahead of ours.
+    last = end or (date.today() + timedelta(days=1)).isoformat()
+    results = _search(q=f'"Item {ITEM}"', dateRange="custom", startdt=start, enddt=last, **company)
     # A filing appears once for each of its documents that has the phrase.
-    filings = {r.accession_number: r for r in results if ITEM in r.items}
-    newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession_number), reverse=True)
+    filings = {r.accession: r for r in results if ITEM in r.items}
+    newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession), reverse=True)
     batch = newest[skip:][:limit]
     records = []
     for i, result in enumerate(batch, 1):
@@ -135,7 +204,7 @@ def read_filing(accession: str) -> tuple[Agreement, str]:
         raise UsageError(f"an accession number looks like 0001829126-26-005453, got {accession!r}")
     _connect()
     # Other filings can quote this number, so the match has to be exact.
-    result = next((r for r in _search(f'"{accession}"') if r.accession_number == accession), None)
+    result = next((r for r in _search(q=f'"{accession}"') if r.accession == accession), None)
     if result is None:
         raise UsageError(f"EDGAR full-text search has no 8-K with the accession number {accession}")
     if ITEM not in result.items:

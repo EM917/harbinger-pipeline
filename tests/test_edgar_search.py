@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx2
@@ -86,6 +86,15 @@ def test_an_unknown_ticker_is_an_error_not_an_empty_list(sec):
         find_agreements(*WEEK, ticker="NOSUCHTICKER")
 
 
+def test_a_ticker_that_cannot_be_looked_up_is_an_outage(sec):
+    from edgar.reference.tickers import get_mutual_fund_tickers
+
+    get_mutual_fund_tickers.cache_clear()  # edgartools asks for this list once per process
+    sec.answer = lambda request: httpx2.Response(503)
+    with pytest.raises(EdgarSearchError, match="'NOSUCHTICKER' could not be looked up"):
+        find_agreements(*WEEK, ticker="NOSUCHTICKER")
+
+
 # ---- tags ----
 
 def test_several_agreements_in_one_filing_each_with_phrase_and_position(sec):
@@ -113,20 +122,12 @@ def test_a_mention_of_a_loan_does_not_hide_a_supply_agreement(sec):
 
 # ---- an incomplete answer is never a short list ----
 
-def error_page(request, start):
-    return httpx2.Response(503, html="<html>Service Unavailable</html>")
-
-
 def error_in_json(request, start):
     return httpx2.Response(200, json={"message": "Internal server error"})
 
 
 def no_connection(request, start):
     raise httpx2.ConnectError("no route to host")
-
-
-def refused(request, start):
-    return httpx2.Response(403, html="<html>Your Request Originates from an Undeclared Automated Tool</html>")
 
 
 def empty_despite_total(request, start):
@@ -143,12 +144,71 @@ def second_page_fails(request, start):
 
 
 @pytest.mark.parametrize("outage", [
-    error_page, error_in_json, no_connection, refused, empty_despite_total, second_page_is_empty, second_page_fails,
+    error_in_json, no_connection, empty_despite_total, second_page_is_empty, second_page_fails,
 ])
 def test_a_search_outage_is_an_error(sec, outage):
     sec.answer = lambda request: outage(request, int(request.url.params.get("from", 0)))
     with pytest.raises(EdgarSearchError):
         find_agreements(*WEEK)
+
+
+NOTHING = {"total": {"value": 0, "relation": "eq"}, "hits": []}
+
+
+@pytest.mark.parametrize("answer, reason", [
+    (httpx2.Response(403, html="<html>Undeclared Automated Tool</html>"), "HTTP 403"),
+    (httpx2.Response(429), "429"),
+    (httpx2.Response(500, json={"hits": NOTHING}), "HTTP 500"),
+    (httpx2.Response(503, html="<html>Service Unavailable</html>"), "HTTP 503"),
+    (httpx2.Response(200, html="<html>Under maintenance</html>"), "not JSON.*Under maintenance"),
+    (httpx2.Response(200, text='{"hits": {"total": '), "not JSON"),
+    (httpx2.Response(200, json=[]), "without results"),
+    (httpx2.Response(200, json={"hits": {}}), "without results"),
+    (httpx2.Response(200, json={"hits": {"hits": []}}), "without results"),
+    (httpx2.Response(200, json={"hits": {"total": 0, "hits": []}}), "without results"),
+    (httpx2.Response(200, json={"hits": {"total": {"value": None}, "hits": []}}), "without results"),
+    (httpx2.Response(200, json={"hits": {"total": {"value": 0}, "hits": None}}), "without results"),
+    (httpx2.Response(200, json={"hits": {"total": {"value": 0, "relation": "gte"}, "hits": []}}), "only a part"),
+    (httpx2.Response(200, json={"timed_out": True, "hits": NOTHING}), "only a part"),
+    (httpx2.Response(200, json={"_shards": {"total": 5, "successful": 2, "failed": 3}, "hits": NOTHING}), "only a part"),
+])
+def test_a_broken_answer_is_an_error_that_names_the_reason(sec, answer, reason):
+    sec.answer = lambda request: answer
+    with pytest.raises(EdgarSearchError, match=reason):
+        find_agreements(*WEEK)
+
+
+def test_the_search_fails_if_edgartools_no_longer_has_what_it_needs(sec, monkeypatch):
+    monkeypatch.delattr("edgar.httprequests.get_with_retry")
+    with pytest.raises(EdgarSearchError, match="ImportError"):
+        find_agreements(*WEEK)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("adsh", None), ("adsh", ""), ("ciks", None), ("ciks", []), ("ciks", ["x"]), ("form", None),
+    ("file_date", None), ("file_date", ""), *((field, ...) for field in ("adsh", "ciks", "form", "file_date")),
+])
+def test_a_result_without_what_every_filing_has_is_an_error(sec, field, value):
+    sec.add_filing(SUPPLY)
+    sec.add_filing(LOAN)
+    source = sec.hits[1]["_source"]
+    source[field] = value
+    if value is ...:
+        del source[field]
+    with pytest.raises(EdgarSearchError, match="search result that cannot be used"):
+        find_agreements(*WEEK)
+
+
+def test_a_filing_without_a_company_name_is_listed_by_its_number(sec):
+    sec.add_filing(SUPPLY)
+    del sec.hits[0]["_source"]["display_names"]
+    assert find_agreements(*WEEK).agreements[0].company == "CIK 1282631"
+
+
+def test_a_search_without_an_end_date_has_both_dates(sec):
+    find_agreements(WEEK[0])
+    [asked] = sec.searches
+    assert (asked["startdt"], asked["enddt"]) == ("2026-08-03", str(date.today() + timedelta(days=1)))
 
 
 def test_no_filings_is_an_empty_result(sec):

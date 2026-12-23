@@ -29,8 +29,9 @@ It is **not an earnings tool**. Quarterly results are filed under another headin
 (Item 2.02), and Harbinger does not read them. It does not predict prices, and
 nothing here is investment advice.
 
-[edgartools](https://github.com/dgunning/edgartools) does the fetching: it searches
-EDGAR, downloads the filings and extracts their text. Harbinger adds the sorting.
+[edgartools](https://github.com/dgunning/edgartools) does the fetching: it sends the
+requests to EDGAR, takes the filings apart and extracts their text. Harbinger checks that
+the answers are complete and adds the sorting.
 
 ## Install
 
@@ -180,8 +181,9 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 
 ### When something goes wrong
 
-- **The search fails or stops early:** the command says so, prints no result and exits
-  with status 1. A failed search never looks like a week without deals.
+- **The search fails, stops early or gives a broken answer:** the command says why, prints
+  no result and exits with status 1. This also covers an answer without a number of
+  results, and a search that EDGAR itself marks as cut short.
 - **A filing cannot be read:** it is surfaced with the reason `text_unavailable`, so
   that you can open it yourself.
 - **SEC refuses the requests:** reading stops, and the command exits with status 1.
