@@ -46,6 +46,8 @@ LAYOUTS = {
     "columns without a table": f"<div style='display:inline-block'>{w(4)} <p>{w(4)}</p></div><div>{w(4)} <b>{w(4)}</b></div>",
     "blocks in a font": f"<font>{w(3)}<p>{w(3)}</p>{table([w(3), w(3)])}{w(3)}</font>",
     "text after the end": f"<p>{w(3)}</p></td></table></body></html><p>{w(3)}</p><html><body><p>{w(3)}</p>",
+    "page breaks in a table": f"<table><tr style='page-break-after:always'><td>{w(2)}</td><td>{w(1)}<hr></td></tr>"
+                              f"<tr><td style='break-before:page'>{w(2)}</td></tr></table>",
     "XBRL": f"<ix:nonNumeric name='a:b' contextRef='c'>{table([w(3)])}<p>{w(2)} <ix:nonFraction>{w(1)}</ix:nonFraction> {w(2)}</p></ix:nonNumeric>",
 }
 
@@ -78,6 +80,33 @@ def test_a_long_cell_is_not_cut(length):
 ])
 def test_words_are_neither_split_nor_glued(html, text):
     assert html_text(html) == text
+
+
+RULE = "<hr style='page-break-after:always'/>"
+WORKIVA = ("<div style='height:42.75pt'><div style='bottom:0;position:absolute'><div style='text-align:center'><span>2</span></div>"
+           f"</div></div>{RULE}<div style='min-height:42.75pt'><div><span><br/></span></div></div>")
+
+
+@pytest.mark.parametrize("page_end", [
+    f"<p>2</p>{RULE}", f"<p>- 2 -</p><p>&nbsp;</p>{RULE}", f"<p>Page 2 of 5</p>{RULE}", f"<hr><p>2</p>{RULE}", WORKIVA,
+    f"<table><tr><td></td><td>2</td></tr></table>{RULE}", "<P ALIGN=CENTER>2</P><HR SIZE=3 NOSHADE>",
+    "<p>2</p><p style='page-break-before: always'></p><hr/>", "<p style='page-break-after:always'>2</p>",
+    "<div>2</div><div style='break-before: page; margin: 6pt'><p>&#160;</p></div>", f"{RULE}<p>3</p>", RULE,
+])
+def test_a_page_number_does_not_split_a_sentence(page_end):
+    assert html_text(f"<p>a Supply</p>{page_end}<p>Agreement with</p>") == "a Supply\nAgreement with"
+
+
+@pytest.mark.parametrize("before, number, after", [
+    ("Total $", "500", "Next row"), ("It ended.", "2", "Next page"), ("Total", "500", "$"), ("Shares sold", "1,500", "Next row"),
+    ("the year", "2026", "was good"),
+])
+def test_other_numbers_at_a_page_break_stay(before, number, after):
+    assert html_text(f"<p>{before}</p><p>{number}</p>{RULE}<p>{after}</p>").split("\n") == [before, number, after]
+
+
+def test_a_number_away_from_a_page_break_stays():
+    assert html_text(f"{table(['Shares sold', '5'], ['Price', '$2'])}<p>Text</p>{RULE}") == "Shares sold\n5\nPrice\n$2\nText"
 
 
 @pytest.mark.parametrize("html", [

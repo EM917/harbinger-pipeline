@@ -22,20 +22,30 @@ COMMENT = re.compile(r"(?s)<!--.*?-->")
 OUTSIDE = re.compile(r"(?is)<(title|ix:header)\b.*?</\1\s*>|</?(?:html|head|body)\b[^>]*>")
 BLOCK = re.compile(
     r"(?i)(?=</?(?:address|article|blockquote|br|caption|center|d[dlt]|div|h[1-6r]|li|[ou]l|p|pre|section|t[dhr]|table)\b)")
+NEW_PAGE = "\ue000"  # a line of its own where a page ends or a line is drawn. Unicode gives this character no meaning
+PAGE_END = re.compile(r"(?i)(?=<(?:hr\b|\w[^<>]*\bbreak-(?:before|after)\s*:\s*(?:always|page)\b))")
+# "2", "- 2 -" or "Page 2 of 5" there. Only between a word and a word, because other numbers are more likely amounts.
+_NUMBER = r"(?:(?:page )?[-\u2013\u2014 ]*\d{1,3}(?: of \d{1,3})?[-\u2013\u2014 ]*\n)?"
+PAGE_NUMBER = re.compile(rf"(?i)(?<=[^\W\d_]|[,&/-])\n{_NUMBER}(?:{NEW_PAGE}\n{_NUMBER})+(?=[^\W\d_])")
 INVISIBLE = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")  # soft hyphens and spaces without width, also inside words
 END = "END-OF-FILING"
 
 
 def html_text(html: str) -> str:
-    """Every word of an HTML document in order, one line for each paragraph or table cell."""
+    """Every word of an HTML document in order, one line for each paragraph or table cell.
+
+    Only a page number that would split a sentence is left out: "a Supply 2 Agreement".
+    """
     from edgar.documents.utils.html_utils import html_to_text, terminate_unclosed_comments
 
     html = OUTSIDE.sub(" ", COMMENT.sub("", terminate_unclosed_comments(html)))
-    text = html_to_text(BLOCK.sub("\n", " ".join(html.split())) + "\n" + END).rstrip()
+    html = PAGE_END.sub(f"\n{NEW_PAGE}\n", " ".join(html.split()))
+    text = html_to_text(BLOCK.sub("\n", html) + "\n" + END).rstrip()
     if not text.endswith(END):  # the parser can give up without an error, for example on very deep nesting
         raise ValueError("the document could be read only in part")
     lines = (" ".join(line.split()) for line in INVISIBLE.sub("", text.removesuffix(END)).split("\n"))
-    return "\n".join(line for line in lines if line)
+    text = PAGE_NUMBER.sub("\n", "\n".join(line for line in lines if line))
+    return "\n".join(line for line in text.split("\n") if line != NEW_PAGE)
 
 
 def submission_text(submission: str) -> str:
