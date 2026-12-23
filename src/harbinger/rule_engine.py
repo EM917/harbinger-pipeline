@@ -50,7 +50,8 @@ _SKIPPED = re.compile(
 # together ("Definitive AgreementSupply Agreement", also in capitals). It may not
 # start inside a word, so "Release Agreement" is not a "lease agreement".
 _START = r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z])|(?i:(?<=agreement)))"
-_GAP = r"[\s\-\u2010-\u2015]*"  # may be empty: "SupplyAgreement"
+_SPACE = r"[\s\-\u2010-\u2015]"  # a space or any dash
+_GAP = f"{_SPACE}*"  # may be empty: "SupplyAgreement"
 _NAME_WORDS = (
     r"supply|licen[cs]e|distribution|manufacturing|collaboration|services|development|"
     r"commerciali[sz]ation|marketing|purchase|release|option"
@@ -125,12 +126,12 @@ def _with_evidence(*names: str) -> list[str]:
 
 _TAGS: dict[str, tuple[str, list[str]]] = {
     "supply": (COMMERCIAL, [
-        *_agreements("supply", "supplier", "capacity reservation", "off-?take", "power purchase",
+        *_agreements("supply", "supplier", "capacity reservation", "off take", "power purchase",
                      "(?:LNG|natural gas) (?:sale and purchase|purchase and sale)"),
         *_phrases("supply contract"),
     ]),
     "license": (COMMERCIAL, [
-        *_agreements(r"(?:patent\s+)?(?:(?:cross|sub)[\s-]?)?licen[cs](?:e|ing)",
+        *_agreements("(?:patent )?(?:(?:cross|sub) )?licen[cs](?:e|ing)",
                      "(?:media|naming|marketing) rights"),
         *_phrases("cross licen[cs]e"),
     ]),
@@ -139,7 +140,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     ]),
     "collaboration": (COMMERCIAL, [
         *_agreements("collaboration", "partnership", "strategic", "joint venture",
-                     "(?:joint|master) development", "co-?development"),
+                     "(?:joint|master) development", "co development"),
         *_phrases("strategic (?:collaboration|cooperation|partnership|alliance|commercial relationship)"),
     ]),
     "customer_services": (COMMERCIAL, [
@@ -152,7 +153,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     ]),
     "debt": (NOISE, _phrases(
         # Renewable energy and carbon credits are goods.
-        r"(?<!equity\sline\sof\s)(?<!renewable\senergy\s)(?<!carbon\s)credit agreement",
+        rf"(?<!equity\sline\sof\s)(?<!renewable{_SPACE}energy{_SPACE})(?<!carbon{_SPACE})credit agreement",
         "credit facilit(?:y|ie)", "credit increase", "credit line", r"(?<!equity\s)line of credit",
         "(?:loan|financing) agreement", "loan and security agreement",
         "senior(?: secured| unsecured)? note", "convertible(?: promissory)? note", "promissory note",

@@ -314,6 +314,7 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Renewable Energy Credit Agreement with Example Utility, which will buy credits from the Company’s solar plants "
      "for 15 years", None),
     ("a Carbon Credit Agreement with Example Airline, which will buy 2 million credits", None),
+    ("a Carbon\u2011Credit Agreement with Example Airline, which will buy 2 million credits", None),
     ("an Underwriting Agreement with Example Insurance, which will insure the extended warranties that the Company "
      "sells", None),
     ("an Insurance Underwriting Agreement with Example Re for the extended warranties that the Company sells", None),
@@ -531,6 +532,13 @@ def test_rules_md_lists_every_tag():
 @pytest.mark.parametrize("tag, wording", LISTED)
 def test_every_wording_in_rules_md_gets_its_tag(tag, wording):
     assert phrases(f"The Company signed the {wording}.")[tag].lower() == wording.lower()
+
+
+@pytest.mark.parametrize("space", ["-", *"\u2010\u2011\u2012\u2013\u2014\u2015", " ", "\u00a0", ""], ids=ascii)
+def test_every_wording_is_found_with_any_dash_or_space_or_nothing_between_its_words(space):
+    for tag, wording in LISTED:
+        name = re.sub("[ -]", space, wording)
+        assert phrases(f"The Company signed the {name}.").get(tag) == name, name
 
 
 def test_rules_md_says_which_wordings_were_not_seen_in_a_filing():
