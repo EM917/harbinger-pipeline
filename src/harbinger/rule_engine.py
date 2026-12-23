@@ -150,8 +150,8 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     ]),
     "customer_services": (COMMERCIAL, [
         *_agreements("master services?", "services?", "customer", "commercial", "purchasing",
-                     "(?:product|equipment) sales", "(?:master|software|SaaS) subscription"),
-        *_phrases("statements? of work"),
+                     "(?:product|equipment) sales", "(?:master|software|SaaS) subscription", "hosting", "co location"),
+        *_phrases("statements? of work", "data cent(?:er|re) lease"),
     ]),
     "manufacturing": (COMMERCIAL, [
         *_agreements("manufacturing(?: services)?"),
@@ -208,6 +208,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         *_with_evidence("exchange agreement"),
     ]),
 }
+_DATA_CENTER = _compile(_phrases("data cent(?:er|re)"))
 _COMPILED = {tag: _compile(patterns) for tag, (_, patterns) in _TAGS.items()}
 
 COMMERCIAL_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == COMMERCIAL)
@@ -300,7 +301,8 @@ def find_tags(body_text: str) -> tuple[Tag, ...]:
     """Every agreement type named in the text, each at its first mention, in text order.
 
     A noise name counts only behind the first heading like "Item 1.01", if there is one. The
-    cover page in front of it lists the company's securities, such as "8.50% Senior Notes"."""
+    cover page in front of it lists the company's securities, such as "8.50% Senior Notes".
+    A filing about a data center gets no lease tag: the other side is often a customer."""
     kept, last = [], 0
     for m in _SKIPPED.finditer(body_text):
         kept += range(last, m.start())
@@ -311,6 +313,8 @@ def find_tags(body_text: str) -> tuple[Tag, ...]:
     cover_end = heading.start() if heading else 0
     found = []
     for tag, (group, _) in _TAGS.items():
+        if tag == "lease" and _DATA_CENTER.search(visible):
+            continue
         m = _COMPILED[tag].search(_hide_lookalikes(tag, visible), cover_end if group == NOISE else 0)
         if m:
             start, end = kept[m.start()], kept[m.end() - 1] + 1

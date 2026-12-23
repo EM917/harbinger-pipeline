@@ -371,6 +371,15 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Software Subscription Agreement with Example Bank, its largest customer, worth $60 million over five years",
      "customer_services"),
     ("a Master Subscription Agreement with Example Bank worth $60 million", "customer_services"),
+    ("a 15-year Data Center Lease Agreement under which Example Cloud will use 250 MW for $7 billion",
+     "customer_services"),
+    ("a Datacentre Lease with Example Cloud", "customer_services"),
+    ("a five-year Hosting Agreement under which it will host 40 MW of computers", "customer_services"),
+    ("a Colocation Agreement with Example Cloud", "customer_services"),
+    ("a Lease Agreement (the “Lease Agreement”) with Example Cloud for its data center in Ohio. The Lease Agreement "
+     + "runs for 15 years. " * 40 + "A copy of the Lease Agreement will be filed", None),
+    ("a Lease Agreement with Example Cloud for its data centre in Leeds", None),
+    ("a lease of 250 MW in its data center to Example Cloud. The Lease Agreement runs for 15 years", None),
     ("a Media Rights Agreement with Example Streaming, which will show the Company’s events for ten years", "license"),
     ("a Naming Rights Agreement with Example Bank", "license"),
     ("a Marketing Rights Agreement under which Example Pharma will sell the Company’s product in Japan", "license"),
@@ -410,6 +419,7 @@ def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
 
 
 @pytest.mark.parametrize("contract, tag", [
+    ("an Equipment Lease Agreement under which it leases 200 trucks to Example Stores", "lease"),  # a known limit
     ("a Subscription Agreement with an accredited investor", "equity_financing"),
     ("a Subscription Agreement\nwith an accredited investor", "equity_financing"),
     ("a Subscription Agreement, under which it sold 5,000 shares", "equity_financing"),

@@ -84,11 +84,11 @@ If one of these comes before "agreement", it is not a joined name:
 
 | Tag | Wording | Example |
 |---|---|---|
-| `supply` | supply agreement, supplier agreement, supply contract, capacity reservation agreement, offtake agreement, power purchase agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas sale and purchase agreement, natural gas purchase and sale agreement | AXTI `0001437749-26-020978` |
+| `supply` | supply agreement, supplier agreement, supply contract, capacity reservation agreement, off-take agreement, power purchase agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas sale and purchase agreement, natural gas purchase and sale agreement | AXTI `0001437749-26-020978` |
 | `license` | license agreement, licence agreement, licensing agreement, patent license agreement, cross-license agreement, sublicense agreement, cross-license, media rights agreement, naming rights agreement, marketing rights agreement | VPRB `0001213900-26-080635` |
 | `distribution` | distribution agreement, distributor agreement, distributorship agreement, reseller agreement | WST `0000105770-26-000093` |
 | `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, joint development agreement, master development agreement, co-development agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
-| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, statement of work | OM `0001193125-26-274135` |
+| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, hosting agreement, co-location agreement, data center lease, data centre lease, statement of work | OM `0001193125-26-274135` |
 | `manufacturing` | manufacturing agreement, manufacturing services agreement | KRMD `0001161697-26-000139` |
 
 ### Noise
@@ -122,7 +122,11 @@ An underwriting agreement works the other way round. It is `equity_financing` un
 "insurance" stands directly in front, or a word such as insurance, insure or reinsurer follows
 within 400 characters.
 
-The list:
+A filing that names a data center (or centre) anywhere gets no `lease` tag. The company that
+runs the data center often signs a lease with its customer. A "Data Center Lease" or a "Data
+Center Lease Agreement" is tagged `customer_services`.
+
+The list for the first three rows of the table:
 
 - shares after a number or after million, all, any, the, its, such, of, outstanding, issued,
   ordinary, common, preferred, sell, sold, buy, purchase or issue; "shares of"; "Shares" with a
@@ -153,7 +157,7 @@ to acquire 100% of Target GmbH").
 
 These do not appear word for word in the log or in the 18 full texts that are stored
 here, so they have only been tried on made-up sentences:
-supply contract, capacity reservation agreement, offtake agreement, power purchase
+supply contract, capacity reservation agreement, off-take agreement, power purchase
 agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas
 sale and purchase agreement, natural gas purchase and sale agreement, licence agreement,
 licensing agreement, sublicense agreement, media rights agreement, naming rights
@@ -163,7 +167,8 @@ development agreement, co-development agreement, strategic collaboration, strate
 cooperation, strategic partnership, strategic alliance, strategic commercial
 relationship, master service agreement, customer agreement, commercial agreement,
 product sales agreement, equipment sales agreement, master subscription agreement,
-software subscription agreement, SaaS subscription agreement, manufacturing agreement,
+software subscription agreement, SaaS subscription agreement, hosting agreement,
+co-location agreement, data center lease, data centre lease, manufacturing agreement,
 manufacturing services agreement, senior secured note, senior unsecured note,
 stockholder rights agreement, shareholder rights agreement, at-the-market equity,
 at-the-market issuance, at-the-market program, at-the-market facility, at-the-market
@@ -293,6 +298,9 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   there, as in "the" and "Supply Agreement", it is found.
 - **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
   sells shares for the company is tagged `distribution`.
+- **The filer can be the landlord or the lessor.** "An Equipment Lease Agreement" is tagged
+  `lease` and held back, also if the company rents out its trucks to a customer. Only filings
+  about data centers are treated in another way.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic
   Agreement with CoreWeave is tagged `collaboration`, although it may be closer to
   a customer contract.

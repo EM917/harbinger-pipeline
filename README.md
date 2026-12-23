@@ -159,7 +159,7 @@ filing has the same fields, also in the MCP tools:
 | `company`, `ticker`, `cik` | who filed. The ticker comes from the list inside edgartools and is `null` if the company is not on it |
 | `form`, `filed_date` | `8-K`, or `8-K/A` for an amendment |
 | `surfaced` | `false` if only loans, share sales, mergers and similar were found |
-| `reason` | `commercial_tag`, `no_tag` (the rules cannot say what kind of agreement it is), `noise_only`, or `text_unavailable` |
+| `reason` | `commercial_tag`, `no_tag` (the rules cannot say what kind of agreement it is), `noise_only` (only loans, share sales, mergers, leases, employment contracts and similar), or `text_unavailable` |
 | `tags` | every agreement type found: `tag`, `group` (`commercial` or `noise`), `phrase`, `start`, `end`. The positions count characters in the text that was read |
 | `text_scope` | `full_text`, `opening_lines` (only in old logs) or `none` |
 | `rules` | version of the rules |
@@ -185,7 +185,8 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
    so the same text always gives the same answer. The cover page lists the company's
    securities, so a loan or share sale counts only behind the first item heading.
 4. Surface the filing if it has a commercial tag, or no known tag at all. Hold it back
-   if it has nothing but loans, share sales, mergers and similar.
+   if it has nothing but loans, share sales, mergers, leases, employment contracts and
+   similar.
 
 [RULES.md](RULES.md) lists the wording for each tag, look-alike names and known limits.
 
