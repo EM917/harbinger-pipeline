@@ -101,8 +101,12 @@ def _normalize_token(t: str) -> str:
     Note: This intentionally strips ALL `$` characters (not just leading/
     trailing) so tokens like `$192M`, `192M`, and `$ 192 M` all normalize
     to the same form.
+
+    The text of a source has a line break between two HTML elements, as in
+    "8.50", "%". It stays in front of a digit: the table cells "1" and "5%"
+    are not "15%".
     """
-    return t.lower().replace(" ", "").replace(",", "").replace("$", "")
+    return re.sub(r"[ ,$]|\s(?!\s*\d)", "", t.lower())
 
 
 # ---------------------------------------------------------------------------

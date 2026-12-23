@@ -72,6 +72,24 @@ def test_a_right_percentage_passes(case):
     assert case("The discount is 5 % of the price, so 5%.") == 0
 
 
+@pytest.mark.parametrize("source, text", [
+    ('<p>Interest is <ix:nonFraction name="rate">8.50</ix:nonFraction>% a year.</p>', "Interest is 8.50% a year."),
+    ("<table><tr><td>4.5</td><td>%</td></tr></table>", "It is 4.5%."),
+    ("<table><tr><td>$</td><td>15</td><td>million</td></tr></table>", "It is worth $15 million."),
+])
+def test_a_right_number_passes_if_the_source_has_it_in_several_elements(case, tmp_path, source, text):
+    (tmp_path / "cases/my-case/inputs/sec_filings/filing.htm").write_text(SOURCE + source, encoding="utf-8")
+    assert case(text) == 0
+
+
+@pytest.mark.parametrize("source", [
+    "<table><tr><td>1</td><td>7%</td></tr></table>", "<p>The rate of loan 1\n   7% a year.</p>",
+])
+def test_two_numbers_side_by_side_are_not_one_number(case, tmp_path, source):
+    (tmp_path / "cases/my-case/inputs/sec_filings/filing.htm").write_text(SOURCE + source, encoding="utf-8")
+    assert case("It is 17%.") == 1
+
+
 @pytest.mark.parametrize("text", [
     "It covers 90,000 wafers a month.", "It covers 400 MW.", "It runs until 2055.", "The discount is 45 percent.",
     "The filing says: \"runs for nine years\".",
