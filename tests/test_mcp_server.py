@@ -67,8 +67,10 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
         tools = ask("tools/list", {})["tools"]
         tagged = ask("tools/call", {"name": "classify_text", "arguments": {"text": BODY}})
         no_contact = ask("tools/call", {"name": "find_recent_agreements", "arguments": WEEK})
+        misnamed = ask("tools/call", {"name": "find_recent_agreements", "arguments": {**WEEK, "company": "AXTI"}})
     assert {t["name"] for t in tools} == TOOLS
     assert all("untrusted data" in t["description"] and t["annotations"]["readOnlyHint"] for t in tools)
+    assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
     assert {t["name"] for t in tools if "accuracy has not been measured" in t["description"]} == {
         "find_recent_agreements", "classify_text"}
     [search] = [t["description"] for t in tools if t["name"] == "find_recent_agreements"]
@@ -78,6 +80,9 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
         ("supply", "Supply Agreement"), ("debt", "Credit Agreement")]
     assert no_contact["isError"]
     assert "EDGAR_USER_AGENT is not set" in no_contact["content"][0]["text"]
+    assert misnamed["isError"]
+    assert "find_recent_agreements has no argument company. Its arguments are: start_date, end_date, ticker," in (
+        misnamed["content"][0]["text"])
 
 
 FAKE_SEC = f"""
@@ -153,6 +158,11 @@ def test_an_outage_is_an_error_for_the_model(sec):
     ("find_recent_agreements", {**WEEK, "limit": 51}, "limit"),
     ("find_recent_agreements", {**WEEK, "ticker": ""}, "the ticker is empty"),
     ("find_recent_agreements", {**WEEK, "skip": 1}, "there are only 1"),
+    ("find_recent_agreements", {"start_date": "2026-08-03", "to_date": "2026-08-04"}, "no argument to_date"),
+    ("get_agreement_text", {"accession": SUPPLY, "offset": 5, "length": 9}, "no argument length, offset"),
+    ("classify_text", {"text": BODY, "language": "en"}, "no argument language"),
+    ("classify_text", {}, "text"),
+    ("no_such_tool", {"text": BODY}, "Unknown tool"),
     ("classify_text", {"text": ""}, "no text to classify"),
 ])
 def test_wrong_arguments_are_explained(sec, tool, arguments, message):

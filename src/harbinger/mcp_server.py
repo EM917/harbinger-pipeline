@@ -32,7 +32,23 @@ TAGS = (
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 
-server = MCPServer(
+
+class _Server(MCPServer):
+    """Refuses an argument that a tool does not have. The SDK drops it without a word, and
+    then "company" instead of "ticker" gives the filings of every company."""
+
+    async def list_tools(self):
+        return [tool.model_copy(update={"input_schema": {**tool.input_schema, "additionalProperties": False}})
+                for tool in await super().list_tools()]
+
+    async def call_tool(self, name, arguments, context=None):
+        known = {tool.name: tool.input_schema["properties"] for tool in await self.list_tools()}.get(name, arguments)
+        if unknown := sorted(arguments.keys() - known.keys()):
+            raise ToolError(f"{name} has no argument {', '.join(unknown)}. Its arguments are: {', '.join(known)}")
+        return await super().call_tool(name, arguments, context)
+
+
+server = _Server(
     "harbinger",
     version=version("harbinger-pipeline"),
     instructions=(
