@@ -85,10 +85,22 @@ export EDGAR_USER_AGENT="Your Name you@your-domain"
 
 Without it, commands that use the network stop with a message and send nothing.
 
+Every company:
+
 ```
-harbinger recent --from 2026-12-14 --to 2026-12-18     # every company
-harbinger recent --from 2026-01-01 --ticker AXTI       # one company, or use --cik
-harbinger classify 0001829126-26-005453                # one filing, by accession number
+harbinger recent --from 2026-12-14 --to 2026-12-18
+```
+
+One company, by its ticker. With `--cik` you can give its SEC number instead:
+
+```
+harbinger recent --from 2026-01-01 --ticker AXTI
+```
+
+One filing, by its accession number:
+
+```
+harbinger classify 0001829126-26-005453
 ```
 
 Each filing is a download, so a whole week takes a while. `--limit 20` reads only the
@@ -220,10 +232,17 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 database of every filing in the industries you choose in `config/sic_filters.yaml`,
 with the full text, the press releases and the decision.
 
+Install what the scripts need, and print the plan for a week:
+
 ```
 pip install ".[scripts]"
-python scripts/run_weekly_scan.py --week 2026-W22             # prints the plan
-python scripts/run_weekly_scan.py --week 2026-W22 --execute   # scans
+python scripts/run_weekly_scan.py --week 2026-W22
+```
+
+Scan the week, and print the database:
+
+```
+python scripts/run_weekly_scan.py --week 2026-W22 --execute
 harbinger export data/scans.db
 ```
 

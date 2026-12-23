@@ -140,6 +140,14 @@ def test_a_request_that_has_to_change_prints_no_result(filings, capsys, argument
     assert message in err
 
 
+def test_no_command_in_the_readme_has_a_comment_behind_it():
+    # zsh, the shell of macOS, passes it on as arguments when the line is pasted.
+    blocks = re.findall(r"^```\w*\n(.*?)^```$", (ROOT / "README.md").read_text(encoding="utf-8"), re.S | re.M)
+    commands = [line for block in blocks for line in block.splitlines() if re.match("harbinger |python |pip ", line)]
+    assert len(commands) > 5
+    assert [line for line in commands if " #" in line] == []
+
+
 def test_the_loop_in_the_readme_names_the_company_that_failed(tmp_path):
     [loop] = re.findall(r"^for t in .*?^done.*?$", (ROOT / "README.md").read_text(encoding="utf-8"), re.S | re.M)
     fake = tmp_path / "harbinger"
