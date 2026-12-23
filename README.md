@@ -10,7 +10,7 @@ just signed an important contract outside our normal business". Bank loans, shar
 sales and mergers are filed under the same heading, and there are far more of them.
 In a log of 260 such filings from twelve weeks and a few technology and medical-device
 industries, 181 were labelled as loans, share sales or mergers. (An older version of
-this tool set those labels, except for 18 filings labelled by hand.)
+this tool set 165 of those labels, and a person set the other 16.)
 
 Harbinger reads those filings and shows you the ones about **supply, licensing,
 distribution, partnership, customer and manufacturing contracts**. For each one it
