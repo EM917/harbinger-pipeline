@@ -252,9 +252,10 @@ tests/                 run with: pip install ".[test]" && pytest
 ```
 
 `verify_claims.py` checks that quotes and numbers in a write-up appear in its source
-files. It expects a `cases/` folder that is not in this repository, and it has no
-tests here. It can accept a number that is part of a longer one, and it skips some
-percentages, so check its results by hand.
+files. It needs a `cases/` folder that you make yourself. The top of the script shows
+the smallest one, and that example is the only part with a test. The script can accept a
+number that is part of a longer one, and it skips some percentages, so check its results
+by hand.
 
 ## License
 

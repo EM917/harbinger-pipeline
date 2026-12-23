@@ -1,24 +1,38 @@
 #!/usr/bin/env python3
 """
-verify_claims.py - case-generic literal-grep claim verification engine.
+verify_claims.py - check that quotes and numbers in a write-up appear in its sources.
 
-Tier 1.2 successor to scripts/verify_extract.py (deprecated). Reads a
-per-case YAML registry at cases/{case-slug}/verify_registry.yaml that
-declares:
+The write-up and its sources go into a folder that you make. This repository has
+no such folder. The smallest one that works:
+
+    cases/my-case/inputs/sec_filings/filing.htm    the source
+    cases/my-case/inputs/extracts/summary.md       the write-up
+    cases/my-case/verify_registry.yaml             the claims to look up:
+
+        claims:
+          - id: C1
+            type: regex_grep
+            description: The agreement runs for five years
+            match_type: literal
+            text: ["five years"]
+            sources: ["inputs/sec_filings/*.htm"]
+
+Known limits: a number that is part of a longer one in the source is accepted
+($5 million passes when the source says $15 million), and some percentages in the
+write-up are skipped. Check the results by hand.
+
+The registry can declare:
   - source_corpus globs (files swept for UNATTRIBUTED tokens)
   - claims registry (per-claim grep / Form 4 lookup specifications)
   - allowed_derived list (user-curated tokens excluded from UNATTRIBUTED)
   - report customization (title, disclaimer, manual-review hints,
     expected_unattributed_range)
 
-Engine features beyond verify_extract.py:
-  - YAML-driven; no hardcoded case-specific constants.
+Engine features:
   - Form 4 derived auto-allowlist: after build_form4_index, products of
     (shares x pricePerShare) are computed for every transaction and added
     to an engine-internal allowlist (4 representations per product to
-    cover extract-author rounding variants). This was the dominant
-    source of UNATTRIBUTED false-positives in the 2026-05-ALAB case.
-    Disable via --no-form4-auto-allowlist.
+    cover extract-author rounding variants). Disable via --no-form4-auto-allowlist.
   - INDETERMINATE status: when a claim's sources glob matches zero files,
     the claim is marked INDETERMINATE (distinct from NOT_FOUND), so
     "case not yet fetched" is distinguishable from "claim genuinely
@@ -37,9 +51,9 @@ Output:
     Summary printed to stdout.
 
 Usage:
-    python scripts/verify_claims.py --case 2026-05-ALAB
-    python scripts/verify_claims.py --case 2026-05-ALAB --registry /alt/path.yaml
-    python scripts/verify_claims.py --case 2026-05-ALAB --no-form4-auto-allowlist
+    python scripts/verify_claims.py --case my-case
+    python scripts/verify_claims.py --case my-case --registry /alt/path.yaml
+    python scripts/verify_claims.py --case my-case --no-form4-auto-allowlist
 
 Dependencies: pyyaml, beautifulsoup4, lxml.
 """
@@ -63,8 +77,8 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 
 # ---------------------------------------------------------------------------
-# Token normalization (PRESERVED VERBATIM from verify_extract.py L136-139,
-# including the .replace("$", "") strip that handles $192M vs 192M tokens)
+# Token normalization, including the .replace("$", "") strip that handles
+# $192M vs 192M tokens
 # ---------------------------------------------------------------------------
 
 def _normalize_token(t: str) -> str:
@@ -72,18 +86,13 @@ def _normalize_token(t: str) -> str:
 
     Note: This intentionally strips ALL `$` characters (not just leading/
     trailing) so tokens like `$192M`, `192M`, and `$ 192 M` all normalize
-    to the same form. The Tier 1.2 deep-dive (2026-05-22) confirmed this
-    behavior is correct; 311 UNATTRIBUTED in the original ALAB run were
-    dominated by Form 4 derived dollar values (shares x price products
-    computed by extract author, not present in source XML), not by
-    $-stripping omissions. See cases/2026-05-ALAB/analysis.md Source
-    Hygiene section for the full diagnosis.
+    to the same form.
     """
     return t.lower().replace(" ", "").replace(",", "").replace("$", "")
 
 
 # ---------------------------------------------------------------------------
-# Token sweep patterns (PRESERVED VERBATIM from verify_extract.py L431-442)
+# Token sweep patterns
 # ---------------------------------------------------------------------------
 
 TOKEN_PATTERNS = [
@@ -263,12 +272,12 @@ def load_source_corpus(case_dir: Path, source_corpus_globs: list[str]) -> dict[s
 
 
 # ---------------------------------------------------------------------------
-# Form 4 index (preserved verbatim semantics from verify_extract.py L482-571)
+# Form 4 index
 # ---------------------------------------------------------------------------
 
 def build_form4_index(case_dir: Path, form4_glob: str) -> list[dict]:
     """Parse all Form 4 XMLs matching form4_glob (case-relative) into a
-    structured per-filing index. Schema preserved from verify_extract.py."""
+    structured per-filing index."""
     index: list[dict] = []
     matched = sorted(case_dir.glob(form4_glob))
     if not matched:
@@ -354,7 +363,7 @@ def build_form4_index(case_dir: Path, form4_glob: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Form 4 derived auto-allowlist (Tier 1.2 mechanism)
+# Form 4 derived auto-allowlist
 # ---------------------------------------------------------------------------
 
 def compute_form4_derived_allowlist(form4_index: list[dict]) -> set[str]:
@@ -401,8 +410,7 @@ def compute_form4_derived_allowlist(form4_index: list[dict]) -> set[str]:
 # ---------------------------------------------------------------------------
 
 def _compile_pattern(text: str, match_type: str) -> re.Pattern:
-    """Compile per match_type. regex uses IGNORECASE | DOTALL (preserves
-    verify_extract.py L596 flags); literal escapes for case-sensitive
+    """Compile per match_type. regex uses IGNORECASE | DOTALL; literal escapes for case-sensitive
     substring; substring escapes for case-insensitive substring."""
     if match_type == "regex":
         return re.compile(text, re.IGNORECASE | re.DOTALL)
@@ -488,9 +496,6 @@ def run_cooccurrence_grep(claim: dict, corpus: dict[str, dict]) -> dict:
         return {"status": "NOT_FOUND", "reason": f"pattern compile error: {e}",
                 "hits": [], "files_searched": matched_paths, "files_searched_count": len(matched_paths)}
 
-    # Cooccurrence semantic uses IGNORECASE only (preserves verify_extract.py
-    # L685-686 flags); _compile_pattern adds DOTALL for regex match_type which
-    # is a strict superset, harmless here.
     for path in matched_paths:
         text = corpus[path]["plain_text"]
         a_matches = list(pat_a.finditer(text))
@@ -596,9 +601,6 @@ def run_form4_footnote(claim: dict, form4_index: list[dict]) -> dict:
             continue
         for pat_text in claim["text"]:
             try:
-                # Footnote scan preserves verify_extract.py L741 flags
-                # (IGNORECASE only, no DOTALL); _compile_pattern's regex
-                # flags include DOTALL which is harmless for footnote text.
                 pat = _compile_pattern(pat_text, match_type)
             except re.error as e:
                 continue
@@ -694,7 +696,7 @@ def sweep_tokens_in_extracts(
 
 
 # ---------------------------------------------------------------------------
-# Form 4 manual review dump (preserved from verify_extract.py L831-866)
+# Form 4 manual review dump
 # ---------------------------------------------------------------------------
 
 def form4_dump(form4_index: list[dict]) -> str:
@@ -744,7 +746,7 @@ def render_health_check(
 ) -> list[str]:
     """Emit UNATTRIBUTED health-check block.
 
-    Precedence (per Tier 1.2 spec):
+    Precedence:
       - If `expected_reduction_pct` configured: ratio drives status (recommended
         for cases with Form 4 auto-allowlist; robust to data growth).
       - If `expected_unattributed_range` ALSO configured: shown as secondary
@@ -865,7 +867,7 @@ def render_report(
     lines: list[str] = []
     lines.append(f"# {title}")
     lines.append(f"_Generated:_ `{now}`")
-    lines.append("_Tool:_ `scripts/verify_claims.py` (Tier 1.2 case-generic engine)")
+    lines.append("_Tool:_ `scripts/verify_claims.py`")
     lines.append(f"_Registry:_ `cases/{case_slug}/verify_registry.yaml`")
     lines.append("")
 
@@ -1160,11 +1162,11 @@ def main() -> int:
         pass
 
     parser = argparse.ArgumentParser(
-        description="Case-generic literal-grep claim verification engine (Tier 1.2)."
+        description="Check that quotes and numbers in a write-up appear in its source files."
     )
     parser.add_argument(
         "--case", required=True,
-        help="Case slug (e.g., 2026-05-ALAB). Resolves to cases/<slug>/.",
+        help="Name of a folder in cases/. You make it; the top of this file shows what goes in it.",
     )
     parser.add_argument(
         "--registry", default=None,
@@ -1182,7 +1184,8 @@ def main() -> int:
     case_slug = args.case.strip()
     case_dir = repo_root / "cases" / case_slug
     if not case_dir.exists():
-        print(f"ERROR: case directory not found: {case_dir}", file=sys.stderr)
+        print(f"ERROR: there is no folder {case_dir}. You have to make it; the top of "
+              "scripts/verify_claims.py shows what goes in it.", file=sys.stderr)
         return 2
 
     registry_path = Path(args.registry).resolve() if args.registry else (case_dir / "verify_registry.yaml")
