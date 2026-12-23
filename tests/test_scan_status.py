@@ -143,6 +143,18 @@ def test_two_runs_that_start_at_the_same_moment_make_one_database(edgar, scan, m
         ("2026-W39", "success"), (WEEK, "success")]
 
 
+def test_a_new_database_on_a_disk_without_hard_links(edgar, scan, monkeypatch, tmp_path):
+    def no_links(source, target):
+        raise OSError(45, "Operation not supported")
+
+    monkeypatch.setattr("os.link", no_links)
+    code, db_path = scan("--week", WEEK)
+    assert (code, rows(db_path, "SELECT scan_status FROM weekly_scans")) == (0, [("success",)])
+    assert {p.name for p in tmp_path.iterdir()} == {"logs", "scan.db"}
+    with pytest.raises(FileExistsError):
+        init_funnel_log.create_database(db_path)
+
+
 def test_a_new_database_does_not_replace_another_file(edgar, scan, tmp_path):
     trial = tmp_path / "_tmp_scan.db"
     trial.write_text("another scan")

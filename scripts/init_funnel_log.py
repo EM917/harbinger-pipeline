@@ -34,8 +34,8 @@ def create_database(db_path: Path) -> None:
     The file is made in a temporary folder next to its place and gets its name when it is
     complete. So a run that is stopped in here does not leave a database without tables, which
     the next run would refuse. os.link() never replaces a file: if several runs start at the
-    same moment, one makes the database and the others get FileExistsError. The disk has to
-    support hard links."""
+    same moment, one makes the database and the others get FileExistsError. A disk without hard
+    links, such as a USB stick with exFAT, cannot promise that, so do not start several there."""
     if db_path.exists():
         raise FileExistsError(f"database already exists at {db_path}; refusing to overwrite")
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -47,7 +47,14 @@ def create_database(db_path: Path) -> None:
             conn.commit()
         finally:
             conn.close()
-        os.link(unfinished, db_path)
+        try:
+            os.link(unfinished, db_path)
+        except FileExistsError:
+            raise
+        except OSError:
+            if db_path.exists():
+                raise FileExistsError(f"database already exists at {db_path}; refusing to overwrite") from None
+            unfinished.rename(db_path)
 
 
 def is_scan_database(db_path: Path) -> bool:
