@@ -117,6 +117,7 @@ from edgar_monitor import (  # noqa: E402
     filter_by_sic,
     load_config,
     one_hit_per_filing,
+    parse_date_range,
     parse_display_name,
     parse_item_codes,
     parse_sic_codes,
@@ -170,9 +171,7 @@ def resolve_window(args) -> tuple[str, str, str]:
             scan_week = args.week
             start, end = week_to_range(args.week)
         elif args.start_date and args.end_date:
-            first, last = date.fromisoformat(args.start_date), date.fromisoformat(args.end_date)
-            if first > last:
-                _refuse("--start-date is after --end-date")
+            first, last = parse_date_range(args.start_date, args.end_date)
             scan_week = first.strftime(ISO_WEEK)
             if last.strftime(ISO_WEEK) != scan_week:
                 _refuse(f"{first}..{last} is in more than one week. Scan one week (Monday to Sunday) at a time")

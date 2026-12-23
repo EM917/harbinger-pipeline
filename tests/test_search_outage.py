@@ -276,16 +276,18 @@ def test_a_later_run_for_other_days_does_not_hide_the_failure(edgar, scan):
     assert week_row(db_path)[0] == "success"
 
 
+CONFIG = Path(__file__).resolve().parent.parent / "config" / "sic_filters.yaml"
+
+
 @pytest.fixture
 def digest(monkeypatch, tmp_path):
     """Run edgar_monitor.py. Returns (exit code, path of the digest)."""
     monkeypatch.setattr(edgar_monitor, "REPO_ROOT", tmp_path)
-    config = Path(__file__).resolve().parent.parent / "config" / "sic_filters.yaml"
     path = tmp_path / "digest.md"
 
-    def run(*args):
+    def run(*args, dates=("--start-date", "2026-09-28", "--end-date", "2026-10-02"), config=CONFIG):
         monkeypatch.setattr(sys, "argv", ["edgar_monitor.py", "--config", str(config), "--execute", "--output",
-                                          str(path), "--start-date", "2026-09-28", "--end-date", "2026-10-02", *args])
+                                          str(path), *dates, *args])
         return edgar_monitor.main(), path
 
     return run
@@ -308,11 +310,53 @@ def test_the_digest_command_stops_when_sec_refuses(edgar, digest):
     assert len(set(edgar.document_urls)) == 1
 
 
-def test_the_digest_command_refuses_an_empty_list_of_items(edgar, digest):
+def test_the_digest_command_writes_the_filings(edgar, digest):
+    edgar.add_filing(FILING, BODY)
+    code, path = digest("--items", "1.01")
+    assert code == 0
+    assert "Item 1.01 excerpt:** Entry into a Material Definitive Agreement. The Company" in path.read_text()
+
+
+@pytest.mark.parametrize("args, message", [
+    (("--items", ","), "--items"),
+    (("--start-date", "2026-10-03"), "--start-date is after --end-date"),
+    (("--start-date", "09/28/2026"), "'09/28/2026'"),
+    (("--start-date", ""), "''"),
+    (("--start-date", "2099-01-01", "--end-date", "2099-01-02"), "in the future"),
+])
+def test_the_digest_command_refuses_a_request_that_matches_nothing(edgar, digest, capsys, args, message):
     with pytest.raises(SystemExit) as stop:
-        digest("--items", ",")
+        digest(*args)
     assert stop.value.code == 2
+    assert message in capsys.readouterr().err
     assert edgar.search_calls == 0
+
+
+@pytest.mark.parametrize("dates, message", [
+    (("--lookback-days", "-3"), "0 or more, not -3"),
+    (("--start-date", "2026-09-28"), "must be given together"),
+])
+def test_the_digest_command_refuses_days_that_do_not_exist(edgar, digest, capsys, dates, message):
+    with pytest.raises(SystemExit) as stop:
+        digest(dates=dates)
+    assert stop.value.code == 2
+    assert message in capsys.readouterr().err
+    assert edgar.search_calls == 0
+
+
+@pytest.mark.parametrize("items", ["", "[]", "[1.1]"])
+def test_the_digest_command_checks_the_items_in_the_config(edgar, digest, capsys, tmp_path, items):
+    config = tmp_path / "config.yaml"
+    config.write_text(f"default_sic_codes: [3674]\nitems_to_monitor: {items}\nitem_descriptions: {{}}\n")
+    with pytest.raises(SystemExit) as stop:
+        digest(config=config)
+    assert stop.value.code == 2
+    assert "items_to_monitor in the config" in capsys.readouterr().err
+    assert edgar.search_calls == 0
+
+
+def test_the_digest_command_looks_back_from_today(edgar, digest):
+    assert digest(dates=("--lookback-days", "0"))[0] == 0
 
 
 @pytest.mark.parametrize("status", [500, 502, 503])

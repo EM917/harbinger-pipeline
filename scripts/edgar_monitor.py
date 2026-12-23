@@ -76,7 +76,7 @@ import logging
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import NoReturn
 from zoneinfo import ZoneInfo
@@ -163,8 +163,8 @@ def _parse_codes(text: str, pattern: str, source: str, example: str) -> list[str
     return codes
 
 
-def parse_item_codes(text: str) -> list[str]:
-    return _parse_codes(text, r"[1-9]\.0[1-9]", "--items", "1.01")
+def parse_item_codes(text: str, source: str = "--items") -> list[str]:
+    return _parse_codes(text, r"[1-9]\.0[1-9]", source, "1.01")
 
 
 def parse_sic_codes(text: str | None, config: dict) -> set[str]:
@@ -178,6 +178,17 @@ def parse_sic_codes(text: str | None, config: dict) -> set[str]:
     return {code.zfill(4) for code in _parse_codes(text, r"[0-9]{3,4}", source, "3674")}
 
 
+def parse_date_range(start: str, end: str) -> tuple[date, date]:
+    """The days of --start-date and --end-date. A range that has no day is refused."""
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError as e:
+        _refuse(f"--start-date and --end-date have to look like 2026-09-28: {e}")
+    if first > last:
+        _refuse("--start-date is after --end-date")
+    return first, last
+
+
 def resolve_effective_params(args, config: dict) -> dict:
     """Merge CLI args over config; resolve date range in US/Eastern."""
     now_et = datetime.now(NY_TZ)
@@ -187,22 +198,24 @@ def resolve_effective_params(args, config: dict) -> dict:
     if args.items is not None:
         items = parse_item_codes(args.items)
     else:
-        items = [str(i) for i in config["items_to_monitor"]]
+        items = parse_item_codes(",".join(str(i) for i in config["items_to_monitor"] or []),
+                                 "items_to_monitor in the config")
 
     # SIC set (strings; EDGAR returns strings in _source.sics)
     sic_set = parse_sic_codes(args.sic, config)
 
     # Date range
-    if args.start_date and args.end_date:
-        start_date = args.start_date
-        end_date = args.end_date
-    elif args.start_date or args.end_date:
-        print("ERROR: --start-date and --end-date must be provided together", file=sys.stderr)
-        sys.exit(1)
+    if args.start_date is None and args.end_date is None:
+        lookback = args.lookback_days if args.lookback_days is not None else config["default_lookback_days"]
+        if not isinstance(lookback, int) or lookback < 0:
+            _refuse(f"the number of days to look back must be 0 or more, not {lookback!r}")
+        first, last = today_et - timedelta(days=lookback), today_et
+    elif args.start_date is None or args.end_date is None:
+        _refuse("--start-date and --end-date must be given together")
     else:
-        lookback = args.lookback_days if args.lookback_days is not None else config.get("default_lookback_days", 7)
-        end_date = today_et.isoformat()
-        start_date = (today_et - timedelta(days=lookback)).isoformat()
+        first, last = parse_date_range(args.start_date, args.end_date)
+        if first > today_et:
+            _refuse(f"--start-date {first} is in the future (today is {today_et}, US/Eastern)")
 
     # Output path (defaults to signals/edgar_{today_ET}.md)
     if args.output:
@@ -222,8 +235,8 @@ def resolve_effective_params(args, config: dict) -> dict:
     return {
         "items": items,
         "sic_set": sic_set,
-        "start_date": start_date,
-        "end_date": end_date,
+        "start_date": first.isoformat(),
+        "end_date": last.isoformat(),
         "output_path": output_path,
         "today_et": today_et.isoformat(),
         "run_ts_utc": datetime.now(timezone.utc).isoformat(),
