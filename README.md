@@ -298,11 +298,14 @@ data/eval/             label sheet
 tests/                 run with: pip install ".[test]" && pytest
 ```
 
-`verify_claims.py` checks that quotes and numbers in a write-up appear in its source
-files. It needs a `cases/` folder that you make yourself. The top of the script shows
-the smallest one, and that example is the only part with a test. The script can accept a
-number that is part of a longer one, and it skips some percentages, so check its results
-by hand.
+`verify_claims.py` looks up claims that you list, such as quotes, in the source files of a
+write-up. In the write-up itself it checks amounts with a $ sign, percentages with a % sign,
+percentage points (pp), basis points (bps) and numbers of a million or more that are written
+with commas. Other numbers, such as "90,000 wafers" or a year, and quotes that you did not
+list are not checked. It needs a `cases/` folder that you make yourself. The top of the script
+shows the smallest one. The tests cover that example and the checks named here, not the other
+types of claims. The script can accept a number that is part of a longer one, so check its
+results by hand.
 
 ## License
 

@@ -10,7 +10,8 @@ import pytest
 
 import verify_claims
 
-SOURCE = "<p>The Supply Agreement runs for five years and is worth $15 million.</p>"
+SOURCE = ("<p>The Supply Agreement runs for five years and is worth $15 million, with a discount of 5%. It covers 12,000 "
+          "wafers a month.</p>")
 
 
 @pytest.fixture
@@ -50,3 +51,26 @@ def test_a_missing_folder_is_explained(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["verify_claims.py", "--case", "no-such-case"])
     assert verify_claims.main() == 2
     assert "You have to make it" in capsys.readouterr().err
+
+
+# ---- what is checked ----
+
+@pytest.mark.parametrize("text", [
+    "The discount is 45% of the price.", "The discount is 45%.", "The discount is 45 %, not less.", "(45%)", "45.5%",
+    "The price rose by 45 pp.", "The rate is 45 bps.", "It covers 9,000,000 wafers.", "It is worth $90M.",
+])
+def test_a_wrong_number_of_a_checked_kind_fails(case, capsys, text):
+    assert case(text) == 1
+    assert "UNATTRIBUTED tokens=1" in capsys.readouterr().out
+
+
+def test_a_right_percentage_passes(case):
+    assert case("The discount is 5 % of the price, so 5%.") == 0
+
+
+@pytest.mark.parametrize("text", [
+    "It covers 90,000 wafers a month.", "It covers 400 MW.", "It runs until 2055.", "The discount is 45 percent.",
+    "The filing says: \"runs for nine years\".",
+])
+def test_what_the_script_says_it_does_not_check(case, text):
+    assert case(text) == 0

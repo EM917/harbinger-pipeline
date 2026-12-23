@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 """
-verify_claims.py - check that quotes and numbers in a write-up appear in its sources.
+verify_claims.py - look up claims and numbers of a write-up in its sources.
+
+It checks two things:
+  1. Every claim that you list in the registry, for example a quote.
+  2. These numbers in the write-up: amounts with a $ sign (the units it knows are billion,
+     million, thousand, B, M and K), percentages with a % sign, percentage points ("5 pp"),
+     basis points ("25 bps"), and numbers of a million or more that are written with commas.
+
+Other numbers are not checked, such as "90,000 wafers", "400 MW", "5 percent" or a year.
+A quote in the write-up is checked only if you list it as a claim.
 
 The write-up and its sources go into a folder that you make. This repository has
 no such folder. The smallest one that works:
@@ -17,9 +26,8 @@ no such folder. The smallest one that works:
             text: ["five years"]
             sources: ["inputs/sec_filings/*.htm"]
 
-Known limits: a number that is part of a longer one in the source is accepted
-($5 million passes when the source says $15 million), and some percentages in the
-write-up are skipped. Check the results by hand.
+Known limit: a number that is part of a longer one in the source is accepted
+($5 million passes when the source says $15 million). Check the results by hand.
 
 The registry can declare:
   - source_corpus globs (files swept for UNATTRIBUTED tokens)
@@ -99,7 +107,7 @@ TOKEN_PATTERNS = [
     # Currency with optional units
     re.compile(r"\$[\d,]+(?:\.\d+)?\s*(?:billion|million|thousand|B|M|K)?\b", re.I),
     # Percentages
-    re.compile(r"\b\d+(?:\.\d+)?\s*%\b"),
+    re.compile(r"\b\d+(?:\.\d+)?\s*%"),
     re.compile(r"\b\d+(?:-\d+)?\s*pp\b"),  # percentage points
     re.compile(r"\b\d+\s*bps\b", re.I),
     # Large bare numbers with commas (e.g. 3,262,299)
@@ -1162,7 +1170,7 @@ def main() -> int:
         pass
 
     parser = argparse.ArgumentParser(
-        description="Check that quotes and numbers in a write-up appear in its source files."
+        description="Look up claims and numbers of a write-up in its source files. The top of this file says what is checked."
     )
     parser.add_argument(
         "--case", required=True,
