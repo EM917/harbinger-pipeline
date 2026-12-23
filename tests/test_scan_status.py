@@ -180,6 +180,27 @@ def test_other_unreadable_filings_do_not_stop_the_scan(three_filings, scan, code
                          "USING (accession_number) ORDER BY accession_number") == [(1, 1), (1, 0), (1, 0)]
 
 
+def test_an_error_page_is_not_the_text_of_the_filing(three_filings, scan):
+    three_filings.documents = lambda url: (
+        Response(200, "<h1>SEC.gov is undergoing maintenance</h1>") if folder(SECOND) in url and url.endswith("body.htm")
+        else three_filings.normal_document(url))
+    code, db_path = scan("--week", WEEK)
+    assert code == 0
+    assert status(db_path) == "partial"
+    assert rows(db_path, "SELECT accession_number, fetch_status FROM raw_hits WHERE body_text IS NULL") == [(SECOND, "failed")]
+    three_filings.documents = three_filings.normal_document
+    scan("--week", WEEK, "--allow-rescan")
+    assert status(db_path) == "success"
+
+
+@pytest.mark.parametrize("header", ["ITEM 1.01.", "Item1.01", "Item</td><td>1.01", "Items 1.01 and 9.01", "Item No. 8.01",
+                                    "<b>I</b>tem&nbsp;&nbsp;1.01"])
+def test_a_document_with_any_item_number_is_the_filing(edgar, scan, header):
+    edgar.add_filing(FIRST, f"<table><tr><td>{header}</td></tr></table> The Company entered into a Supply Agreement.")
+    _, db_path = scan("--week", WEEK)
+    assert status(db_path) == "success"
+
+
 # ---- requests that would look like an empty week ----
 
 TODAY = datetime.now(run_weekly_scan.NY_TZ).date()

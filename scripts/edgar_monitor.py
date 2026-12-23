@@ -570,6 +570,10 @@ def filter_by_sic(hits: list[dict], sic_set: set[str]) -> tuple[list[dict], int]
 # (Toppan Merrill, ticker-date self-file) during plan-phase verification.
 _ITEM_HEADER_RE = re.compile(r"Item\s+(\d+\.\d+)\.?\s*", re.IGNORECASE)
 
+# Every 8-K has at least one item number. Looser than the header, because this only has to
+# tell a filing from an error page: "ITEM1.01", "Items: 1.01", "Item No. 1.01".
+_ANY_ITEM_RE = re.compile(r"item\D{0,9}\d\.\d\d", re.IGNORECASE)
+
 # Min content length to accept a candidate as the real Item section (not a
 # cross-reference). 50 chars chosen empirically: cross-refs like "see Item
 # 1.01" yield ~20-30 char sections; real Item content always exceeds this.
@@ -669,6 +673,24 @@ def fetch_document_body(
         return None, f"doc parse failed: {e}"
     if not text:
         return None, "the document has no text"
+    return text, None
+
+
+def fetch_main_document(
+    cik: str, accession: str, session: requests.Session, log: logging.Logger,
+) -> tuple[str | None, str | None]:
+    """Find and fetch the 8-K itself, return (text, error). A page without any item
+    number, such as a maintenance page, is not the filing and counts as unread."""
+    filename, error = fetch_filing_index(cik, accession, session, log)
+    time.sleep(SEC_RATE_LIMIT_SLEEP)
+    if filename is None:
+        return None, f"index: {error}"
+    text, error = fetch_document_body(cik, accession, filename, session, log)
+    time.sleep(SEC_RATE_LIMIT_SLEEP)
+    if text is None:
+        return None, f"doc: {error}"
+    if not _ANY_ITEM_RE.search(text):
+        return None, f"doc: {filename} has no item number, so it is not the filing"
     return text, None
 
 
@@ -774,23 +796,12 @@ def fetch_excerpts_for_hits(
         else:
             n_accessions += 1
             log.info(f"[excerpt] fetching {adsh} (cik={cik})")
-            filename, idx_err = fetch_filing_index(cik, adsh, session, log)
-            time.sleep(SEC_RATE_LIMIT_SLEEP)
-            if filename is None:
-                log.warning(f"[excerpt] {adsh}: index fetch failed ({idx_err})")
-                body_cache[adsh] = (None, f"index: {idx_err}")
-                clean_text, body_err = None, f"index: {idx_err}"
+            clean_text, body_err = body_cache[adsh] = fetch_main_document(cik, adsh, session, log)
+            if clean_text is None:
+                log.warning(f"[excerpt] {adsh}: body fetch failed ({body_err})")
                 n_fetch_failed += 1
             else:
-                log.info(f"[excerpt] {adsh}: primary doc = {filename}")
-                clean_text, body_err = fetch_document_body(cik, adsh, filename, session, log)
-                time.sleep(SEC_RATE_LIMIT_SLEEP)
-                body_cache[adsh] = (clean_text, body_err)
-                if clean_text is None:
-                    log.warning(f"[excerpt] {adsh}: body fetch failed ({body_err})")
-                    n_fetch_failed += 1
-                else:
-                    log.info(f"[excerpt] {adsh}: body OK ({len(clean_text)} chars)")
+                log.info(f"[excerpt] {adsh}: body OK ({len(clean_text)} chars)")
 
         # Per-item extraction
         if clean_text is None:

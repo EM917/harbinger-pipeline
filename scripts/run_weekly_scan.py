@@ -23,7 +23,8 @@ What the runner promises:
   Automated Tool", also after the retries), the run stops as failed and does not ask
   for the other filings.
 - Any other filing whose text could not be fetched is surfaced, not dropped, and
-  the week is marked partial.
+  the week is marked partial. The next run fetches it again. A page without any item
+  number ("Item 1.01") is not the filing, so it does not count as its text.
 - A hit without a ticker and CIK cannot go into raw_hits. It is kept with its
   full search result in meta_unparseable_hits, and the week is marked partial.
 - The tagger reads the filing itself, never the 300-character excerpt. The text is
@@ -104,8 +105,8 @@ from edgar_monitor import (  # noqa: E402
     _refuse,
     extract_item_section,
     fetch_document_body,
-    fetch_filing_index,
     fetch_item_hits,
+    fetch_main_document,
     filter_by_sic,
     load_config,
     parse_display_name,
@@ -757,15 +758,7 @@ def scan_and_store(
 
         # The tagger reads the full filing, never the search excerpt.
         log.info(f"[body] {ticker} {adsh}: fetching filing index + primary 8-K")
-        filename, idx_err = fetch_filing_index(cik, adsh, session, log)
-        time.sleep(SEC_RATE_LIMIT_SLEEP)
-        body: str | None = None
-        body_err: str | None = f"index: {idx_err}" if filename is None else None
-        if filename is not None:
-            body, doc_err = fetch_document_body(cik, adsh, filename, session, log)
-            time.sleep(SEC_RATE_LIMIT_SLEEP)
-            if body is None:
-                body_err = f"doc: {doc_err}"
+        body, body_err = fetch_main_document(cik, adsh, session, log)
         if body is None and has_decision:
             counters["fetch_failed"] += 1
             log.warning(f"[{ticker}] {adsh}: body fetch failed again ({body_err}) — still surfaced")
