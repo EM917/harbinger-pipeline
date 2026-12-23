@@ -50,7 +50,13 @@ _NAME_WORDS = (
     r"commerciali[sz]ation|marketing|purchase|release|option"
 )
 # Joined names stop here: "ABC Distribution, LLC Credit Agreement" is a loan to ABC Distribution.
-_COMPANY_SUFFIX = r"(?i:LLC|LLP|LP|PLC|Inc|Corp|Corporation|Ltd|Limited|Co|Company|Holdings?|GmbH|AG|SA|NV)(?![\w-])"
+# "Limited", "Company" and "Holdings" are ordinary words too, as in "Supply and Limited Warranty
+# Agreement", so they count only in front of a loan, a share sale and the like.
+_COMPANY_SUFFIX = (
+    r"(?i:LLC|LLP|LP|PLC|Inc|Incorporated|Corp|Corporation|Ltd|GmbH|AG|SA|NV|BV|SE|SRL|Pte|Pty"
+    r"|(?:Limited|Company|Co|Holdings?)(?=\s+(?:(?!agreement|and\s)[\w-]+\s+){0,3}"
+    r"(?:credit|loan|lease|merger|employment|(?:securities|stock|share|asset|note)\s+purchase)\s))(?![\w-])"
+)
 _QUOTE = "[\"\u201c\u201d]"
 
 

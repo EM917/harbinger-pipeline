@@ -37,9 +37,16 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 Wording is matched in any letter case, singular or plural, with spaces, dashes or
 nothing between the words. Characters that do not show on the page, such as zero-width
 spaces, are ignored. Joined names count for each part: "Manufacturing and Supply
-Agreement" gets `manufacturing` and `supply`. A joined name ends at a company suffix, so
-"ABC Distribution, LLC Credit Agreement" is only a credit agreement. "Example" is a
-filing in `data/funnel_log.db`.
+Agreement" gets `manufacturing` and `supply`. "Example" is a filing in
+`data/funnel_log.db`.
+
+A joined name ends at a company suffix, so "ABC Distribution, LLC Credit Agreement" is only
+a credit agreement. The suffixes are: LLC, LLP, LP, PLC, Inc, Incorporated, Corp,
+Corporation, Ltd, GmbH, AG, SA, NV, BV, SE, SRL, Pte, Pty. A suffix with full stops, such as
+"S.p.A.", ends the name too. "Limited", "Company", "Co", "Holding" and "Holdings" are ordinary
+words as well. They count as a suffix only in front of credit, loan, lease, merger, employment,
+or securities, stock, share, asset or note purchase, with up to three words between them but no
+"and". So "Supply and Limited Warranty Agreement" is a supply agreement.
 
 ### Commercial
 

@@ -13,6 +13,7 @@ from harbinger.rule_engine import COMMERCIAL_TAGS, NOISE_TAGS, find_tags, triage
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
+RULES = (ROOT / "RULES.md").read_text(encoding="utf-8")
 SUPPLY_DEAL = "Item 1.01 Entry into a Material Definitive Agreement. The Company entered into a Supply Agreement with a customer."
 
 
@@ -271,9 +272,46 @@ def test_a_company_name_is_not_part_of_an_agreement_name(company):
     assert ({t.tag for t in result.tags}, result.surfaced) == ({"debt"}, False)
 
 
-def test_a_joined_name_can_hold_a_word_that_starts_like_a_company_suffix():
-    text = "a License, Co-Development and Commercialization Agreement"
-    assert phrases(text)["license"] == "License, Co-Development and Commercialization Agreement"
+def test_every_company_suffix_in_rules_md_ends_a_name():
+    [listed] = re.findall(r"The suffixes are: (.+?)\.", RULES, re.DOTALL)
+    suffixes = re.split(r",\s+", listed)
+    assert len(suffixes) == 18
+    for suffix in [*suffixes, "S.p.A.", "Limited", "Company", "Co", "Holding", "Holdings"]:
+        text = f"The ABC Distribution, {suffix} Credit Agreement was amended."
+        assert set(phrases(text)) == {"debt"}, suffix
+
+
+@pytest.mark.parametrize("company, agreement, tag", [
+    ("ABC Supply and Company", "Credit Agreement", "debt"),
+    ("ABC Supply & Co", "Credit Agreement", "debt"),
+    ("ABC Services, Limited", "Loan and Security Agreement", "debt"),
+    ("ABC Supply and Distribution Company", "Senior Secured Credit Agreement", "debt"),
+    ("ABC Supply, Limited", "Stock Purchase Agreement", "merger_acquisition"),
+    ("ABC Services, Limited", "Merger Agreement", "merger_acquisition"),
+    ("ABC Services, Limited", "Employment Agreement", "employment"),
+    ("ABC Supply, Limited", "Lease Agreement", "lease"),
+])
+def test_an_ordinary_word_is_a_company_suffix_in_front_of_a_loan_and_the_like(company, agreement, tag):
+    result = triage(f"The {company} {agreement} was amended.")
+    assert ({t.tag for t in result.tags}, result.surfaced) == ({tag}, False)
+
+
+@pytest.mark.parametrize("name, tag", [
+    ("Supply and Limited Exclusivity Agreement", "supply"),
+    ("Supply & Limited Exclusivity Agreement", "supply"),
+    ("Supply, Limited Warranty and Support Agreement", "supply"),
+    ("Supply and Limited Warranty and Loan Agreement", "supply"),
+    ("Services and Limited Access Agreement", "customer_services"),
+    ("Collaboration, Option and Company Support Agreement", "collaboration"),
+    ("License, Co-Development and Commercialization Agreement", "license"),
+    ("Supply and Co Marketing Agreement", "supply"),
+    ("Supply and LP-Gas Storage Agreement", "supply"),
+])
+def test_an_agreement_name_can_hold_a_word_that_looks_like_a_company_suffix(name, tag):
+    result = triage(f"On October 6, 2026, the Company entered into a {name} with Example Motors for battery cells. The "
+                    "Company's Credit Agreement was not affected.")
+    assert result.surfaced
+    assert {t.tag: t.phrase for t in result.tags}[tag] == name
 
 
 @pytest.mark.parametrize("text, phrase", [
@@ -315,7 +353,6 @@ def test_a_long_run_of_the_same_words_takes_no_longer_than_other_text(start, rep
 
 # ---- RULES.md ----
 
-RULES = (ROOT / "RULES.md").read_text(encoding="utf-8")
 LISTED = [(tag, wording) for tag, wordings in re.findall(r"^\| `(\w+)` \| (.+?) \| [A-Z]+ `", RULES, re.MULTILINE)
           for wording in wordings.split(", ")]
 
