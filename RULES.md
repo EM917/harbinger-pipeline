@@ -294,7 +294,8 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   quotes ("License (Non-Exclusive) Agreement"), a word with a full stop other than U.S., U.K.
   and E.U. ("License and Version 2.0 Support Agreement"), a dash with spaces around it
   ("License – Technology Transfer Agreement"), more than seven more words, a name without a
-  joining word ("Supply Framework Agreement"), and in small letters a loan or similar with a
+  joining word ("Supply Framework Agreement"), a name that ends in a look-alike ("Joint Venture
+  and Limited Partnership Agreement"), and in small letters a loan or similar with a
   word in front of it. "A supply and equipment lease agreement" is held back as a lease, also
   without other noise wording.
 - **Running text can look like a joined name.** A loan filing that says "cash management
@@ -307,7 +308,8 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
 - **A company name can look like a contract.** "Example Supply and Logistics Loan
   Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc.
 - **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
-  sells shares for the company is tagged `distribution`.
+  sells shares for the company is tagged `distribution`. An "Agreement of Limited Partnership
+  (the "Partnership Agreement")" is tagged `collaboration`.
 - **The filer can be the landlord or the lessor.** "An Equipment Lease Agreement" is tagged
   `lease` and held back, also if the company rents out its trucks to a customer. Only filings
   about data centers are treated in another way.

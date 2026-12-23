@@ -686,6 +686,13 @@ def test_other_numbers_do_split_a_name(gap):
     assert phrases(f"a Supply{gap}Agreement") == {}
 
 
+def test_known_limits_that_the_documents_name():
+    loan = "The Credit Agreement was amended. The Company signed "
+    for name in ("a Development and Commercialization Agreement", "a Joint Venture and Limited Partnership Agreement"):
+        assert triage(f"{loan}{name} with Example Pharma.").reason == "noise_only"
+    assert "collaboration" in phrases(f'{loan}an Agreement of Limited Partnership (the "Partnership Agreement").')
+
+
 @pytest.mark.parametrize("path", sorted(FIXTURES.rglob("*.txt")), ids=lambda p: p.stem)
 def test_hidden_characters_change_no_tag(path):
     plain = path.read_text(encoding="utf-8").replace("\u200b", "")

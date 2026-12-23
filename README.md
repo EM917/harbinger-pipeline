@@ -15,8 +15,8 @@ this tool set 165 of those labels, and a person set the other 16.)
 Harbinger reads those filings and shows you the ones about **supply, licensing,
 distribution, partnership, customer and manufacturing contracts**. For each one it
 gives the exact words that made it stand out and a link to the filing, so you can
-check it yourself. It also shows the filings that it cannot place, because one of them can
-be such a contract too.
+check it yourself. It also shows the filings in which it finds no agreement name that it
+knows, because one of them can be such a contract too.
 
 What you can do with the result:
 
@@ -206,9 +206,9 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 3. Tag every agreement type found, with fixed word patterns. No AI model is involved,
    so the same text always gives the same answer. The cover page lists the company's
    securities, so a loan or share sale counts only behind the first item heading.
-4. Surface the filing if it has a commercial tag, or no known tag at all. Hold it back
-   if it has nothing but loans, share sales, mergers, leases, employment contracts and
-   similar.
+4. Surface the filing if it has a commercial tag, or no tag at all. Hold it back if the only
+   names that the rules know in it are those of loans, share sales, mergers, leases,
+   employment contracts and similar.
 
 [RULES.md](RULES.md) lists the wording for each tag, look-alike names and known limits.
 
@@ -314,6 +314,9 @@ kept as it was, and new scans are not written to it.
   sheet for doing so and a script that scores the tags against the confirmed rows.
 - Known weak spot: a mention counts the same as a signature. A loan filing that names
   an old licence agreement is surfaced too.
+- Known weak spot: a contract under a name that the rules do not know is held back if the
+  filing also mentions a loan, a share sale or similar. "Development and Commercialization
+  Agreement" is such a name. `harbinger recent --all` shows these filings too.
 
 ## Files
 
