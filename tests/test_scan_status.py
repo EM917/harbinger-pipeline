@@ -7,6 +7,7 @@ import sqlite3
 import pytest
 
 import run_weekly_scan
+from conftest import Response
 from harbinger.cli import main as harbinger
 
 WEEK = "2026-W40"  # Monday 2026-09-28 to Sunday 2026-10-04
@@ -95,3 +96,43 @@ def test_an_unexpected_error_is_stored_and_no_filing_is_stored_by_half(three_fil
     [(error, raw_count)] = rows(db_path, "SELECT error, raw_count FROM scan_runs")
     assert "Error: " in error and raw_count is None
     assert rows(db_path, "SELECT COUNT(*) FROM raw_hits") == [(0,)]
+
+
+# ---- SEC refuses ----
+
+@pytest.mark.parametrize("code", [403, 429])
+def test_the_scan_stops_when_sec_refuses(three_filings, scan, code):
+    three_filings.documents = lambda url: (
+        three_filings.normal_document(url) if folder(FIRST) in url else Response(code))
+    exit_code, db_path = scan("--week", WEEK)
+    assert exit_code == 1
+    assert status(db_path) == "failed"
+    assert f"HTTP {code}" in rows(db_path, "SELECT error FROM scan_runs")[0][0]
+    assert rows(db_path, "SELECT accession_number, body_text IS NOT NULL FROM raw_hits") == [(FIRST, 1)]
+    assert not any(folder(THIRD) in url for url in three_filings.document_urls)
+
+
+def test_a_refusal_at_a_press_release_does_not_lose_the_press_release(edgar, scan):
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
+    index = Response(body="".join(f"<tr><td>1</td><td>x</td><td>{name}</td><td>{kind}</td><td>9</td></tr>"
+                                  for name, kind in (("body.htm", "8-K"), ("press.htm", "EX-99.1"))).join(
+                                      ["<table>", "</table>"]))
+    normal = lambda url: index if url.endswith("-index.htm") else edgar.normal_document(url)  # noqa: E731
+    edgar.documents = lambda url: Response(403) if url.endswith("press.htm") else normal(url)
+    code, db_path = scan("--week", WEEK)
+    assert code == 1
+    assert rows(db_path, "SELECT COUNT(*) FROM raw_hits") == [(0,)]
+    edgar.documents = normal
+    assert scan("--week", WEEK)[0] == 0
+    assert rows(db_path, "SELECT exhibit_99_text FROM raw_hits")[0][0].startswith("[EX-99.1 press.htm]")
+
+
+@pytest.mark.parametrize("code", [404, 500])
+def test_other_unreadable_filings_do_not_stop_the_scan(three_filings, scan, code):
+    three_filings.documents = lambda url: (
+        Response(code) if folder(FIRST) in url else three_filings.normal_document(url))
+    exit_code, db_path = scan("--week", WEEK)
+    assert exit_code == 0
+    assert status(db_path) == "partial"
+    assert rows(db_path, "SELECT is_candidate, body_text IS NULL FROM raw_hits JOIN triage_decisions "
+                         "USING (accession_number) ORDER BY accession_number") == [(1, 1), (1, 0), (1, 0)]

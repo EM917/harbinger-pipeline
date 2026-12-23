@@ -18,7 +18,9 @@ What the runner promises:
   it skips the filings already stored.
 - The number of different hits is compared with the total that EDGAR reports. If
   hits are still missing after three passes over all pages, the run has failed.
-- A filing whose text could not be fetched is surfaced, not dropped, and
+- If SEC refuses a request (HTTP 403 or 429, also after the retries), the run stops
+  as failed and does not ask for the other filings.
+- Any other filing whose text could not be fetched is surfaced, not dropped, and
   the week is marked partial.
 - A hit without a ticker and CIK cannot go into raw_hits. It is kept with its
   full search result in meta_unparseable_hits, and the week is marked partial.
@@ -633,8 +635,8 @@ def scan_and_store(
 ) -> dict:
     """Search, then read, tag and store each filing. Returns the figures of this run.
 
-    Raises EdgarSearchError if the search did not finish. Every filing is committed on
-    its own, so after an interruption the next run skips the ones already stored.
+    Raises EdgarSearchError if the search did not finish or SEC refuses to give the
+    filings. The ones stored before that stay, and the next run skips them.
     """
     cache_path = Path(args.cache_path).resolve()
     cap_cache = _load_cache(cache_path) if args.max_market_cap_mm is not None else {}
@@ -764,6 +766,8 @@ def scan_and_store(
             log.info(f"[ex99] {ticker} {adsh}: locating EX-99 exhibits via filing-index Type column")
             try:
                 exhibit_99_text, ex_note = fetch_exhibit_99_text(cik, adsh, session, log)
+            except EdgarSearchError:  # SEC refuses: stop now, the next run reads this filing again
+                raise
             except Exception as e:  # defensive: an exhibit bug must never kill the scan loop
                 exhibit_99_text, ex_note = None, f"EX-99 fetch raised {type(e).__name__}: {e}"
             if exhibit_99_text is not None:

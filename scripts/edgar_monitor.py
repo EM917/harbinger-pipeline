@@ -286,6 +286,10 @@ def _http_get_with_retries(
 
     Returns Response on success (200), None on permanent failure (logged).
     Caller parses body (JSON or HTML) and handles content-type validation.
+
+    Raises EdgarSearchError if SEC still refuses (403 or 429) after the last attempt.
+    That is about the client and not about this one page, so the caller has to stop
+    and not ask for the next page.
     """
     headers = {
         "User-Agent": edgar_user_agent(),
@@ -315,6 +319,8 @@ def _http_get_with_retries(
             log.warning(f"  HTTP {r.status_code} (attempt {attempt}/{max_attempts}); waiting {wait}s")
             if attempt == max_attempts:
                 log.error(f"  HTTP {r.status_code}; giving up after {max_attempts} attempt(s)")
+                if r.status_code in (429, 403):
+                    raise EdgarSearchError(f"SEC refused the request (HTTP {r.status_code}): {url}")
                 return None
             time.sleep(wait)
             backoff *= 2
@@ -360,8 +366,11 @@ def _http_get_json_with_retries(
     """
     backoff = 1
     for attempt in range(1, max_attempts + 1):
-        r = _http_get_with_retries(session, url, params, log, max_attempts=1)
-        problem = "the request failed"
+        try:
+            r = _http_get_with_retries(session, url, params, log, max_attempts=1)
+            problem = "the request failed"
+        except EdgarSearchError as e:
+            r, problem = None, str(e)
         if r is not None:
             try:
                 data = r.json()
@@ -1041,12 +1050,16 @@ def main() -> int:
     excerpt_map: dict[str, dict[str, str]] = {}
     if params["with_excerpts"]:
         main_log.info("---- Body excerpt phase ----")
-        excerpt_map = fetch_excerpts_for_hits(
-            per_item_matched=per_item_matched,
-            session=session,
-            log=main_log,
-            max_chars=params["excerpt_max_chars"],
-        )
+        try:
+            excerpt_map = fetch_excerpts_for_hits(
+                per_item_matched=per_item_matched,
+                session=session,
+                log=main_log,
+                max_chars=params["excerpt_max_chars"],
+            )
+        except EdgarSearchError as e:
+            main_log.error(f"{e}. No digest written.")
+            return 1
     else:
         main_log.info("Excerpt phase SKIPPED (--no-excerpts / config default disabled)")
 

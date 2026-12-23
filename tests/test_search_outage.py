@@ -115,6 +115,7 @@ def test_an_outage_is_recorded_as_failed(edgar, scan, capsys, outage):
     (fewer_hits_than_reported, "reported 150 hits but gave only 60"),
     (second_page_repeats_the_first, "reported 200 hits but gave only 100"),
     (hit_without_an_accession, "a hit has no accession number"),
+    (lambda params: Response(403), "SEC refused the request (HTTP 403)"),
 ])
 def test_the_reason_is_stored_with_the_run(edgar, scan, outage, message):
     edgar.search = outage
@@ -186,14 +187,36 @@ def test_a_later_run_for_other_days_does_not_hide_the_failure(edgar, scan):
     assert week_row(db_path)[0] == "success"
 
 
-def test_the_digest_command_writes_nothing_after_an_outage(edgar, monkeypatch, tmp_path):
-    edgar.search = unavailable
+@pytest.fixture
+def digest(monkeypatch, tmp_path):
+    """Run edgar_monitor.py. Returns (exit code, path of the digest)."""
     monkeypatch.setattr(edgar_monitor, "REPO_ROOT", tmp_path)
     config = Path(__file__).resolve().parent.parent / "config" / "sic_filters.yaml"
-    digest = tmp_path / "digest.md"
-    monkeypatch.setattr(sys, "argv", ["edgar_monitor.py", "--config", str(config), "--execute", "--output", str(digest)])
-    assert edgar_monitor.main() == 1
-    assert not digest.exists()
+    path = tmp_path / "digest.md"
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["edgar_monitor.py", "--config", str(config), "--execute", "--output",
+                                          str(path), "--start-date", "2026-09-28", "--end-date", "2026-10-02", *args])
+        return edgar_monitor.main(), path
+
+    return run
+
+
+def test_the_digest_command_writes_nothing_after_an_outage(edgar, digest):
+    edgar.search = unavailable
+    code, path = digest()
+    assert code == 1
+    assert not path.exists()
+
+
+def test_the_digest_command_stops_when_sec_refuses(edgar, digest):
+    edgar.add_filing(FILING, BODY)
+    edgar.add_filing("0000000001-26-000002", BODY)
+    edgar.documents = lambda url: Response(403)
+    code, path = digest("--items", "1.01")
+    assert code == 1
+    assert not path.exists()
+    assert len(set(edgar.document_urls)) == 1
 
 
 @pytest.mark.parametrize("status", [500, 502, 503])

@@ -219,9 +219,10 @@ harbinger export data/scans.db
 ```
 
 Scan a week after it has ended. A scan is stored as `failed` when it starts, and the
-status changes when it gets to the end. So a failed search, Ctrl-C or a power cut never
-looks like a week without deals, and you can run the same command again. A week with a
-filing that could not be fetched, or a result without a ticker, is marked `partial`.
+status changes when it gets to the end. So a failed search, a refusal by SEC, Ctrl-C or
+a power cut never looks like a week without deals, and you can run the same command
+again. A week with a filing that could not be fetched, or a result without a ticker, is
+marked `partial`.
 There is no company-size filter unless you ask for one with `--max-market-cap-mm`.
 
 `data/funnel_log.db` is the record of the earlier scans: 260 filings from twelve weeks
