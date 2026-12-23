@@ -100,7 +100,9 @@ _SHARES_OR_COMPANY = "|".join((
     r"investors?\b(?! (?:relations|are|should))", "registration rights", "rights agent",
     r"(?-i:(?:Capital|Fund|Investments?),? (?:LLC|L\.?P|Ltd))",  # an investment firm on the other side
     r"(?:certain|all)\s+(?:of\s+(?:the|its)\s+)?(?:[\w-]+\s+){0,3}assets",
-    r"(?:acquire|buy|purchase|sell|sale of)\s+(?:the|its)\s+(?:[\w-]+\s+){0,3}business\b",
+    # "To sell its training business", but not "to purchase the gas for its business".
+    r"(?:acquire|buy|purchase|sell|sale of)\s+(?:the|its)\s+"
+    r"(?:(?!(?:for|from|in|of|through|to|with)\s)[\w-]+\s+){0,3}(?:business|subsidiar(?:y|ies))\b",
     "(?:real|gas) propert", "acres",
 ))
 

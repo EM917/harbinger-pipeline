@@ -102,7 +102,9 @@ The list:
 - investors (but not "Investor Relations" or "investors should"), registration rights,
   rights agent
 - an investment firm, such as "Example Capital, LLC" or "Example Fund, L.P."
-- "certain" or "all" of the assets; to acquire, buy, purchase or sell the business
+- "certain" or "all" of the assets
+- to acquire, buy, purchase or sell the (or its) business or subsidiary, or the sale of it.
+  "To purchase the gas for its business" does not count
 - real property, oil and gas properties, acres
 
 The word can also stand in front of the name, as in "Securities Exchange Agreement":
@@ -110,7 +112,9 @@ share, stock, equity, securities, asset, note, debt or warrant.
 
 Without a sign the name gets no tag. If the filing has no other tag, it is surfaced as
 `no_tag`. That is right for "a Railcar Purchase and Sale Agreement". It also happens to a
-share sale whose text does not say so nearby.
+share sale or a company purchase if the sign stands in front of the name ("sold 5,000 shares
+under a Subscription Agreement"), or if the text uses other words ("an Acquisition Agreement
+to acquire 100% of Target GmbH").
 
 ### Wordings that were not seen in a filing
 

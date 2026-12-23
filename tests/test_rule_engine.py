@@ -266,6 +266,10 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Marketing Rights Agreement under which Example Pharma will sell the Company’s product in Japan", "license"),
     ("a Gas Purchase and Sale Agreement under which Example Utility will buy gas from the Company for ten years", None),
     ("a Railcar Purchase and Sale Agreement for 5,000 railcars that the Company will build for Example Rail", None),
+    ("a Gas Purchase and Sale Agreement under which Example Utility will purchase the gas for its business", None),
+    ("a Purchase and Sale Agreement under which it will sell the pumps to its business customers", None),
+    ("a Railcar Purchase and Sale Agreement under which it will sell the railcars through its subsidiary", None),
+    ("a Railcar Purchase and Sale Agreement with a subsidiary of Example Rail", None),
     ("a Data Acquisition Agreement with Example Labs. Investor Relations will answer questions", None),
     ("a Technology Exchange Agreement with Example Foundry. It contains Representations and Warranties", None),
     ("a Technology Exchange Agreement, under which each side shares its process data", None),
@@ -299,6 +303,8 @@ def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
     ("an At-The-Market Sales Agreement with a bank", "equity_financing"),
     ("a Sale and Purchase Agreement for all of the equity interests in Target GmbH", "merger_acquisition"),
     ("a Purchase and Sale Agreement, under which it will sell its Example Training business", "merger_acquisition"),
+    ("a Purchase and Sale Agreement to sell its wholly-owned subsidiary Example GmbH", "merger_acquisition"),
+    ("a Purchase and Sale Agreement for the sale of its two German subsidiaries", "merger_acquisition"),
     ("a Purchase and Sale Agreement for substantially all of the assets of Target", "merger_acquisition"),
     ("a Purchase and Sale Agreement for a plant on 40 acres", "merger_acquisition"),
     ("an Equity Purchase Agreement, under which it will buy Target LLC", "merger_acquisition"),
@@ -316,6 +322,15 @@ def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
 def test_the_same_name_is_noise_with_a_sign_of_a_share_sale_or_company_purchase(contract, tag):
     result = triage(f"Item 1.01 Entry into a Material Definitive Agreement. The Company entered into {contract}.")
     assert (result.surfaced, {t.tag for t in result.tags}) == (False, {tag})
+
+
+@pytest.mark.parametrize("deal", [
+    "sold 5,000 shares under a Subscription Agreement",
+    "entered into an Acquisition Agreement to acquire 100% of Target GmbH",
+])
+def test_without_a_sign_behind_the_name_a_share_sale_or_company_purchase_is_surfaced(deal):
+    result = triage(f"On October 6, 2026, the Company {deal}.")
+    assert (result.surfaced, result.reason) == (True, "no_tag")
 
 
 @pytest.mark.parametrize("sign", [
