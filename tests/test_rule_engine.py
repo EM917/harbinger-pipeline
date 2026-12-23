@@ -417,6 +417,7 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Lease Agreement (the “Lease Agreement”) with Example Cloud for its data center in Ohio. The Lease Agreement "
      + "runs for 15 years. " * 40 + "A copy of the Lease Agreement will be filed", None),
     ("a Lease Agreement with Example Cloud for its data centre in Leeds", None),
+    ("a Lease Agreement with Example Cloud. " + "It runs for 15 years. " * 100 + "The data center is in Ohio", None),
     ("a lease of 250 MW in its data center to Example Cloud. The Lease Agreement runs for 15 years", None),
     ("a Media Rights Agreement with Example Streaming, which will show the Company’s events for ten years", "license"),
     ("a Naming Rights Agreement with Example Bank", "license"),
@@ -548,7 +549,7 @@ The Nasdaq Stock Market
 @pytest.mark.parametrize("security", [
     "8.50% Senior Notes due 2028", "Convertible Notes", "Debentures", "Senior Secured Notes", "Pre-Funded Warrants",
 ])
-@pytest.mark.parametrize("heading", ["Item 1.01", "ITEM 1.01.", "Items 1.01 and 9.01", "Item\n1.01", "Item\u00a01.01", "\u2610Item 1.01", "oItem 1.01", "Item 7.01"])
+@pytest.mark.parametrize("heading", ["Item 1.01", "ITEM 1.01.", "Items 1.01 and 9.01", "Item\n1.01", "Item1.01", "Item\u00a01.01", "\u2610Item 1.01", "oItem 1.01", "Item 7.01"])
 def test_a_security_on_the_cover_page_is_not_noise(security, heading):
     text = COVER.format(security) + heading + " The Company will build a plant for Example Digital."
     assert (triage(text).surfaced, triage(text).reason) == (True, "no_tag")
@@ -695,6 +696,7 @@ def test_a_noise_name_that_is_glued_to_the_next_word_counts(text, phrase):
 
 @pytest.mark.parametrize("start, repeated", [
     ("Supply", " "), ("Supply", ","), ("Supply, ", "and "), ("Supply, ", "Limited "), ("signed", " "), (".", " "), ("Supply, ", "Aa Bb "), ("Supply, ", "A&"), ("", "supply, aa bb cc dd ee ff gg hh "), ("supply, ", "a"), ("", "supply, and loan "),
+    ("", "supply/"), ("", "supply, loan "),
     ("", "Equity Distribution Agreement (the “Distribution Agreement” "), ("the", " "), ("", "“"),
     ("Supply", "\n"), ("Supply", "\n2"), ("Supply", "\n2 "), ("Supply", "\n- 2 - "), ("Supply", " \n- "), ("", "a\n"), ("", "a\n2"),
     ("", "exchange agreement "), ("purchase and sale agreement all", "-"), ("purchase and sale agreement all ", "a"),
