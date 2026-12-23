@@ -95,6 +95,17 @@ def test_a_filing_held_back_by_the_limit_is_decided_again(edgar, scan, monkeypat
         (SUPPLY_AND_LOAN, "supply"), (LOAN, "debt")]
 
 
+def test_a_persons_decision_on_a_filing_held_back_by_the_limit_stays(edgar, scan, monkeypatch):
+    edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.")
+    monkeypatch.setattr(run_weekly_scan, "get_market_cap_mm", lambda *args, **kwargs: 6_000.0)
+    _, db_path = scan("--week", WEEK, "--max-market-cap-mm", "5000")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE triage_decisions SET is_candidate = 0, manual_override = 1, triage_method = 'manual'")
+    before = rows(db_path, "SELECT * FROM raw_hits JOIN triage_decisions USING (accession_number)")
+    scan("--week", WEEK, "--allow-rescan")
+    assert rows(db_path, "SELECT * FROM raw_hits JOIN triage_decisions USING (accession_number)") == before
+
+
 @pytest.mark.parametrize("held_back", [True, False])
 @pytest.mark.parametrize("names", [["Test Filer Inc.  (CIK 0000000001)"], []])
 def test_a_stored_filing_is_decided_again_when_edgar_no_longer_gives_a_ticker(edgar, scan, monkeypatch, held_back, names):
