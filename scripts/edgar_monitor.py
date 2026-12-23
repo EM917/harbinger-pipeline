@@ -28,7 +28,8 @@ caching bug:
   Slight false-positive risk (8-K body text mentioning "Item N.NN" when
   referring to prior filings); mitigated by client-side post-filter
   requiring the requested item to be present in `_source.items` (which
-  is the filing's authoritative item list).
+  is the filing's authoritative item list). A hit without that list is
+  kept, because its items are unknown.
 
 Timezone: all date math in US/Eastern (EDGAR's timezone). If
 script runs at 23:00 PT, "today" is the next ET date.
