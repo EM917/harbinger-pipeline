@@ -6,7 +6,7 @@ eval_tags.py - build a label sheet for the tags, and score the tags against it.
     python scripts/eval_tags.py score   # precision and recall, confirmed rows only
 
 The sheet (data/eval/item_101_labels.csv) has one row per filing. The suggested
-tags come from rule_engine.py itself, so they say nothing about accuracy until a
+tags come from the rules themselves, so they say nothing about accuracy until a
 person has read the filing and filled in confirmed_tags and confirmed_by.
 data/eval/README.md explains how to fill them in.
 
@@ -27,8 +27,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from edgar_monitor import build_filing_url, extract_item_section  # noqa: E402
-from rule_engine import COMMERCIAL_TAGS, NOISE_TAGS, TRIAGE_METHOD, find_tags, triage  # noqa: E402
+from harbinger.rule_engine import COMMERCIAL_TAGS, NOISE_TAGS, TRIAGE_METHOD, find_tags, triage  # noqa: E402
+from harbinger.sec import filing_url  # noqa: E402
+
+from edgar_monitor import extract_item_section  # noqa: E402
 
 DEFAULT_LABELS = REPO_ROOT / "data" / "eval" / "item_101_labels.csv"
 DEFAULT_DB = REPO_ROOT / "data" / "funnel_log.db"
@@ -109,7 +111,7 @@ def build(db_path: Path, labels_path: Path) -> int:
             "ticker": f["ticker"],
             "company": f["company_name"],
             "filed_date": f["filed_date"],
-            "url": build_filing_url(f["cik"], accession),
+            "url": filing_url(f["cik"], accession),
             "text_source": f["text_source"],
             "suggested_tags": "; ".join(t.tag for t in find_tags(f["text"])) or NO_TAGS,
             "suggested_by": f"machine ({TRIAGE_METHOD})",

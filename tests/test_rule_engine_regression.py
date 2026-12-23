@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from rule_engine import triage
+from harbinger.rule_engine import triage
 
 ROOT = Path(__file__).resolve().parent.parent
 BODIES = ROOT / "tests" / "fixtures" / "week1_bodies"

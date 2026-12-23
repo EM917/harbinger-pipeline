@@ -1,6 +1,5 @@
-#!/usr/bin/env python3
 """
-rule_engine.py - tag the agreement types named in an 8-K and decide whether to surface it.
+Tag the agreement types named in an 8-K and decide whether to surface it.
 
     triage(body_text) -> TriageResult
 
@@ -15,17 +14,12 @@ type the rules do not know goes to a person instead of disappearing.
 
 Fixed patterns only. No model, no network, no clock: the same text always gives
 the same answer. RULES.md explains the wording, the evidence and the known limits.
-
-CLI:
-    python scripts/rule_engine.py --body-file filing.txt
 """
 
 from __future__ import annotations
 
-import argparse
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
 TRIAGE_METHOD = "agreement_tags_v2"
 
@@ -220,18 +214,3 @@ def triage(
     if market_cap_mm is not None and market_cap_mm >= max_market_cap_mm:
         return TriageResult(False, OVER_MARKET_CAP, tags, cap_resolved=True)
     return TriageResult(True, reason, tags, cap_resolved=market_cap_mm is not None)
-
-
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Tag the agreement types in the text of an 8-K.")
-    ap.add_argument("--body-file", required=True, help="Plain-text file with the body of an 8-K.")
-    args = ap.parse_args()
-    result = triage(Path(args.body_file).read_text(encoding="utf-8"))
-    print(f"surfaced: {'yes' if result.surfaced else 'no'} ({result.reason})")
-    for t in result.tags:
-        print(f"  {t.group:<10} {t.tag:<18} {t.phrase!r} at {t.start}-{t.end}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

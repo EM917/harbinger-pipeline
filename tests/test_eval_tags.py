@@ -8,8 +8,8 @@ import sqlite3
 import pytest
 
 import eval_tags
+from harbinger.rule_engine import find_tags
 from init_funnel_log import create_database
-from rule_engine import find_tags
 
 BODIES = {
     "0000000001-26-000001": "The Company entered into a Supply Agreement and a License Agreement.",

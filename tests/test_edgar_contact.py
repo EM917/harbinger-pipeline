@@ -27,7 +27,11 @@ class NoNetwork:
         raise AssertionError("a request was sent without a contact")
 
 
-@pytest.mark.parametrize("value", [None, "", "   ", "Your Name you@example.com"])
+@pytest.mark.parametrize("value", [
+    None, "", "   ", "Your Name you@example.com",
+    "Your Name you@your-domain",  # copied from the README
+    "${EDGAR_USER_AGENT}",        # what an MCP client passes on when the variable is not set
+])
 @pytest.mark.parametrize("module, argv", COMMANDS, ids=["edgar_monitor", "run_weekly_scan"])
 def test_execute_stops_without_a_contact(module, argv, value, monkeypatch, tmp_path, capsys):
     if value is None:

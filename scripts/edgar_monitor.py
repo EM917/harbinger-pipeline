@@ -74,7 +74,6 @@ from __future__ import annotations
 import argparse
 import html
 import logging
-import os
 import re
 import sys
 import time
@@ -87,6 +86,8 @@ import requests
 import yaml
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
+from harbinger.sec import EdgarSearchError, MissingContactError, edgar_user_agent, filing_url
+
 # Modern 8-K filings embed inline XBRL (iXBRL); bs4 emits XMLParsedAsHTMLWarning
 # when parsing them with the lxml HTML parser, which is what we want for text
 # extraction. Suppress the noise.
@@ -97,9 +98,6 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 # ---------------------------------------------------------------------------
 
 EDGAR_FTS_URL = "https://efts.sec.gov/LATEST/search-index"
-
-# SEC asks automated clients to put a name and a contact in the User-Agent.
-USER_AGENT_ENV = "EDGAR_USER_AGENT"
 
 # Politeness sleep between paginated calls (SEC publishes 10 req/sec ceiling).
 SEC_RATE_LIMIT_SLEEP = 0.15
@@ -273,50 +271,8 @@ def parse_display_name(s: str) -> tuple[str | None, str, str | None]:
 
 
 # ---------------------------------------------------------------------------
-# Filing URL construction (per spec section "EDGAR filing URL")
-# ---------------------------------------------------------------------------
-
-def build_filing_url(cik: str, accession_with_dashes: str) -> str:
-    """Construct the canonical filing index URL.
-
-    Args:
-      cik: CIK in any form (zero-padded or not); converted to integer for URL.
-      accession_with_dashes: e.g., '0001045810-26-000123'
-
-    Returns:
-      https://www.sec.gov/Archives/edgar/data/{cik_int}/{accession_no_dashes}/{accession_with_dashes}-index.htm
-    """
-    cik_int = str(int(cik))  # strip leading zeros
-    accession_no_dashes = accession_with_dashes.replace("-", "")
-    return (
-        f"https://www.sec.gov/Archives/edgar/data/{cik_int}/"
-        f"{accession_no_dashes}/{accession_with_dashes}-index.htm"
-    )
-
-
-# ---------------------------------------------------------------------------
 # HTTP with retries (handles 429/403/5xx + transient {message: ...} responses)
 # ---------------------------------------------------------------------------
-
-class MissingContactError(RuntimeError):
-    """No usable SEC contact in the environment, so no request may be sent."""
-
-
-class EdgarSearchError(RuntimeError):
-    """An EDGAR search did not finish, so its result list is unknown, not empty."""
-
-
-def edgar_user_agent() -> str:
-    """The User-Agent for SEC requests, taken from EDGAR_USER_AGENT."""
-    value = os.environ.get(USER_AGENT_ENV, "").strip()
-    if not value or "example.com" in value.lower():
-        raise MissingContactError(
-            f"{USER_AGENT_ENV} is not set to a real contact. SEC asks automated clients to say "
-            f"who they are. Set it to your own name and email, then run this again:\n"
-            f'  export {USER_AGENT_ENV}="Your Name you@your-domain"'
-        )
-    return value
-
 
 def _http_get_with_retries(
     session: requests.Session,
@@ -905,7 +861,7 @@ def render_digest(
 
             ticker, company, _ = parse_display_name(display_name)
             ticker_display = ticker if ticker else "[no ticker]"
-            url = build_filing_url(cik, adsh) if cik and adsh else "(URL unavailable)"
+            url = filing_url(cik, adsh) if cik and adsh else "(URL unavailable)"
             items_str = ", ".join(all_items) if all_items else "(none)"
 
             lines.append(f"### {ticker_display} ({company}, SIC {sic}) - {file_date}")

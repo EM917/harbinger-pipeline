@@ -7,8 +7,7 @@ from pathlib import Path
 
 import pytest
 
-import rule_engine
-from rule_engine import COMMERCIAL_TAGS, NOISE_TAGS, find_tags, triage
+from harbinger.rule_engine import COMMERCIAL_TAGS, NOISE_TAGS, find_tags, triage
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -147,12 +146,3 @@ def test_lookalikes(text, tags):
 def test_rules_md_names_every_tag():
     rules = (ROOT / "RULES.md").read_text(encoding="utf-8")
     assert [t for t in (*COMMERCIAL_TAGS, *NOISE_TAGS) if f"`{t}`" not in rules] == []
-
-
-def test_command_line(monkeypatch, capsys):
-    path = FIXTURES / "synthetic" / "three_agreements_in_one_filing.txt"
-    monkeypatch.setattr("sys.argv", ["rule_engine.py", "--body-file", str(path)])
-    assert rule_engine.main() == 0
-    out = capsys.readouterr().out
-    assert out.startswith("surfaced: yes (commercial_tag)")
-    assert "'Supply Agreement' at " in out
