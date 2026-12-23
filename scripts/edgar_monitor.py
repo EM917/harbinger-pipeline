@@ -69,12 +69,10 @@ Dependencies: requests, pyyaml. On Windows: tzdata (for zoneinfo).
 from __future__ import annotations
 
 import argparse
-import html
 import logging
 import re
 import sys
 import time
-import warnings
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NoReturn
@@ -82,14 +80,10 @@ from zoneinfo import ZoneInfo
 
 import requests
 import yaml
-from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+from bs4 import BeautifulSoup
 
+from harbinger.filing_text import decode, html_text
 from harbinger.sec import EdgarSearchError, MissingContactError, edgar_user_agent, filing_url, item_codes
-
-# Modern 8-K filings embed inline XBRL (iXBRL); bs4 emits XMLParsedAsHTMLWarning
-# when parsing them with the lxml HTML parser, which is what we want for text
-# extraction. Suppress the noise.
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -577,15 +571,6 @@ _ITEM_HEADER_RE = re.compile(r"Item\s+(\d+\.\d+)\.?\s*", re.IGNORECASE)
 _MIN_SECTION_CONTENT = 50
 
 
-# A browser starts a new line or a new cell at these tags, so the words before and
-# after them are separate words. Other tags can sit inside a word: "<b>I</b>tem".
-_BREAKING_TAGS = [
-    "address", "article", "aside", "blockquote", "br", "caption", "center", "dd", "div", "dl", "dt", "fieldset",
-    "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main",
-    "nav", "ol", "p", "pre", "section", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
-]
-
-
 def fetch_filing_index(
     cik: str, accession: str, session: requests.Session, log: logging.Logger,
 ) -> tuple[str | None, str | None]:
@@ -653,10 +638,10 @@ def fetch_filing_index(
 def fetch_document_body(
     cik: str, accession: str, filename: str, session: requests.Session, log: logging.Logger,
 ) -> tuple[str | None, str | None]:
-    """Fetch the primary 8-K document, return (cleaned_text, error).
-    Cleaning pipeline: a space at both ends of every line, paragraph and table cell,
-    bs4 no-separator (handles `<b>I</b>tem` split issue verified on CRWV sample
-    plan-phase), then whitespace collapse."""
+    """Fetch one HTML document of a filing, return (text, error).
+
+    The text is made by the same function as in the harbinger command, so both read a
+    filing in the same way. A document that can be read only in part counts as unread."""
     try:
         cik_int = str(int(cik))
     except (ValueError, TypeError):
@@ -674,20 +659,12 @@ def fetch_document_body(
         return None, f"non-HTML content-type {ctype!r}"
 
     try:
-        soup = BeautifulSoup(r.content, "lxml")
+        text = html_text(decode(r.content))
     except Exception as e:
         return None, f"doc parse failed: {e}"
-    for tag in soup(["script", "style"]):
-        tag.decompose()
-    for tag in soup(_BREAKING_TAGS):
-        tag.insert(0, " ")
-        tag.append(" ")
-    raw_text = soup.get_text("", strip=False)
-    raw_text = html.unescape(raw_text)
-    cleaned = re.sub(r"\s+", " ", raw_text).strip()
-    if not cleaned:
+    if not text:
         return None, "the document has no text"
-    return cleaned, None
+    return text, None
 
 
 def truncate_excerpt(text: str, max_chars: int = 300) -> str:
@@ -706,7 +683,7 @@ def truncate_excerpt(text: str, max_chars: int = 300) -> str:
 
 
 def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str:
-    """Extract the Item {item_code} section from the cleaned 8-K body text.
+    """Extract the Item {item_code} section from the text of an 8-K, as one line.
     Returns truncated excerpt or a `[bracketed error reason]` placeholder.
 
     Strategy: find all Item N.NN matches. For target code, take the FIRST
@@ -739,7 +716,7 @@ def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str
             if m.group(1) != item_code:
                 section_end = m.start()
                 break
-        body = clean_text[candidate.end():section_end].strip()
+        body = " ".join(clean_text[candidate.end():section_end].split())
         if len(body) >= _MIN_SECTION_CONTENT:
             return truncate_excerpt(body, max_chars)
     return "[empty section -- all matches were cross-references or trivial]"
@@ -825,8 +802,7 @@ def fetch_excerpts_for_hits(
 
         excerpt_map.setdefault(adsh, {})[item_code] = excerpt
         # Log first 50 chars for spot-check visibility
-        log_excerpt = excerpt[:50].replace("\n", " ")
-        log.info(f"[excerpt] extract Item {item_code} from {adsh}: {log_excerpt}{'...' if len(excerpt) > 50 else ''}")
+        log.info(f"[excerpt] extract Item {item_code} from {adsh}: {excerpt[:50]}{'...' if len(excerpt) > 50 else ''}")
 
     elapsed = time.time() - start_ts
     log.info(
@@ -930,10 +906,7 @@ def render_digest(
             lines.append(f"- **Accession:** {adsh}")
             lines.append(f"- **All items in 8-K:** {items_str}")
             if excerpt_map is not None and adsh in excerpt_map:
-                excerpt = excerpt_map[adsh].get(item, "[no excerpt available]")
-                # Squash any leftover newlines/control whitespace so the line stays single-line
-                excerpt_oneline = re.sub(r"\s+", " ", excerpt).strip()
-                lines.append(f"- **Item {item} excerpt:** {excerpt_oneline}")
+                lines.append(f"- **Item {item} excerpt:** {excerpt_map[adsh].get(item, '[no excerpt available]')}")
             lines.append(f"- **EDGAR:** {url}")
             lines.append("")
 

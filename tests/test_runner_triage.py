@@ -9,6 +9,7 @@ import pytest
 
 import run_weekly_scan
 from conftest import Response
+from harbinger.edgar_search import read_filing
 
 WEEK = "2026-W40"
 HEADER = "Item 1.01 Entry into a Material Definitive Agreement. On September 29, 2026, "
@@ -38,6 +39,21 @@ def test_tags_and_text_are_stored_with_the_decision(edgar, scan):
         (SUPPLY_AND_LOAN, "supply", "commercial", "Supply Agreement", "Supply Agreement"),
         (LOAN, "debt", "noise", "Credit Agreement", "Credit Agreement"),
     ]
+
+
+def test_both_commands_read_the_same_text(edgar, scan, sec):
+    html = (HEADER + "the Company amended its <b>C</b>redit Agreement and entered into a Supply</p>"
+            "<p style='text-align:center'>2</p><hr style='page-break-after:always'><p>Agreement with R&amp;D Corp.</p>"
+            "<table><tr><td>10.1</td><td>Agreement&nbsp;of Acme</td></tr></table><p>")
+    edgar.add_filing(SUPPLY_AND_LOAN, html)
+    sec.add_filing(SUPPLY_AND_LOAN, html)
+    record, text = read_filing(SUPPLY_AND_LOAN)
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT body_text, is_candidate FROM raw_hits JOIN triage_decisions USING (accession_number)") == [
+        (text, 1)]
+    assert rows(db_path, "SELECT tag, phrase, start_char, end_char FROM agreement_tags ORDER BY start_char") == [
+        (t.tag, t.phrase, t.start, t.end) for t in record.tags]
+    assert [t.phrase for t in record.tags] == ["Credit Agreement", "Supply\n2\nAgreement"]
 
 
 def test_a_filing_that_cannot_be_read_is_surfaced(edgar, scan, monkeypatch):

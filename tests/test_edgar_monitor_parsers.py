@@ -267,26 +267,30 @@ def test_extract_item_section_pinned():
     assert not failures, "extract_item_section regressions:\n" + "\n".join(failures)
 
 
-@pytest.mark.parametrize("html, text", [
-    ("<p>Supply<br/>Agreement</p>", "Supply Agreement"),
-    ("<p>Supply</p><p>Agreement</p>", "Supply Agreement"),
-    ("<div>Supply</div>Agreement", "Supply Agreement"),
-    ("Supply<div>Agreement</div>", "Supply Agreement"),
-    ("<ul><li>Supply<li>Agreement</ul>", "Supply Agreement"),
-    ("<table><tr><td>10.1</td><td>Supply</td></tr><tr><td>Agreement</td></tr></table>", "10.1 Supply Agreement"),
-    ("<p><b>I</b>tem 1.01 <font>S</font>upply <i>Agree</i>ment</p>", "Item 1.01 Supply Agreement"),
-    ("<ix:nonNumeric>Sup</ix:nonNumeric>ply&nbsp;Agreement", "Supply Agreement"),
+def read(edgar, html: bytes):
+    response = Response()
+    response.content = html
+    edgar.documents = lambda url: response
+    return fetch_document_body("1", "0000000001-26-000001", "body.htm", edgar, logging.getLogger("t"))
+
+
+def test_a_document_in_an_older_encoding_is_read(edgar):
+    assert read(edgar, "<p>a “Supply</p><p>Agreement”</p>".encode("cp1252")) == ("a “Supply\nAgreement”", None)
+
+
+@pytest.mark.parametrize("html, error", [
+    (b"<p> </p><img src='page1.jpg'>", "the document has no text"),
+    (b"<p>its Credit Agreement</p><script>var x = 1; <p>a Supply Agreement</p>", "only in part"),
 ])
-def test_words_are_separate_where_a_browser_separates_them(edgar, html, text):
-    edgar.documents = lambda url: Response(body=html)
-    got = fetch_document_body("1", "0000000001-26-000001", "body.htm", edgar, logging.getLogger("t"))
-    assert got == (text, None)
+def test_a_document_that_cannot_be_read_completely_counts_as_unread(edgar, html, error):
+    text, reason = read(edgar, html)
+    assert text is None and error in reason
 
 
-def test_a_document_without_text_counts_as_unread(edgar):
-    edgar.documents = lambda url: Response(body="<p> </p><img src='page1.jpg'>")
-    got = fetch_document_body("1", "0000000001-26-000001", "body.htm", edgar, logging.getLogger("t"))
-    assert got == (None, "the document has no text")
+def test_the_excerpt_is_one_line():
+    text = "Item 1.01\nEntry into a Material Definitive Agreement.\nThe Company entered into a Supply Agreement.\nItem 9.01"
+    assert extract_item_section(text, "1.01", 300) == (
+        "Entry into a Material Definitive Agreement. The Company entered into a Supply Agreement.")
 
 
 def main() -> int:

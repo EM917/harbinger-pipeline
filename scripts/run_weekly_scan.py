@@ -25,8 +25,9 @@ What the runner promises:
   the week is marked partial.
 - A hit without a ticker and CIK cannot go into raw_hits. It is kept with its
   full search result in meta_unparseable_hits, and the week is marked partial.
-- The tagger reads the filing itself, never the 300-character excerpt. Press
-  releases are stored for the reader and do not change the decision.
+- The tagger reads the filing itself, never the 300-character excerpt. The text is
+  the same as in the harbinger command. Press releases are stored for the reader and
+  do not change the decision.
 - There is no market-cap limit unless --max-market-cap-mm is given. With a limit,
   a filing whose market cap is unknown is still surfaced.
 
@@ -455,8 +456,8 @@ def fetch_exhibit_99_text(
     Called only for surfaced filings and only after the decision, so no outcome
     here can change it. Multiple EX-99 docs are concatenated under
     '[EX-99.N filename]' headers, capped at EXHIBIT_99_MAX_DOCS (overflow
-    logged + noted in the stored text). Text is FULL cleaned exhibit text
-    (fetch_document_body pipeline), never a truncated excerpt.
+    logged + noted in the stored text). The full text of each document is stored,
+    never a truncated excerpt.
     """
     try:
         cik_int = str(int(cik))

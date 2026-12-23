@@ -17,7 +17,7 @@ CREATE TABLE raw_hits (
     sic_code TEXT,
     market_cap_millions REAL,          -- NULL unless the scan used --max-market-cap-mm
     body_excerpt TEXT,                 -- opening of the item section, for display only
-    body_text TEXT,                    -- full cleaned text of the filing: what the tagger read, and what
+    body_text TEXT,                    -- full text of the filing's main document: what the tagger read, and what
                                        -- agreement_tags positions point into. NULL if the fetch failed
     exhibit_99_text TEXT,              -- press releases (Exhibit 99), surfaced filings only. Stored for the
                                        -- reader; they never change the decision. NULL if the filing was held
