@@ -14,6 +14,8 @@ What the runner promises:
 
 - A search that did not finish is stored as a failed week and exits 1. It is
   never stored as a week with no filings. The same week can then be run again.
+- The number of different hits is compared with the total that EDGAR reports. If
+  hits are still missing after three passes over all pages, the run has failed.
 - A filing whose text could not be fetched is surfaced, not dropped, and the
   week is marked partial.
 - A hit without a ticker and CIK cannot go into raw_hits. It is kept with its

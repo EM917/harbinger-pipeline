@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import edgar_monitor
-from conftest import Response
+from conftest import Response, search_answer
 
 WEEK = "2026-W40"
 FILING = "0000000001-26-000001"
@@ -31,18 +31,66 @@ def transient_message(params):
     return Response(200, json.dumps({"message": "Internal server error"}))
 
 
+def hits(first, last):
+    """Search hits from an industry that is not watched, so that no filing is read."""
+    return [{"_id": f"{n}:body.htm", "_source": {"adsh": f"x-{n}", "items": ["1.01"], "sics": ["9999"]}}
+            for n in range(first, last)]
+
+
 def empty_despite_total(params):
-    return Response(200, json.dumps({"hits": {"total": {"value": 12}, "hits": []}}))
+    return search_answer(12, [])
 
 
 def second_page_fails(params):
-    if params["from"] > 0:
-        return Response(500, "error")
-    hits = [{"_source": {"adsh": f"x-{i}", "items": ["1.01"], "sics": ["3674"]}} for i in range(100)]
-    return Response(200, json.dumps({"hits": {"total": {"value": 150}, "hits": hits}}))
+    return Response(500, "error") if params["from"] else search_answer(150, hits(0, 100))
 
 
-OUTAGES = [unavailable, not_a_hit_list, transient_message, empty_despite_total, second_page_fails]
+def fewer_hits_than_reported(params):
+    return search_answer(150, hits(0, 60)[params["from"]:])
+
+
+def second_page_repeats_the_first(params):
+    return search_answer(200, hits(0, 100))
+
+
+def later_page_reports_more(params):
+    return search_answer(150, hits(0, 100)) if params["from"] == 0 else search_answer(160, hits(100, 150))
+
+
+def total_is_missing(params):
+    return Response(200, json.dumps({"hits": {"hits": []}}))
+
+
+def total_is_a_plain_number(params):
+    return Response(200, json.dumps({"hits": {"total": 0, "hits": []}}))
+
+
+def total_is_not_a_count(params):
+    return search_answer({"value": None}, [])
+
+
+def total_is_negative(params):
+    return search_answer(-1, [])
+
+
+def search_timed_out(params):
+    return search_answer(0, [], timed_out=True)
+
+
+def part_of_the_index_failed(params):
+    return search_answer(0, [], _shards={"total": 5, "successful": 2, "failed": 3})
+
+
+def hit_without_an_accession(params):
+    return search_answer(2, hits(0, 1) + [{"_id": "y", "_source": {"items": ["1.01"], "sics": ["3674"]}}])
+
+
+OUTAGES = [
+    unavailable, not_a_hit_list, transient_message, empty_despite_total, second_page_fails,
+    fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more, total_is_missing,
+    total_is_a_plain_number, total_is_not_a_count, total_is_negative, search_timed_out, part_of_the_index_failed,
+    hit_without_an_accession,
+]
 
 
 def week_row(db_path):
@@ -61,6 +109,54 @@ def test_an_outage_is_recorded_as_failed(edgar, scan, capsys, outage):
     assert "not an empty week" in capsys.readouterr().err
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT run_status, raw_count FROM scan_runs").fetchall() == [("failed", None)]
+
+
+@pytest.mark.parametrize("outage, message", [
+    (fewer_hits_than_reported, "reported 150 hits but gave only 60"),
+    (second_page_repeats_the_first, "reported 200 hits but gave only 100"),
+    (hit_without_an_accession, "a hit has no accession number"),
+])
+def test_the_reason_is_stored_with_the_run(edgar, scan, outage, message):
+    edgar.search = outage
+    _, db_path = scan("--week", WEEK)
+    with sqlite3.connect(db_path) as conn:
+        assert message in conn.execute("SELECT error FROM scan_runs").fetchone()[0]
+
+
+def test_every_page_of_the_search_is_read(edgar, scan):
+    for n in range(250):
+        edgar.add_filing(f"0000000001-26-{n:06d}", BODY, sics=["9999"])
+    _, db_path = scan("--week", WEEK)
+    assert week_row(db_path) == ("success", 250, 0)
+    assert edgar.search_calls == 3
+
+
+def test_short_pages_are_read_to_the_end(edgar, scan):
+    edgar.search = lambda params: search_answer(150, hits(params["from"], min(params["from"] + 60, 150)))
+    _, db_path = scan("--week", WEEK)
+    assert week_row(db_path) == ("success", 150, 0)
+
+
+def test_a_hit_that_moved_to_another_page_is_found_on_the_next_pass(edgar, scan):
+    def order_shifts(params):
+        page = hits(0, 100) if params["from"] == 0 else hits(100, 150)
+        if edgar.search_calls == 2:  # hit 100 moved to the page before and hit 99 to this one
+            page[0] = hits(99, 100)[0]
+        return search_answer(150, page)
+
+    edgar.search = order_shifts
+    _, db_path = scan("--week", WEEK)
+    assert week_row(db_path) == ("success", 150, 0)
+    assert edgar.search_calls == 4
+
+
+@pytest.mark.parametrize("total", [1500, {"value": 1000, "relation": "gte"}, {"value": 3, "relation": "gte"}])
+def test_a_search_with_more_hits_than_the_cap_is_partial(edgar, scan, total):
+    reported = total if isinstance(total, int) else total["value"]
+    edgar.search = lambda params: search_answer(total, hits(params["from"], min(params["from"] + 100, reported)))
+    code, db_path = scan("--week", WEEK)
+    assert code == 0
+    assert week_row(db_path) == ("partial", min(reported, 1000), 0)
 
 
 def test_a_week_with_no_filings_is_still_a_success(edgar, scan):

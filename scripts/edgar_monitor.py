@@ -103,6 +103,10 @@ SEC_RATE_LIMIT_SLEEP = 0.15
 PAGINATION_PAGE_SIZE = 100
 PAGINATION_MAX_HITS = 1000
 
+# The order of the results can shift between two pages, so one pass can miss a hit
+# and return another one twice. Read all pages again at most this often in total.
+MAX_SEARCH_SWEEPS = 3
+
 NY_TZ = ZoneInfo("America/New_York")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -325,14 +329,31 @@ def _http_get_with_retries(
     return None  # safety net
 
 
+def _search_answer_problem(data) -> str | None:
+    """Why a search answer cannot be used. None: it is a complete page of hits."""
+    try:
+        hits, total = data["hits"]["hits"], data["hits"]["total"]["value"]
+        if not isinstance(hits, list):
+            return "it has no list of hits"
+        if type(total) is not int or total < len(hits):
+            return f"it has {len(hits)} hits but gives the total as {total!r}"
+        if data.get("timed_out") or (data.get("_shards") or {}).get("failed"):
+            return "EDGAR says that it searched only a part of its index"
+        if not all((hit.get("_source") or {}).get("adsh") for hit in hits):
+            return "a hit has no accession number, so it cannot be stored"
+    except (KeyError, TypeError, AttributeError):
+        return "it is not a hit list with a total"
+    return None
+
+
 def _http_get_json_with_retries(
     session: requests.Session,
     url: str,
     params: dict,
     log: logging.Logger,
     max_attempts: int = 4,
-) -> dict | None:
-    """GET a search answer. Returns None when no usable answer arrived.
+) -> dict:
+    """GET a search answer. Raises EdgarSearchError when no usable answer arrived.
 
     EDGAR sometimes answers HTTP 200 with {"message": "..."} or something that is
     not a hit list at all. Those are retried, never read as "no hits".
@@ -340,24 +361,21 @@ def _http_get_json_with_retries(
     backoff = 1
     for attempt in range(1, max_attempts + 1):
         r = _http_get_with_retries(session, url, params, log, max_attempts=1)
-        if r is None:
-            if attempt == max_attempts:
-                return None
-            time.sleep(backoff)
-            backoff *= 2
-            continue
-        try:
-            data = r.json()
-            if isinstance(data["hits"]["hits"], list):
+        problem = "the request failed"
+        if r is not None:
+            try:
+                data = r.json()
+                problem = _search_answer_problem(data)
+            except ValueError:
+                problem = "it is not JSON"
+            if problem is None:
                 return data
-        except (ValueError, KeyError, TypeError):
-            pass
-        log.warning(f"  answer is not a hit list (attempt {attempt}/{max_attempts}): {r.text[:200]!r}")
+            log.warning(f"  unusable answer (attempt {attempt}/{max_attempts}): {problem}: {r.text[:200]!r}")
         if attempt < max_attempts:
             time.sleep(backoff)
             backoff *= 2
 
-    return None  # safety net
+    raise EdgarSearchError(f"EDGAR search gave no usable answer for {params}: {problem}")
 
 
 # ---------------------------------------------------------------------------
@@ -371,57 +389,49 @@ def fetch_paginated_hits(
 ) -> tuple[list[dict], bool]:
     """Fetch all hits via `from=` offset pagination. Returns (hits, cap_hit).
 
-    cap_hit = True iff total reported > PAGINATION_MAX_HITS (i.e., result set
-    was genuinely truncated, not just exactly at the cap by coincidence).
+    cap_hit = True iff there are more than PAGINATION_MAX_HITS hits (i.e., the result
+    set was genuinely truncated, not just exactly at the cap by coincidence).
 
-    Raises EdgarSearchError if any page could not be read. A partial list is not
-    returned, because the caller could not tell it from a complete one.
+    Raises EdgarSearchError if a page could not be read, or if EDGAR gave fewer
+    different hits than it reported. A partial list is not returned, because the
+    caller could not tell it from a complete one.
     """
-    all_hits: list[dict] = []
-    offset = 0
-    total_known: int | None = None
-    pages_fetched = 0
+    found: dict[str, dict] = {}  # _id -> hit
+    total = 0                    # the largest total that any page reported
+    at_least = False             # EDGAR only gave a lower bound for the total
 
-    while offset < PAGINATION_MAX_HITS:
-        params = {**base_params, "from": offset}
-        log.info(f"GET {EDGAR_FTS_URL} {params}")
-        data = _http_get_json_with_retries(session, EDGAR_FTS_URL, params, log)
-        if data is None:
-            raise EdgarSearchError(
-                f"EDGAR search gave no usable answer at offset {offset} for {base_params}"
-            )
-
-        hits_block = data["hits"]
-        hits = hits_block["hits"]
-        if total_known is None:
-            total_known = hits_block.get("total", {}).get("value", 0)
-            log.info(f"  total hits available for this query: {total_known}")
-
-        log.info(f"  page returned {len(hits)} hits (offset={offset}, page={pages_fetched + 1})")
-        if not hits and total_known > offset:
-            raise EdgarSearchError(
-                f"EDGAR search reported {total_known} hits but returned none at offset {offset} for {base_params}"
-            )
-        all_hits.extend(hits)
-        pages_fetched += 1
-
-        if len(hits) < PAGINATION_PAGE_SIZE:
-            log.info(f"  pagination complete (last page); pages={pages_fetched}, total_retrieved={len(all_hits)}")
-            return all_hits, False
-
-        offset += PAGINATION_PAGE_SIZE
-        if offset < PAGINATION_MAX_HITS:
+    for sweep in range(1, MAX_SEARCH_SWEEPS + 1):
+        offset = 0
+        while True:
+            params = {**base_params, "from": offset}
+            log.info(f"GET {EDGAR_FTS_URL} {params}")
+            block = _http_get_json_with_retries(session, EDGAR_FTS_URL, params, log)["hits"]
+            total = max(total, block["total"]["value"])
+            at_least = at_least or block["total"].get("relation", "eq") != "eq"
+            for hit in block["hits"]:
+                # EDGAR lists a filing once for each of its documents; _id names the document.
+                found.setdefault(hit.get("_id") or hit["_source"]["adsh"], hit)
+            log.info(f"  page returned {len(block['hits'])} hits (offset={offset}); {len(found)} different ones "
+                     f"so far, {total}{' or more' if at_least else ''} reported")
+            offset += len(block["hits"])
+            if not block["hits"] or offset >= PAGINATION_MAX_HITS or (offset >= total and not at_least):
+                break
             time.sleep(SEC_RATE_LIMIT_SLEEP)
 
-    cap_hit = (total_known or 0) > PAGINATION_MAX_HITS
-    if cap_hit:
-        log.warning(
-            f"Pagination safety cap hit ({PAGINATION_MAX_HITS}); "
-            f"total={total_known}, retrieved={len(all_hits)} -- consider narrower date range or SIC filter"
-        )
-    else:
-        log.info(f"  pagination complete at cap boundary; pages={pages_fetched}, total_retrieved={len(all_hits)}")
-    return all_hits, cap_hit
+        if len(found) >= min(total, PAGINATION_MAX_HITS):
+            cap_hit = at_least or total > PAGINATION_MAX_HITS
+            if cap_hit:
+                log.warning(
+                    f"Pagination safety cap hit ({PAGINATION_MAX_HITS}); "
+                    f"total={total}, retrieved={len(found)} -- consider narrower date range or SIC filter"
+                )
+            return list(found.values()), cap_hit
+        log.warning(f"  pass {sweep}/{MAX_SEARCH_SWEEPS} over the pages gave {len(found)} different hits of {total}")
+        time.sleep(SEC_RATE_LIMIT_SLEEP)
+
+    raise EdgarSearchError(
+        f"EDGAR search reported {total} hits but gave only {len(found)} different ones for {base_params}"
+    )
 
 
 # ---------------------------------------------------------------------------

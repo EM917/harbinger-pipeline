@@ -28,31 +28,45 @@ class Response:
         return json.loads(self.text)
 
 
+def search_answer(total, hits: list[dict], **more) -> Response:
+    """A page of search results. A total that is not a number is sent as it is."""
+    total = {"value": total, "relation": "eq"} if isinstance(total, int) else total
+    return Response(body=json.dumps({"hits": {"total": total, "hits": hits}, **more}))
+
+
 class FakeEdgar:
-    """Serves search pages and filings from memory. Set `search` to change the answer."""
+    """Serves search pages and filings from memory. Set `search` to change the answer,
+    or `documents` to change the answer for everything that is not a search."""
 
     def __init__(self):
         self.filings: dict[str, tuple[dict, str]] = {}
         self.search = self.normal_search
         self.search_calls = 0
+        self.documents = self.normal_document
+        self.document_urls: list[str] = []
 
-    def add_filing(self, accession: str, body: str, ticker: str = "TEST", items=("1.01", "9.01")) -> None:
+    def add_filing(self, accession: str, body: str, ticker: str = "TEST", items=("1.01", "9.01"), **fields) -> None:
         source = {
             "adsh": accession, "items": list(items), "sics": ["3674"], "ciks": ["0000000001"],
             "display_names": [f"Test Filer Inc.  ({ticker})  (CIK 0000000001)"],
-            "file_date": "2026-09-29", "file_type": "8-K",
+            "file_date": "2026-09-29", "file_type": "8-K", **fields,
         }
         self.filings[accession] = (source, body)
 
     def normal_search(self, params: dict) -> Response:
-        hits = [{"_source": source} for source, _ in self.filings.values()]
+        hits = [{"_id": f"{source['adsh']}:body.htm", "_source": source} for source, _ in self.filings.values()
+                if params["startdt"] <= source["file_date"] <= params["enddt"]]
         page = hits[params["from"]:params["from"] + edgar_monitor.PAGINATION_PAGE_SIZE]
-        return Response(body=json.dumps({"hits": {"total": {"value": len(hits)}, "hits": page}}))
+        return search_answer(len(hits), page)
 
     def get(self, url, params=None, headers=None, timeout=None) -> Response:
         if url == edgar_monitor.EDGAR_FTS_URL:
             self.search_calls += 1
             return self.search(params)
+        self.document_urls.append(url)
+        return self.documents(url)
+
+    def normal_document(self, url: str) -> Response:
         accession = next(a for a in self.filings if a.replace("-", "") in url)
         if url.endswith("-index.htm"):
             return Response(body="<table><tr><td>1</td><td>8-K</td><td>body.htm</td><td>8-K</td><td>9</td></tr></table>")
