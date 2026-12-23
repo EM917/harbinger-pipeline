@@ -201,7 +201,9 @@ KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing
 
 Filings often shorten the first six names: 'an Equity Distribution Agreement (the
 "Distribution Agreement")'. The name in quotes belongs to the look-alike, and does not
-count, unless one of these stands between the two:
+count, if the look-alike ends in the same words. So a "Services Agreement" does not belong to
+an "Executive Service Agreement". The name in quotes also counts if one of these stands between
+the two:
 
 - the word agreement, contract, arrangement, deal or distributorship, but not as the last
   word of another name in quotes

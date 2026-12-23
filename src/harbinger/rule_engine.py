@@ -263,23 +263,24 @@ def _hide_lookalikes(tag: str, body_text: str) -> str:
     A quoted short name stands for the nearest contract before it. If that is the
     look-alike, "the Distribution Agreement" further on means the look-alike too. "An
     exclusive Distribution Agreement" or "the distribution agreement with Acme", without
-    capitals, never does: it is a contract of its own. So is "the Services Agreement" if
-    the short name in quotes is "Service Agreement"."""
+    capitals, never does: it is a contract of its own. So is a "Services Agreement" next
+    to an "Executive Service Agreement"."""
     if tag not in _LOOKALIKES:
         return body_text
-    nearest = False  # is the nearest contract the look-alike?
+    nearest = ""  # the nearest contract, if it is the look-alike
     short_names = set()  # what stands for the look-alike
 
     def hide(m: re.Match[str]) -> str:
         nonlocal nearest
         # Any dash or space, singular or plural.
-        name = re.sub(r"[^a-z]", "", (m["quoted"] or m["named"] or "").lower()).rstrip("s")
+        name = re.sub(r"[^a-z]", "", (m["full"] or m["quoted"] or m["named"] or "").lower()).rstrip("s")
         if m["quoted"]:
+            nearest = name if nearest.endswith(name) else ""
             (short_names.add if nearest else short_names.discard)(name)
         elif m["named"]:
-            nearest = name in short_names
+            nearest = name if name in short_names else ""
         else:
-            nearest = bool(m["full"])
+            nearest = name
         return " " * len(m.group()) if nearest else m.group()
 
     return _LOOKALIKES[tag].sub(hide, body_text)

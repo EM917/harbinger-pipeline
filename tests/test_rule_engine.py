@@ -325,6 +325,8 @@ def test_every_word_that_ends_a_joined_name():
     ("the Company entered into an Executive Service Agreement (the “Service Agreement”) with its new chief executive. On "
      "the same day it extended the Services Agreement with Example Health. The Credit Agreement was also amended.",
      "customer_services", "Services Agreement"),
+    ("the Company entered into an Executive Service Agreement with its new chief executive and extended its hosting for "
+     "Example Health (the “Services Agreement”).", "customer_services", "Services Agreement"),
     # The share sale has no short name, so "the Distribution Agreement" is a contract of its own.
     ("the Company entered into an Equity Distribution Agreement and extended the Distribution Agreement with Acme.",
      "distribution", "Distribution Agreement"),
