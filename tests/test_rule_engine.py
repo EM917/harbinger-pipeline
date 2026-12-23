@@ -681,6 +681,30 @@ def test_a_page_number_does_not_split_a_name(name, gap):
     assert text[tag.start:tag.end] == name
 
 
+@pytest.mark.parametrize("number", ["2", "2.", "(2)", "- 2 -"])
+@pytest.mark.parametrize("first, second, tag", [
+    ("Credit Agreement with Example Bank Limited", "Partnership Agreement with Example Pharma", "collaboration"),
+    ("Credit Agreement, signed by John Smith as director", "Service Agreement with Example Hosting", "customer_services"),
+    ("Credit Agreement for the time of the transition", "Services Agreement with Example Health", "customer_services"),
+    ("Credit Agreement, secured by the bank's equity", "Distribution Agreement with Example Motors", "distribution"),
+    ("Warrant for common stock", "Purchase Agreement for wafers", None),
+    ("Transfer of the asset", "Purchase Agreement for wafers", None),
+])
+def test_the_number_of_a_list_entry_does_not_hide_a_contract(first, second, tag, number):
+    result = triage(f"Item 1.01 The Company signed these contracts:\n1\n{first}\n{number}\n{second}")
+    assert result.surfaced
+    assert {t.tag for t in result.tags if t.group == "commercial"} == {tag} - {None}
+
+
+def test_a_page_number_inside_a_noise_name_holds_nothing_back():
+    assert triage("Item 1.01 The Company signed a Credit\n2\nAgreement.").reason == "no_tag"
+
+
+def test_the_first_mention_counts_in_every_reading():
+    [tag] = find_tags("A supply\n2\nagreement was signed. The Supply Agreement was amended.")
+    assert tag.phrase == "supply\n2\nagreement"
+
+
 @pytest.mark.parametrize("gap", ["\n1,500\n", "\n$2\n", "\n2026\n", " 2 ", "\nExhibit 2\n"])
 def test_other_numbers_do_split_a_name(gap):
     assert phrases(f"a Supply{gap}Agreement") == {}

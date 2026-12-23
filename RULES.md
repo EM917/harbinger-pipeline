@@ -37,10 +37,13 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 Wording is matched in any letter case, with spaces, dashes or nothing between the words. The
 last word can be singular or plural. A noise name has to end at the end of a word, so
 "registered directly" and "noteholders" do not count. Characters that do not show on the
-page, such as soft hyphens, are ignored. If a zero-width space is the only gap between two
-words, a commercial name is still found. Also ignored is a page number on a line of its own
-between two words, such as "2", "- 2 -", "(2)", "2." or "Page 2 of 5", also with "Table of
-Contents" behind it.
+page, such as soft hyphens, are ignored.
+
+A commercial name is also found if the only gap between two words is a zero-width space, or if
+a page number stands between two words on a line of its own, such as "2", "- 2 -", "(2)", "2."
+or "Page 2 of 5", also with "Table of Contents" behind it. A noise name is not found there: the
+number can also belong to a list, and then the words on both sides are not one name.
+
 "Example" is a filing in `data/funnel_log.db`.
 
 The cover page of a form 8-K lists the company's securities, such as "8.50% Senior Notes due

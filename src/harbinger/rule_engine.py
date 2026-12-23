@@ -19,6 +19,7 @@ the same answer. RULES.md explains the wording, the evidence and the known limit
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 TRIAGE_METHOD = "agreement_tags_v2"
@@ -37,13 +38,12 @@ OVER_MARKET_CAP = "over_market_cap"
 # ---------------------------------------------------------------------------
 
 _ZERO_WIDTH_SPACE = "\u200b"
-# Left out before names are matched. Soft hyphens, zero-width spaces and similar characters do
-# not show on the page. A page number on a line of its own can stand in the middle of a name:
-# "a Supply", "- 2 -", "Agreement". Some pages start with a link to the table of contents.
+_HIDDEN = re.compile("[\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff]")  # soft hyphens and the like do not show on the page
+# A page number on a line of its own can stand in the middle of a name: "a Supply", "- 2 -",
+# "Agreement". Some pages start with a link to the table of contents.
 _DASH = "[-\u2010-\u2015]+"
-_SKIPPED = re.compile(
-    "[\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff]"
-    rf"|(?<=[^\W\d_]|[,&/-])(?:\s*\n[ \t]*(?:(?:{_DASH}|\()[ \t]*)?(?i:page[ \t]+)?\d{{1,3}}(?i:[ \t]+of[ \t]+\d{{1,3}})?"
+_PAGE_NUMBER = re.compile(
+    rf"(?<=[^\W\d_]|[,&/-])(?:\s*\n[ \t]*(?:(?:{_DASH}|\()[ \t]*)?(?i:page[ \t]+)?\d{{1,3}}(?i:[ \t]+of[ \t]+\d{{1,3}})?"
     rf"(?:[ \t]*(?:{_DASH}|[).]))?(?:\s*(?:<PAGE>|(?i:table of contents)))?){{1,3}}(?=[^\S\n]*+\n\s*+[^\W\d_])"
 )
 
@@ -315,41 +315,54 @@ class TriageResult:
     cap_resolved: bool | None = None  # None: no market-cap limit applied. False: limit set, cap unknown
 
 
-def _visible(body_text: str) -> tuple[str, list[int]]:
-    """The text without what _SKIPPED finds, and the position of each character in body_text."""
+def _without(pattern: re.Pattern[str], text: str, positions: Sequence[int]) -> tuple[str, list[int]]:
+    """The text without what the pattern finds, and the position in the filing of each character left."""
     kept, last = [], 0
-    for m in _SKIPPED.finditer(body_text):
+    for m in pattern.finditer(text):
         kept += range(last, m.start())
         last = m.end()
-    kept += range(last, len(body_text))
-    return "".join(body_text[i] for i in kept), kept
+    kept += range(last, len(text))
+    return "".join(text[i] for i in kept), [positions[i] for i in kept]
+
+
+def _readings(body_text: str) -> list[tuple[str, list[int]]]:
+    """The ways to read the text, the plain one first. All leave out the hidden characters.
+
+    A zero-width space can stand inside a word, or be the only gap between two words. A number
+    on a line of its own can be a page number inside a name, or the number of the next entry
+    in a list: "Example Bank Limited", "2.", "Partnership Agreement"."""
+    positions = range(len(body_text))
+    readings = [_without(_HIDDEN, body_text, positions)]
+    if _ZERO_WIDTH_SPACE in body_text:
+        readings.append(_without(_HIDDEN, body_text.replace(_ZERO_WIDTH_SPACE, " "), positions))
+    return readings + [_without(_PAGE_NUMBER, *r) for r in readings if _PAGE_NUMBER.search(r[0])]
 
 
 def find_tags(body_text: str) -> tuple[Tag, ...]:
     """Every agreement type named in the text, each at its first mention, in text order.
 
+    A commercial name counts if any reading of the text has it, a noise name only if the plain
+    one has it. So a doubtful reading can surface a filing, but never hold one back.
+
     A noise name counts only behind the first heading like "Item 1.01", if there is one. The
     cover page in front of it lists the company's securities, such as "8.50% Senior Notes".
-    A filing about a data center gets no lease tag: the other side is often a customer.
-
-    A zero-width space can stand inside a word, or be the only gap between two words. So a
-    commercial name that is not found without it is looked for again with a space in its place."""
-    visible, kept = _visible(body_text)
-    readings = [(visible, kept)]
-    if _ZERO_WIDTH_SPACE in body_text:
-        readings.append(_visible(body_text.replace(_ZERO_WIDTH_SPACE, " ")))
-    heading = _ITEM_HEADING.search(visible)
+    A filing about a data center gets no lease tag: the other side is often a customer."""
+    readings = _readings(body_text)
+    plain = readings[0][0]
+    heading = _ITEM_HEADING.search(plain)
     cover_end = heading.start() if heading else 0
     found = []
     for tag, (group, _) in _TAGS.items():
-        if tag == "lease" and _DATA_CENTER.search(visible):
+        if tag == "lease" and _DATA_CENTER.search(plain):
             continue
+        mentions = []
         for text, positions in readings if group == COMMERCIAL else readings[:1]:
             m = _COMPILED[tag].search(_hide_lookalikes(tag, text), cover_end if group == NOISE else 0)
             if m:
-                start, end = positions[m.start()], positions[m.end() - 1] + 1
-                found.append(Tag(tag, group, body_text[start:end], start, end))
-                break
+                mentions.append((positions[m.start()], positions[m.end() - 1] + 1))
+        if mentions:
+            start, end = min(mentions)
+            found.append(Tag(tag, group, body_text[start:end], start, end))
     return tuple(sorted(found, key=lambda t: (t.start, t.tag)))
 
 
