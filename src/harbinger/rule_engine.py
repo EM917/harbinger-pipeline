@@ -149,7 +149,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         *_phrases("strategic (?:collaboration|cooperation|partnership|alliance|commercial relationship)"),
     ]),
     "customer_services": (COMMERCIAL, [
-        *_agreements("master services?", "services", "customer", "commercial", "purchasing",
+        *_agreements("master services?", "services?", "customer", "commercial", "purchasing",
                      "(?:product|equipment) sales", "(?:master|software|SaaS) subscription"),
         *_phrases("statements? of work"),
     ]),
@@ -239,7 +239,9 @@ def _lookalike(full_name: str, short_name: str) -> re.Pattern[str]:
 # "Distribution Agreement")' is a share sale, not a distribution deal.
 _LOOKALIKES = {
     "distribution": _lookalike("(?:equity|separation and) distribution agreement", "distribution agreement"),
-    "customer_services": _lookalike("transition(?:al)? services agreement", "services agreement"),
+    "customer_services": _lookalike(
+        "(?:transition(?:al)? services?|(?:employment|executive|director['\u2019s]*) service) agreement",
+        "services? agreement"),
     "collaboration": _lookalike("limited partnership agreement", "partnership agreement"),
     "warrant_exchange": _lookalike("(?:share|stock) exchange agreement", "exchange agreement"),
 }

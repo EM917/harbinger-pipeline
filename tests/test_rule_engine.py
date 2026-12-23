@@ -104,6 +104,8 @@ def test_market_cap_limit(cap, surfaced, reason, resolved):
 @pytest.mark.parametrize("text, tag, phrase", [
     ("a long-term supply agreement", "supply", "supply agreement"),
     ("a Master Supplier Agreement", "supply", "Supplier Agreement"),
+    ("a Software-as-a-Service Agreement", "customer_services", "Service Agreement"),
+    ("a service and maintenance agreement", "customer_services", "service and maintenance agreement"),
     ("a Capacity Reservation Agreement", "supply", "Capacity Reservation Agreement"),
     ("a Technology Exchange and Crosslicense Agreement", "license", "Crosslicense Agreement"),
     ("a five-year cross-license", "license", "cross-license"),
@@ -136,6 +138,12 @@ def test_wording(text, tag, phrase):
      {"equity_financing"}),
     ("a Sales Agreement for shares under its Registration Statement on Form S-3", {"equity_financing"}),
     ("a transition services agreement after closing the Merger Agreement", {"merger_acquisition"}),
+    ("a Transition Service Agreement after closing the Merger Agreement", {"merger_acquisition"}),
+    ("a Transitional Service Agreement (the “Service Agreement”). The Service Agreement ends in 2027", set()),
+    ("an Employment Service Agreement with its new manager", set()),
+    ("an Executive Service Agreement (the “Service Agreement”) with its new manager", set()),
+    ("a Director’s Service Agreement and a director service agreement", set()),
+    ("an Employment Services Agreement with a staffing company", {"customer_services"}),
     ("a License and Release Agreement", {"license"}),  # not a lease
     ("a Share Exchange Agreement (the “Exchange Agreement”)", {"merger_acquisition"}),
     ("an Equity Line of Credit Agreement", {"equity_financing"}),

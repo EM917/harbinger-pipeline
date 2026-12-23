@@ -82,7 +82,7 @@ If one of these comes before "agreement", it is not a joined name:
 | `license` | license agreement, licence agreement, licensing agreement, patent license agreement, cross-license agreement, sublicense agreement, cross-license, media rights agreement, naming rights agreement, marketing rights agreement | VPRB `0001213900-26-080635` |
 | `distribution` | distribution agreement, distributor agreement, distributorship agreement, reseller agreement | WST `0000105770-26-000093` |
 | `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, joint development agreement, master development agreement, co-development agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
-| `customer_services` | services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, statement of work | OM `0001193125-26-274135` |
+| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, statement of work | OM `0001193125-26-274135` |
 | `manufacturing` | manufacturing agreement, manufacturing services agreement | KRMD `0001161697-26-000139` |
 
 ### Noise
@@ -171,7 +171,8 @@ KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing
 |---|---|---|
 | Equity Distribution Agreement | a share sale program | `equity_financing`, not `distribution` |
 | Separation and Distribution Agreement | the split of a company | no tag, not `distribution` |
-| Transition or Transitional Services Agreement | a side agreement of a merger | no tag, not `customer_services` |
+| Transition or Transitional Service(s) Agreement | a side agreement of a merger | no tag, not `customer_services` |
+| Employment, Executive or Director's Service Agreement | the contract of a manager | no tag, not `customer_services` |
 | Limited Partnership Agreement | the contract that sets up a partnership | no tag, not `collaboration` |
 | Share or Stock Exchange Agreement | an acquisition | `merger_acquisition`, not `warrant_exchange` |
 | Release Agreement | a settlement | not `lease` |
@@ -182,7 +183,7 @@ KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing
 | Inducement Offer Letter | an offer to warrant holders | `warrant_exchange`, not `employment` |
 | Customer contracts | a general mention, as in the CoreWeave loan filing | no tag |
 
-Filings often shorten the first five names: 'an Equity Distribution Agreement (the
+Filings often shorten the first six names: 'an Equity Distribution Agreement (the
 "Distribution Agreement")'. The name in quotes belongs to the look-alike, and does not
 count, unless one of these stands between the two:
 
@@ -255,7 +256,7 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
 | In the old version | Commercial tag | Noise tags only | No tag, or no text |
 |---|---|---|---|
 | surfaced (68) | 9 | 28 | 31 |
-| rejected (174) | 2 (Netlist, West) | 132 | 40 |
+| rejected (174) | 3 (Netlist, West, Data443) | 132 | 39 |
 
 ## Known limits
 
