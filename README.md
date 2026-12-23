@@ -76,7 +76,8 @@ surfaced: no (noise_only)
 
 ## Find new agreements
 
-SEC asks automated clients to put a name and a contact in the User-Agent. Set yours:
+SEC asks automated clients to put a name and a contact in the User-Agent. Set yours, in
+Latin letters without accents:
 
 ```
 export EDGAR_USER_AGENT="Your Name you@your-domain"

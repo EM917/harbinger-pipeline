@@ -120,6 +120,15 @@ def test_network_commands_stop_without_a_contact(sec, monkeypatch, capsys, comma
     assert "EDGAR_USER_AGENT is not set to a real contact" in err
 
 
+@pytest.mark.parametrize("name", ["\u6d4b\u8bd5", "T\u00e9st Client"])
+def test_a_contact_that_cannot_be_sent_is_explained(sec, monkeypatch, capsys, name):
+    monkeypatch.setenv("EDGAR_USER_AGENT", f"{name} contact@test.invalid")
+    assert main(WEEK) == 2
+    out, err = capsys.readouterr()
+    assert (out, sec.requests) == ("", [])
+    assert "Write your name in Latin letters" in err
+
+
 @pytest.mark.parametrize("arguments, message", [
     (["--ticker", ""], "the ticker is empty"), (["--cik", ""], "the CIK is empty"), (["--skip", "2"], "there are only 2"),
     (["--from", "9999-12-31"], "in the future"),

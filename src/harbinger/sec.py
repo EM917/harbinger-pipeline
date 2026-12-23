@@ -33,6 +33,10 @@ def edgar_user_agent() -> str:
             f'  export {USER_AGENT_ENV}="Your Name you@your-domain"\n'
             f'For an MCP server, set it under "env" in the client\'s configuration.'
         )
+    if not value.isascii():  # a request header cannot carry it
+        raise MissingContactError(
+            f"{USER_AGENT_ENV} has characters that cannot be sent to SEC. "
+            "Write your name in Latin letters without accents")
     return value
 
 
