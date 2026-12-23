@@ -97,8 +97,12 @@ def hit_without_an_accession(params):
     return search_answer(2, hits(0, 1) + [{"_id": "y", "_source": {"items": ["1.01"], "sics": ["3674"]}}])
 
 
+def refusal_page(params):
+    return Response(200, "<h1>Your Request Originates from an Undeclared Automated Tool</h1>")
+
+
 OUTAGES = [
-    unavailable, not_a_hit_list, transient_message, empty_despite_total, second_page_fails,
+    unavailable, refusal_page, not_a_hit_list, transient_message, empty_despite_total, second_page_fails,
     fewer_hits_than_reported, second_page_repeats_the_first, later_page_reports_more, later_page_reports_less,
     repeated_hits_in_a_list_of_exactly_1000, over_the_cap_but_the_pages_end_early, total_is_missing,
     total_is_a_plain_number, total_is_not_a_count, total_is_negative, search_timed_out, part_of_the_index_failed,
@@ -129,6 +133,7 @@ def test_an_outage_is_recorded_as_failed(edgar, scan, capsys, outage):
     (second_page_repeats_the_first, "reported 200 hits but gave only 100"),
     (hit_without_an_accession, "a hit has no accession number"),
     (lambda params: Response(403), "SEC refused the request (HTTP 403)"),
+    (refusal_page, "SEC refused the request (HTTP 200)"),
 ])
 def test_the_reason_is_stored_with_the_run(edgar, scan, outage, message):
     edgar.search = outage

@@ -52,7 +52,7 @@ def test_the_contact_is_sent_as_the_user_agent(monkeypatch):
     class Session:
         def get(self, url, params=None, headers=None, timeout=None):
             sent.update(headers)
-            return type("R", (), {"status_code": 200, "headers": {}, "text": ""})()
+            return type("R", (), {"status_code": 200, "headers": {}, "content": b""})()
 
     monkeypatch.setenv("EDGAR_USER_AGENT", "Test Client contact@test.invalid")
     edgar_monitor._http_get_with_retries(Session(), "https://www.sec.gov/x", None, logging.getLogger("t"))

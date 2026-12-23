@@ -94,6 +94,9 @@ EDGAR_FTS_URL = "https://efts.sec.gov/LATEST/search-index"
 # Politeness sleep between paginated calls (SEC publishes 10 req/sec ceiling).
 SEC_RATE_LIMIT_SLEEP = 0.15
 
+# SEC can answer HTTP 200 with a page that says this. It is a refusal like HTTP 403.
+REFUSAL = b"Your Request Originates from an Undeclared Automated Tool"
+
 # Pagination: EDGAR FTS default page size is 100. Safety cap at 1000 hits per
 # Item query to prevent runaway scans on wide date ranges.
 PAGINATION_PAGE_SIZE = 100
@@ -308,9 +311,9 @@ def _http_get_with_retries(
     Returns Response on success (200), None on permanent failure (logged).
     Caller parses body (JSON or HTML) and handles content-type validation.
 
-    Raises EdgarSearchError if SEC still refuses (403 or 429) after the last attempt.
-    That is about the client and not about this one page, so the caller has to stop
-    and not ask for the next page.
+    Raises EdgarSearchError if SEC still refuses (403, 429 or the page that says so)
+    after the last attempt. That is about the client and not about this one page, so the
+    caller has to stop and not ask for the next page.
     """
     headers = {
         "User-Agent": edgar_user_agent(),
@@ -331,16 +334,18 @@ def _http_get_with_retries(
             backoff *= 2
             continue
 
-        if r.status_code in (429, 403) or r.status_code >= 500:
+        refused = r.status_code in (429, 403) or REFUSAL in r.content
+        if refused or r.status_code >= 500:
             retry_after = r.headers.get("Retry-After")
             if retry_after and retry_after.isdigit():
                 wait = int(retry_after)
             else:
                 wait = backoff
-            log.warning(f"  HTTP {r.status_code} (attempt {attempt}/{max_attempts}); waiting {wait}s")
+            log.warning(f"  HTTP {r.status_code}{', SEC refuses' if refused else ''} "
+                        f"(attempt {attempt}/{max_attempts}); waiting {wait}s")
             if attempt == max_attempts:
                 log.error(f"  HTTP {r.status_code}; giving up after {max_attempts} attempt(s)")
-                if r.status_code in (429, 403):
+                if refused:
                     raise EdgarSearchError(f"SEC refused the request (HTTP {r.status_code}): {url}")
                 return None
             time.sleep(wait)

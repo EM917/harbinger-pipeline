@@ -137,10 +137,14 @@ def test_an_unexpected_error_is_stored_and_no_filing_is_stored_by_half(three_fil
 
 # ---- SEC refuses ----
 
-@pytest.mark.parametrize("code", [403, 429])
-def test_the_scan_stops_when_sec_refuses(three_filings, scan, code):
+REFUSAL_PAGE = "<h1>Your Request Originates from an Undeclared Automated Tool</h1>"
+
+
+@pytest.mark.parametrize("code, page", [(403, ""), (429, ""), (200, REFUSAL_PAGE)])
+@pytest.mark.parametrize("refused_at", ["-index.htm", "body.htm"])
+def test_the_scan_stops_when_sec_refuses(three_filings, scan, code, page, refused_at):
     three_filings.documents = lambda url: (
-        three_filings.normal_document(url) if folder(FIRST) in url else Response(code))
+        Response(code, page) if folder(SECOND) in url and url.endswith(refused_at) else three_filings.normal_document(url))
     exit_code, db_path = scan("--week", WEEK)
     assert exit_code == 1
     assert status(db_path) == "failed"
