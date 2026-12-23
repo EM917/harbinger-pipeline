@@ -87,7 +87,10 @@ a sign of a share sale or a company purchase follows within 400 characters.
 
 The list:
 
-- shares (but not "shares its data"), share capital, common, preferred or capital stock
+- shares after a number or after million, all, any, the, its, such, of, outstanding, issued,
+  ordinary, common, preferred, sell, sold, buy, purchase or issue; "shares of"; "Shares" with a
+  capital letter. In "each party shares its data" the word is a verb and does not count
+- share capital; common, preferred or capital stock
 - equity, membership, partnership or limited liability company interests; common,
   preferred, membership or partnership units
 - promissory, convertible, senior or secured notes; warrants to purchase; "Notes",

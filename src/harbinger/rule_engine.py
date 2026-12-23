@@ -92,7 +92,9 @@ def _agreements(*kinds: str) -> list[str]:
 _NEAR = ".{0,400}?"
 _IN_NAME = "(?:shares?|stock|equity|securities|assets?|notes?|debt|warrants?)"
 _SHARES_OR_COMPANY = "|".join((
-    r"shares\b(?! (?:its|their|the))", "share capital", "(?:common|preferred|capital) stock",
+    # "Shares" as a noun. In "each party shares its data" it is a verb.
+    r"(?:\d+|million|all|any|the|its|such|of|outstanding|issued|ordinary|common|preferred|sell|sold|buy|purchase|issue)"
+    r" shares\b", r"(?-i:Shares)\b", r"shares of\b", "share capital", "(?:common|preferred|capital) stock",
     "(?:equity|membership|partnership|liability company) interest", "(?:common|preferred|membership|partnership) units",
     "(?:promissory|convertible|senior|secured) note", r"(?-i:Notes|Warrants?)\b", "warrants? to purchase",
     r"investors?\b(?! (?:relations|are|should))", "registration rights", "rights agent",

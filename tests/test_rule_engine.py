@@ -269,6 +269,11 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Data Acquisition Agreement with Example Labs. Investor Relations will answer questions", None),
     ("a Technology Exchange Agreement with Example Foundry. It contains Representations and Warranties", None),
     ("a Technology Exchange Agreement, under which each side shares its process data", None),
+    ("a Technology Exchange Agreement with Example Foundry, under which each party shares process technology with the "
+     "other for ten years", None),
+    ("a Data Acquisition Agreement with Example Hospital, which shares de-identified patient images with the Company "
+     "for five years", None),
+    ("a Rights Agreement with Example Studio for three films. Each party shares equally in the net profits", None),
     ("a Unit Purchase Agreement for 40 compressor units", None),
     ("a Subscription Agreement with Example Hospital for its imaging software", None),
     ("a Rights Agreement with Example Studio for three films", None),
@@ -301,6 +306,17 @@ def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
 def test_the_same_name_is_noise_with_a_sign_of_a_share_sale_or_company_purchase(contract, tag):
     result = triage(f"Item 1.01 Entry into a Material Definitive Agreement. The Company entered into {contract}.")
     assert (result.surfaced, {t.tag for t in result.tags}) == (False, {tag})
+
+
+@pytest.mark.parametrize("sign", [
+    "5,000,000 shares", "2 million shares", "all shares", "any shares", "the shares", "its shares", "such shares",
+    "the sale of shares", "outstanding shares", "newly issued shares", "ordinary shares", "common shares",
+    "preferred shares", "will sell shares", "sold shares", "to buy shares", "to purchase shares", "will issue shares",
+    "Class A shares of Target", "American Depositary Shares",
+])
+def test_each_sign_of_a_share_sale_or_company_purchase(sign):
+    result = triage(f"The Company entered into an Exchange Agreement with Example Ltd. The terms cover this: {sign}.")
+    assert ({t.tag for t in result.tags}, result.surfaced) == ({"warrant_exchange"}, False)
 
 
 # ---- company names, hidden characters, glued words ----
