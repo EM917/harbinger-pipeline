@@ -287,7 +287,7 @@ _TICKER_TAIL_RE = re.compile(r"\s{2,}\(([A-Z][A-Z0-9.\-]*)(?:,\s*[A-Z][A-Z0-9.\-
 
 
 def parse_display_name(s: str) -> tuple[str | None, str, str | None]:
-    """Parse an EDGAR FTS `display_names[0]` string into (ticker, company, cik).
+    """Parse one of the EDGAR FTS `display_names` into (ticker, company, cik).
 
     Examples:
       "REALLOYS INC.  (ALOY)  (CIK 0001567900)" -> ("ALOY", "REALLOYS INC.", "0001567900")
@@ -313,6 +313,14 @@ def parse_display_name(s: str) -> tuple[str | None, str, str | None]:
         company = s_no_cik.rstrip()
 
     return ticker, company, cik
+
+
+def filer(source: dict) -> tuple[str | None, str, str | None]:
+    """The (ticker, company, CIK) of a search result. If several companies filed together,
+    this is the first one with a ticker."""
+    names = [parse_display_name(name) for name in source.get("display_names") or [""]]
+    ticker, company, cik = next((name for name in names if name[0]), names[0])
+    return ticker, company, cik or next(iter(source.get("ciks") or []), None)
 
 
 # ---------------------------------------------------------------------------
@@ -797,8 +805,7 @@ def fetch_excerpts_for_hits(
         for hit in hits:
             src = hit.get("_source", {})
             adsh = src.get("adsh")
-            ciks = src.get("ciks", [])
-            cik = ciks[0] if ciks else ""
+            _, _, cik = filer(src)
             if not adsh or not cik:
                 continue
             pair = (adsh, item)
@@ -924,15 +931,11 @@ def render_digest(
             src = hit["_source"]
             adsh = src.get("adsh", "")
             file_date = src.get("file_date", "")
-            ciks = src.get("ciks", [])
-            cik = ciks[0] if ciks else ""
             sics = src.get("sics", [])
             sic = sics[0] if sics else "?"
-            display_names = src.get("display_names", [])
-            display_name = display_names[0] if display_names else ""
             all_items = src.get("items", [])
 
-            ticker, company, _ = parse_display_name(display_name)
+            ticker, company, cik = filer(src)
             ticker_display = ticker if ticker else "[no ticker]"
             url = filing_url(cik, adsh) if cik and adsh else "(URL unavailable)"
             items_str = ", ".join(all_items) if all_items else "(none)"

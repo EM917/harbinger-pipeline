@@ -125,6 +125,16 @@ def test_a_stored_filing_is_decided_again_when_edgar_no_longer_gives_a_ticker(ed
     assert rows(db_path, "SELECT scan_status, (SELECT COUNT(*) FROM meta_unparseable_hits) FROM weekly_scans") == [("success", 0)]
 
 
+def test_companies_that_file_together_need_one_ticker_between_them(edgar, scan):
+    edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.", ciks=["0000000777", "0000000001"],
+                     display_names=["Example Sub LLC  (CIK 0000000777)", "Test Filer Inc.  (TEST)  (CIK 0000000001)"],
+                     sics=["", "3674"])
+    _, db_path = scan("--week", WEEK)
+    assert rows(db_path, "SELECT ticker, company_name, cik, sic_code, is_candidate, scan_status FROM raw_hits "
+                         "JOIN triage_decisions USING (accession_number), weekly_scans") == [
+        ("TEST", "Test Filer Inc.", "0000000001", "3674", 1, "success")]
+
+
 @pytest.mark.parametrize("fields, form", [
     ({"form": "8-K/A", "file_type": "EX-10.1", "root_forms": ["8-K"]}, "8-K/A"),
     ({"form": None, "file_type": "EX-10.1", "root_forms": ["8-K"]}, "8-K"),

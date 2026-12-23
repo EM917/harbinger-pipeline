@@ -118,11 +118,11 @@ from edgar_monitor import (  # noqa: E402
     fetch_document_body,
     fetch_item_hits,
     fetch_main_document,
+    filer,
     filter_by_sic,
     load_config,
     one_hit_per_filing,
     parse_date_range,
-    parse_display_name,
     parse_item_codes,
     parse_sic_codes,
 )
@@ -396,9 +396,7 @@ def record_unparseable_hit(
     Returns True iff a new row was inserted (False = accession already recorded).
     """
     display = (src.get("display_names") or [""])[0]
-    ticker, _company, cik_dn = parse_display_name(display)
-    ciks = src.get("ciks", [])
-    cik = ciks[0] if ciks else cik_dn
+    ticker, _company, cik = filer(src)
     sics = src.get("sics", [])
     filing_type = src.get("form") or (src.get("root_forms") or ["8-K"])[0]
     cur = conn.execute(
@@ -725,10 +723,7 @@ def scan_and_store(
         src = hit["_source"]
         adsh = src["adsh"]
         trigger_item = trigger_items[adsh]
-        display = (src.get("display_names") or [""])[0]
-        ticker, company, cik_dn = parse_display_name(display)
-        ciks = src.get("ciks", [])
-        cik = ciks[0] if ciks else cik_dn
+        ticker, company, cik = filer(src)
         stored = conn.execute(
             "SELECT ticker, company_name, cik, body_text, rejection_label, manual_override "
             "FROM raw_hits JOIN triage_decisions USING (accession_number) WHERE accession_number = ?", (adsh,)
@@ -743,7 +738,7 @@ def scan_and_store(
             if newly:
                 counters["unparseable_new"] += 1
                 log.warning(
-                    f"[unparseable] {adsh}: {reason} (display={display!r}) — cannot enter raw_hits "
+                    f"[unparseable] {adsh}: {reason} (company={company!r}) — cannot enter raw_hits "
                     f"(ticker/cik NOT NULL); persisted to meta_unparseable_hits for recovery"
                 )
             else:
