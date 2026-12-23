@@ -651,6 +651,9 @@ def test_the_loan_in_the_next_heading_does_not_make_a_company_suffix():
     ("a Supply Agree\u00adment", "Supply Agree\u00adment"),
     ("a Sup\u2060ply\ufeffAgreement\u200b", "Sup\u2060ply\ufeffAgreement"),
     ("the\u200bSupply Agreement", "Supply Agreement"),
+    ("a\u200bsupply agreement", "supply agreement"),
+    ("A\u200bSUPPLY\u200bAGREEMENT", "SUPPLY\u200bAGREEMENT"),
+    ("a\u200bsup\u00adply\n2\nagreement", "sup\u00adply\n2\nagreement"),
     *((f"a Sup{char}ply Agreement", f"Sup{char}ply Agreement")
       for char in "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"),
     ("a SupplyAgreement", "SupplyAgreement"),
@@ -660,6 +663,11 @@ def test_the_loan_in_the_next_heading_does_not_make_a_company_suffix():
 def test_hidden_characters_and_glued_words_do_not_hide_a_name(text, phrase):
     [tag] = find_tags(text)
     assert (tag.tag, tag.phrase, text[tag.start:tag.end]) == ("supply", phrase, phrase)
+
+
+def test_a_zero_width_space_does_not_make_a_look_alike_a_contract():
+    text = "The Company signed an\u200bequity\u200bdistribution\u200bagreement with a bank."
+    assert set(phrases(text)) <= {"equity_financing"}
 
 
 @pytest.mark.parametrize("gap", ["\n2\n", "\n- 2 -\n", "\nPage 2 of 5\n", "\n\n      2\n\n\n", "\n2\n3\n", "\n 2 \n<PAGE>\n  ", "\n2\n\nTable of Contents\n",

@@ -36,6 +36,7 @@ OVER_MARKET_CAP = "over_market_cap"
 # Pattern helpers
 # ---------------------------------------------------------------------------
 
+_ZERO_WIDTH_SPACE = "\u200b"
 # Left out before names are matched. Soft hyphens, zero-width spaces and similar characters do
 # not show on the page. A page number on a line of its own can stand in the middle of a name:
 # "a Supply", "- 2 -", "Agreement". Some pages start with a link to the table of contents.
@@ -314,28 +315,41 @@ class TriageResult:
     cap_resolved: bool | None = None  # None: no market-cap limit applied. False: limit set, cap unknown
 
 
-def find_tags(body_text: str) -> tuple[Tag, ...]:
-    """Every agreement type named in the text, each at its first mention, in text order.
-
-    A noise name counts only behind the first heading like "Item 1.01", if there is one. The
-    cover page in front of it lists the company's securities, such as "8.50% Senior Notes".
-    A filing about a data center gets no lease tag: the other side is often a customer."""
+def _visible(body_text: str) -> tuple[str, list[int]]:
+    """The text without what _SKIPPED finds, and the position of each character in body_text."""
     kept, last = [], 0
     for m in _SKIPPED.finditer(body_text):
         kept += range(last, m.start())
         last = m.end()
     kept += range(last, len(body_text))
-    visible = "".join(body_text[i] for i in kept)
+    return "".join(body_text[i] for i in kept), kept
+
+
+def find_tags(body_text: str) -> tuple[Tag, ...]:
+    """Every agreement type named in the text, each at its first mention, in text order.
+
+    A noise name counts only behind the first heading like "Item 1.01", if there is one. The
+    cover page in front of it lists the company's securities, such as "8.50% Senior Notes".
+    A filing about a data center gets no lease tag: the other side is often a customer.
+
+    A zero-width space can stand inside a word, or be the only gap between two words. So a
+    commercial name that is not found without it is looked for again with a space in its place."""
+    visible, kept = _visible(body_text)
+    readings = [(visible, kept)]
+    if _ZERO_WIDTH_SPACE in body_text:
+        readings.append(_visible(body_text.replace(_ZERO_WIDTH_SPACE, " ")))
     heading = _ITEM_HEADING.search(visible)
     cover_end = heading.start() if heading else 0
     found = []
     for tag, (group, _) in _TAGS.items():
         if tag == "lease" and _DATA_CENTER.search(visible):
             continue
-        m = _COMPILED[tag].search(_hide_lookalikes(tag, visible), cover_end if group == NOISE else 0)
-        if m:
-            start, end = kept[m.start()], kept[m.end() - 1] + 1
-            found.append(Tag(tag, group, body_text[start:end], start, end))
+        for text, positions in readings if group == COMMERCIAL else readings[:1]:
+            m = _COMPILED[tag].search(_hide_lookalikes(tag, text), cover_end if group == NOISE else 0)
+            if m:
+                start, end = positions[m.start()], positions[m.end() - 1] + 1
+                found.append(Tag(tag, group, body_text[start:end], start, end))
+                break
     return tuple(sorted(found, key=lambda t: (t.start, t.tag)))
 
 

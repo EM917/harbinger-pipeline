@@ -37,7 +37,8 @@ back: `harbinger recent --all` shows it, and the weekly scan stores it with its 
 Wording is matched in any letter case, with spaces, dashes or nothing between the words. The
 last word can be singular or plural. A noise name has to end at the end of a word, so
 "registered directly" and "noteholders" do not count. Characters that do not show on the
-page, such as zero-width spaces, are ignored, and so is a page number on a line of its own
+page, such as soft hyphens, are ignored. If a zero-width space is the only gap between two
+words, a commercial name is still found. Also ignored is a page number on a line of its own
 between two words, also with "Table of Contents" behind it.
 "Example" is a filing in `data/funnel_log.db`.
 
@@ -304,9 +305,6 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   Carbon Credit Agreements. An "Emission Credit Agreement" is still tagged `debt`.
 - **A company name can look like a contract.** "Example Supply and Logistics Loan
   Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc.
-- **A hidden character can be the only gap between two words.** It is ignored, so "THE" and
-  "SUPPLY AGREEMENT" become one word and the name is not found. If the letter case changes
-  there, as in "the" and "Supply Agreement", it is found.
 - **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
   sells shares for the company is tagged `distribution`.
 - **The filer can be the landlord or the lessor.** "An Equipment Lease Agreement" is tagged
