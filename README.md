@@ -15,7 +15,8 @@ this tool set 165 of those labels, and a person set the other 16.)
 Harbinger reads those filings and shows you the ones about **supply, licensing,
 distribution, partnership, customer and manufacturing contracts**. For each one it
 gives the exact words that made it stand out and a link to the filing, so you can
-check it yourself.
+check it yourself. It also shows the filings that it cannot place, because one of them can
+be such a contract too.
 
 What you can do with the result:
 
@@ -106,9 +107,11 @@ harbinger classify 0001829126-26-005453
 Each filing is a download, so a whole week takes a while. `--limit 20` reads only the
 newest 20, and the command then tells you how to continue. A filing that arrives before you
 continue can be missing from the later parts: start again without `--skip` to see it.
-`--all` also shows the filings that were held back. edgartools keeps copies of downloads in `~/.edgar`. If a copy
-has no readable text in it, because SEC sent an error page or the download broke off,
-Harbinger asks SEC for that filing again.
+`--all` also shows the filings that were held back.
+
+edgartools keeps copies of downloads in `~/.edgar`. If a copy has no readable text in it,
+because SEC sent an error page or the download broke off, Harbinger asks SEC for that
+filing again.
 
 SEC gives a company a new number (CIK) when it forms a holding company, for example, and
 leaves the older filings under the old number. Harbinger searches both numbers if the change
@@ -214,12 +217,14 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 - **The search fails, stops early or gives a broken answer:** the command says why, prints
   no result and exits with status 1. This also covers an answer without a number of
   results or with more results than that number, a filing that was not asked for, and a
-  search that EDGAR itself marks as cut short. If EDGAR gives fewer different documents than it reported, Harbinger reads
-  the list up to three times and then stops with both numbers. With `--ticker`, the
-  command also stops if it cannot get SEC's current list of tickers.
+  search that EDGAR itself marks as cut short. If EDGAR gives fewer different documents
+  than it reported, Harbinger reads the list up to three times and then stops with both
+  numbers. With `--ticker`, the command also stops if it cannot get SEC's current list of
+  tickers.
 - **A filing cannot be read:** after a second try, it is surfaced with the reason
-  `text_unavailable`, so that you can open it yourself. If none of the filings can be
-  read, that is an outage: the command prints no result and exits with status 1.
+  `text_unavailable`, so that you can open it yourself. If this happens to every filing,
+  it is an outage: the command prints no result and exits with status 1. A document
+  without text, such as a PDF, gets the same reason, but it does not count as an outage.
 - **SEC refuses a request (HTTP 403 or 429):** the command stops at once, prints no result
   and exits with status 1.
 - **The request has to change:** the command says what is wrong and exits with status 2.

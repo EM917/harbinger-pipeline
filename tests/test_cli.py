@@ -86,7 +86,7 @@ def test_an_unread_filing_is_announced(filings, capsys):
     assert main(WEEK) == 0
     out, err = capsys.readouterr()
     assert "surfaced: yes (text_unavailable)" in out
-    assert "The text of 1 could not be fetched" in err
+    assert "The text of 1 could not be read" in err
 
 
 @pytest.mark.parametrize("output", ["text", "json", "jsonl"])
