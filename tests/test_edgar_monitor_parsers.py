@@ -45,13 +45,17 @@ Run via pytest:  pytest tests/test_edgar_monitor_parsers.py
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from edgar_monitor import parse_display_name, extract_item_section  # noqa: E402
+from conftest import Response  # noqa: E402
+from edgar_monitor import extract_item_section, fetch_document_body, parse_display_name  # noqa: E402
 
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "week1_bodies"
 
@@ -261,6 +265,28 @@ def test_parse_display_name_pinned():
 def test_extract_item_section_pinned():
     failures = run_extract()
     assert not failures, "extract_item_section regressions:\n" + "\n".join(failures)
+
+
+@pytest.mark.parametrize("html, text", [
+    ("<p>Supply<br/>Agreement</p>", "Supply Agreement"),
+    ("<p>Supply</p><p>Agreement</p>", "Supply Agreement"),
+    ("<div>Supply</div>Agreement", "Supply Agreement"),
+    ("Supply<div>Agreement</div>", "Supply Agreement"),
+    ("<ul><li>Supply<li>Agreement</ul>", "Supply Agreement"),
+    ("<table><tr><td>10.1</td><td>Supply</td></tr><tr><td>Agreement</td></tr></table>", "10.1 Supply Agreement"),
+    ("<p><b>I</b>tem 1.01 <font>S</font>upply <i>Agree</i>ment</p>", "Item 1.01 Supply Agreement"),
+    ("<ix:nonNumeric>Sup</ix:nonNumeric>ply&nbsp;Agreement", "Supply Agreement"),
+])
+def test_words_are_separate_where_a_browser_separates_them(edgar, html, text):
+    edgar.documents = lambda url: Response(body=html)
+    got = fetch_document_body("1", "0000000001-26-000001", "body.htm", edgar, logging.getLogger("t"))
+    assert got == (text, None)
+
+
+def test_a_document_without_text_counts_as_unread(edgar):
+    edgar.documents = lambda url: Response(body="<p> </p><img src='page1.jpg'>")
+    got = fetch_document_body("1", "0000000001-26-000001", "body.htm", edgar, logging.getLogger("t"))
+    assert got == (None, "the document has no text")
 
 
 def main() -> int:

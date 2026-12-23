@@ -533,6 +533,15 @@ _ITEM_HEADER_RE = re.compile(r"Item\s+(\d+\.\d+)\.?\s*", re.IGNORECASE)
 _MIN_SECTION_CONTENT = 50
 
 
+# A browser starts a new line or a new cell at these tags, so the words before and
+# after them are separate words. Other tags can sit inside a word: "<b>I</b>tem".
+_BREAKING_TAGS = [
+    "address", "article", "aside", "blockquote", "br", "caption", "center", "dd", "div", "dl", "dt", "fieldset",
+    "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main",
+    "nav", "ol", "p", "pre", "section", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+]
+
+
 def fetch_filing_index(
     cik: str, accession: str, session: requests.Session, log: logging.Logger,
 ) -> tuple[str | None, str | None]:
@@ -601,8 +610,9 @@ def fetch_document_body(
     cik: str, accession: str, filename: str, session: requests.Session, log: logging.Logger,
 ) -> tuple[str | None, str | None]:
     """Fetch the primary 8-K document, return (cleaned_text, error).
-    Cleaning pipeline: bs4 no-separator + whitespace collapse (handles
-    `<b>I</b>tem` split issue verified on CRWV sample plan-phase)."""
+    Cleaning pipeline: a space at both ends of every line, paragraph and table cell,
+    bs4 no-separator (handles `<b>I</b>tem` split issue verified on CRWV sample
+    plan-phase), then whitespace collapse."""
     try:
         cik_int = str(int(cik))
     except (ValueError, TypeError):
@@ -625,9 +635,14 @@ def fetch_document_body(
         return None, f"doc parse failed: {e}"
     for tag in soup(["script", "style"]):
         tag.decompose()
+    for tag in soup(_BREAKING_TAGS):
+        tag.insert(0, " ")
+        tag.append(" ")
     raw_text = soup.get_text("", strip=False)
     raw_text = html.unescape(raw_text)
     cleaned = re.sub(r"\s+", " ", raw_text).strip()
+    if not cleaned:
+        return None, "the document has no text"
     return cleaned, None
 
 
