@@ -85,6 +85,12 @@ def _export(args: argparse.Namespace) -> None:
               + ", ".join(f"{week} ({status})" for week, status in gaps.items()))
 
 
+def _mcp(args: argparse.Namespace) -> None:
+    from harbinger.mcp_server import server
+
+    server.run("stdio")
+
+
 def _at_least(minimum: int):
     def number(value: str) -> int:
         if int(value) < minimum:
@@ -121,6 +127,8 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("database", type=Path)
     export.set_defaults(run=_export)
 
+    mcp = commands.add_parser("mcp", help="run the MCP server on stdin and stdout, for AI tools")
+    mcp.set_defaults(run=_mcp)
     return parser
 
 
