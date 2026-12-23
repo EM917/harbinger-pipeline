@@ -291,7 +291,7 @@ def test_a_week_can_lie_in_two_years(edgar, scan):
 def test_a_week_is_complete_when_monday_to_friday_were_scanned(edgar, scan, capsys):
     _, db_path = scan(*days(MONDAY, WEDNESDAY))
     assert status(db_path) == "partial"
-    assert "no complete scan: 2026-10-01, 2026-10-02" in capsys.readouterr().out
+    assert "no complete scan with the same items and SIC codes on: 2026-10-01, 2026-10-02\n" in capsys.readouterr().out
     scan(*days(THURSDAY, FRIDAY), "--allow-rescan")
     assert status(db_path) == "success"
 
@@ -316,12 +316,13 @@ def test_later_parts_can_cover_a_failed_or_cut_off_week_together(edgar, scan, fi
 
 
 @pytest.mark.parametrize("other", [("--items", "5.02"), ("--sic", "3674")])
-def test_a_run_for_something_else_does_not_cover_a_failed_one(edgar, scan, other):
+def test_a_run_for_something_else_does_not_cover_a_failed_one(edgar, scan, capsys, other):
     edgar.search = outage
     _, db_path = scan("--week", WEEK)
     edgar.search = edgar.normal_search
     scan("--week", WEEK, *other)
     assert status(db_path) == "failed"
+    assert "no later run with the same items and SIC codes covers: 2026-09-28, " in capsys.readouterr().out
     scan("--week", WEEK, "--items", "1.01,5.02")
     assert status(db_path) == "success"
 

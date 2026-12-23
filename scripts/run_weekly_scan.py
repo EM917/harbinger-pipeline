@@ -289,9 +289,9 @@ def week_status(conn: sqlite3.Connection, scan_week: str) -> tuple[str, list[str
         "AND accession_number NOT IN (SELECT accession_number FROM raw_hits)", (scan_week,)
     ).fetchone()
     gaps = [f"{text}: {', '.join(sorted(days))}" for text, days in (
-        ("a run did not finish, and no later run covers", failed),
-        (f"cut off at {PAGINATION_MAX_HITS} hits; scan fewer days at a time", cut_off),
-        ("no complete scan", not_scanned - failed - cut_off),
+        ("a run did not finish, and no later run with the same items and SIC codes covers", failed),
+        (f"cut off at {PAGINATION_MAX_HITS} hits; scan fewer days at a time, with the same items and SIC codes", cut_off),
+        ("no complete scan with the same items and SIC codes on", not_scanned - failed - cut_off),
     ) if days]
     if unread:
         gaps.append(f"the text of {unread} filings; run the week again with --allow-rescan to fetch it. If that does "

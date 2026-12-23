@@ -257,7 +257,7 @@ in the database has a status, and `harbinger export` names the weeks that are no
 
 | Status | Meaning | What to do |
 |---|---|---|
-| `failed` | a scan did not finish: the search gave fewer results than EDGAR reported, SEC refused the requests, or the scan was interrupted | run the same command again. It skips the filings it already has |
+| `failed` | a scan did not finish: the search gave fewer results than EDGAR reported, SEC refused the requests, or the scan was interrupted | run the same command again. It skips the filings it already has. A run with fewer items or industry codes does not replace the failed one |
 | `partial` | a weekday was not scanned, a filing's text could not be fetched, a result has no ticker, or a search was cut off at 1000 results | the end of the scan says what is missing. Add `--allow-rescan` to run the week again and fetch missing texts. For a cut-off search, scan a few days of the week at a time with `--start-date` and `--end-date` |
 | `success` | Monday to Friday were scanned, and every filing in your industries was read, by the script or by you | nothing |
 
