@@ -95,6 +95,25 @@ def test_a_filing_held_back_by_the_limit_is_decided_again(edgar, scan, monkeypat
         (SUPPLY_AND_LOAN, "supply"), (LOAN, "debt")]
 
 
+@pytest.mark.parametrize("held_back", [True, False])
+@pytest.mark.parametrize("names", [["Test Filer Inc.  (CIK 0000000001)"], []])
+def test_a_stored_filing_is_decided_again_when_edgar_no_longer_gives_a_ticker(edgar, scan, monkeypatch, held_back, names):
+    edgar.add_filing(SUPPLY_AND_LOAN, HEADER + "the Company entered into a Supply Agreement.")
+    monkeypatch.setattr(run_weekly_scan, "get_market_cap_mm", lambda *args, **kwargs: 6_000.0)
+    if held_back:
+        scan("--week", WEEK, "--max-market-cap-mm", "5000")
+    else:
+        edgar.documents = lambda url: Response(503)
+        scan("--week", WEEK)
+    edgar.documents = edgar.normal_document
+    edgar.filings[SUPPLY_AND_LOAN][0]["display_names"] = names
+    _, db_path = scan("--week", WEEK, "--allow-rescan")
+    assert rows(db_path, "SELECT ticker, company_name, cik, is_candidate, rejection_label, body_text IS NULL "
+                         "FROM raw_hits JOIN triage_decisions USING (accession_number)") == [
+        ("TEST", "Test Filer Inc.", "0000000001", 1, None, 0)]
+    assert rows(db_path, "SELECT scan_status, (SELECT COUNT(*) FROM meta_unparseable_hits) FROM weekly_scans") == [("success", 0)]
+
+
 @pytest.mark.parametrize("fields, form", [
     ({"form": "8-K/A", "file_type": "EX-10.1", "root_forms": ["8-K"]}, "8-K/A"),
     ({"form": None, "file_type": "EX-10.1", "root_forms": ["8-K"]}, "8-K"),

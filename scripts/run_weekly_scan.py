@@ -28,7 +28,8 @@ What the runner promises:
   the week is marked partial. The next run fetches it again. A page without any item
   number ("Item 1.01") is not the filing, so it does not count as its text.
 - A hit without a ticker and CIK cannot go into raw_hits. It is kept with its
-  full search result in meta_unparseable_hits, and the week is marked partial.
+  full search result in meta_unparseable_hits, and the week is marked partial. If the
+  filing is already stored, its stored ticker and CIK are used.
 - The tagger reads the filing itself, never the 300-character excerpt. The text is
   the same as in the harbinger command. Press releases are stored for the reader and
   do not change the decision.
@@ -728,6 +729,12 @@ def scan_and_store(
         ticker, company, cik_dn = parse_display_name(display)
         ciks = src.get("ciks", [])
         cik = ciks[0] if ciks else cik_dn
+        stored = conn.execute(
+            "SELECT ticker, company_name, cik, body_text, rejection_label, manual_override "
+            "FROM raw_hits JOIN triage_decisions USING (accession_number) WHERE accession_number = ?", (adsh,)
+        ).fetchone()
+        if stored and not (ticker and cik):  # an earlier search result had them
+            ticker, company, cik = stored[:3]
         if not ticker or not cik:
             counters["meta_unparseable"] += 1
             reason = f"unparseable FTS metadata: ticker={ticker!r}, cik={cik!r}"
@@ -743,11 +750,7 @@ def scan_and_store(
                 log.info(f"[unparseable] {adsh}: already recorded in meta_unparseable_hits — skipped")
             continue
 
-        stored = conn.execute(
-            "SELECT body_text, rejection_label, manual_override "
-            "FROM raw_hits JOIN triage_decisions USING (accession_number) WHERE accession_number = ?", (adsh,)
-        ).fetchone()
-        body, label, by_a_person = stored or (None, None, False)
+        body, label, by_a_person = stored[3:] if stored else (None, None, False)
         if by_a_person or (body is not None and label != OVER_MARKET_CAP):
             counters["skipped_existing"] += 1
             log.info(f"[skip] {adsh} ({ticker}): already stored")
