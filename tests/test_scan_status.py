@@ -241,6 +241,16 @@ def test_a_refusal_at_a_press_release_does_not_lose_the_press_release(edgar, sca
     assert rows(db_path, "SELECT exhibit_99_text FROM raw_hits")[0][0].startswith("[EX-99.1 press.htm]")
 
 
+def test_an_error_page_does_not_say_that_a_filing_has_no_press_release(edgar, scan, capsys):
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
+    maintenance = Response(body="<h1>SEC.gov is down for scheduled maintenance</h1>")
+    # The first request for the index is for the 8-K, the second for the press releases.
+    edgar.documents = lambda url: (
+        maintenance if edgar.document_urls.count(url) == 2 and url.endswith("-index.htm") else edgar.normal_document(url))
+    scan("--week", WEEK)
+    assert "0 filings had none, not complete for 1 filings" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("missing, stored, summary", [
     ((), "[EX-99.1 one.htm] News | [EX-99.2 two.htm] News", "fetched for 1 filings, 0 filings had none, not complete for 0"),
     (("one.htm",), "[EX-99.1 one.htm could not be fetched: doc fetch failed] | [EX-99.2 two.htm] News",

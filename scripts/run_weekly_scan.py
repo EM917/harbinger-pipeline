@@ -458,7 +458,8 @@ def fetch_exhibit_99_text(
     here can change it. Multiple EX-99 docs are concatenated under
     '[EX-99.N filename]' headers, capped at EXHIBIT_99_MAX_DOCS. The stored text
     names the documents that are missing in it. The full text of each document is
-    stored, never a truncated excerpt.
+    stored, never a truncated excerpt. Nothing tells a press release from an error page
+    that SEC sends with HTTP 200 in its place, so such a page would be stored.
     """
     try:
         cik_int = str(int(cik))
@@ -478,7 +479,8 @@ def fetch_exhibit_99_text(
     except Exception as e:
         return None, f"EX-99 index parse failed: {e}"
     if not entries:
-        return None, None
+        # Every index lists the 8-K itself. An error page with HTTP 200 does not.
+        return None, None if b"8-K" in r.content else "EX-99 index fetch failed: the answer is not a filing index"
 
     dropped = entries[EXHIBIT_99_MAX_DOCS:]
     entries = entries[:EXHIBIT_99_MAX_DOCS]
