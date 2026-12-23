@@ -218,12 +218,20 @@ python scripts/run_weekly_scan.py --week 2026-W22 --execute   # scans
 harbinger export data/scans.db
 ```
 
-Scan a week after it has ended. The script refuses days that are not over yet. A scan is stored as `failed` when it starts, and the
-status changes when it gets to the end. So a failed search, a refusal by SEC, Ctrl-C or
-a power cut never looks like a week without deals, and you can run the same command
-again. A week with a filing that could not be fetched, or a result without a ticker, is
-marked `partial`.
-There is no company-size filter unless you ask for one with `--max-market-cap-mm`.
+Scan a week after it has ended. The script refuses days that are not over yet. Each week
+in the database has a status, and `harbinger export` names the weeks that are not a
+`success`:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `failed` | a scan did not finish: the search gave fewer results than EDGAR reported, SEC refused the requests, or the scan was interrupted | run the same command again. It skips the filings it already has |
+| `partial` | a weekday was not scanned, a filing's text could not be fetched, a result has no ticker, or a search was cut off at 1000 results | the end of the scan says what is missing. Add `--allow-rescan` to run the week again and fetch missing texts. For a cut-off search, scan a few days at a time with `--start-date` and `--end-date` |
+| `success` | Monday to Friday were scanned, and every filing was read | nothing |
+
+A scan is stored as `failed` when it starts, and the status changes when it gets to the
+end. So Ctrl-C or a power cut never looks like a week without deals. There is no
+company-size filter unless you ask for one with `--max-market-cap-mm`. This version of the
+script has been tested offline and has not been run against the live EDGAR yet.
 
 `data/funnel_log.db` is the record of the earlier scans: 260 filings from twelve weeks
 (2026-W21 to W32), with the decisions of that time. The older rules gave each filing

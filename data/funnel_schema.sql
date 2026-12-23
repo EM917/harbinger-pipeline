@@ -34,7 +34,7 @@ CREATE TABLE triage_decisions (
     is_candidate BOOLEAN NOT NULL,     -- 1 if surfaced for a person to read
     triage_method TEXT NOT NULL,       -- version of the rules that decided, e.g. 'agreement_tags_v2'
     triage_evidence TEXT,              -- the reason and the tags, in words
-    manual_override BOOLEAN DEFAULT 0, -- 1 only when a person changed the decision
+    manual_override BOOLEAN DEFAULT 0, -- 1 only when a person changed the decision; a scan never replaces it
     override_reason TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     cap_resolved INTEGER               -- NULL: no market-cap limit was applied. 1 / 0: limit applied,
@@ -69,7 +69,8 @@ CREATE TABLE scan_runs (
                                        --           could not be fetched, or a hit without ticker or CIK
                                        -- 'success' finished without gaps
     raw_count INTEGER,                 -- NULL for a failed run: the count is unknown, not zero
-    error TEXT,
+    error TEXT,                        -- why this run is not a complete scan of its days: it failed, or it was
+                                       -- cut off at 1000 hits. NULL if every filing was listed and asked for
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -83,9 +84,12 @@ CREATE TABLE weekly_scans (
     triaged_count INTEGER NOT NULL,
     candidate_count INTEGER NOT NULL,
     rejection_distribution TEXT,       -- JSON, e.g. {"noise_only": 14}
-    scan_status TEXT NOT NULL,         -- 'failed'  a search failed and no later run covered its dates
-                                       -- 'partial' a run finished with gaps (see notes)
-                                       -- 'success' every run finished without gaps
+    scan_status TEXT NOT NULL,         -- 'failed'  a run did not finish and later complete runs do not
+                                       --           cover its days, or a run is going on right now
+                                       -- 'partial' a day from Monday to Friday has no complete run, a search
+                                       --           was cut off, a text is missing in raw_hits, or a hit is
+                                       --           only in meta_unparseable_hits
+                                       -- 'success' none of these
     scan_duration_seconds REAL,
     notes TEXT
 );

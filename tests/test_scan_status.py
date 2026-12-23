@@ -1,4 +1,4 @@
-"""The status of a week: a gap is never hidden."""
+"""The status of a week: a gap is never hidden, and it goes away once it is closed."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from datetime import datetime, timedelta
 import pytest
 
 import run_weekly_scan
-from conftest import Response
+from conftest import Response, search_answer
 from harbinger.cli import main as harbinger
 
 WEEK = "2026-W40"  # Monday 2026-09-28 to Sunday 2026-10-04
-MONDAY, SUNDAY = "2026-09-28", "2026-10-04"
+MONDAY, WEDNESDAY, THURSDAY, FRIDAY, SUNDAY = "2026-09-28", "2026-09-30", "2026-10-01", "2026-10-02", "2026-10-04"
 HEADER = "Item 1.01 Entry into a Material Definitive Agreement. The Company entered into a "
 FIRST, SECOND, THIRD = (f"0000000001-26-00000{n}" for n in (1, 2, 3))
 
@@ -39,6 +39,16 @@ def three_filings(edgar):
     for accession in (FIRST, SECOND, THIRD):
         edgar.add_filing(accession, HEADER + "Supply Agreement.")
     return edgar
+
+
+def outage(params):
+    return Response(503)
+
+
+def over_the_cap(params):
+    hits = [{"_id": str(n), "_source": {"adsh": str(n), "items": ["1.01"], "sics": ["9999"]}}
+            for n in range(params["from"], params["from"] + 100)]
+    return search_answer(1500, hits)
 
 
 # ---- a scan that is interrupted ----
@@ -184,3 +194,108 @@ def test_an_empty_list_of_industries_in_the_config_is_refused(edgar, scan, tmp_p
 def test_yesterday_can_be_scanned(edgar, scan):
     yesterday = (TODAY - timedelta(1)).isoformat()
     assert scan(*days(yesterday, yesterday))[0] == 0
+
+
+# ---- the days of a week ----
+
+def test_a_week_is_complete_when_monday_to_friday_were_scanned(edgar, scan, capsys):
+    _, db_path = scan(*days(MONDAY, WEDNESDAY))
+    assert status(db_path) == "partial"
+    assert "no complete scan: 2026-10-01, 2026-10-02" in capsys.readouterr().out
+    scan(*days(THURSDAY, FRIDAY), "--allow-rescan")
+    assert status(db_path) == "success"
+
+
+@pytest.mark.parametrize("other", [("--items", "5.02"), ("--sic", "3674")])
+def test_days_scanned_for_something_else_do_not_count(edgar, scan, other):
+    _, db_path = scan(*days(MONDAY, WEDNESDAY))
+    scan(*days(THURSDAY, FRIDAY), "--allow-rescan", *other)
+    assert status(db_path) == "partial"
+
+
+@pytest.mark.parametrize("first, expected", [(outage, "failed"), (over_the_cap, "partial")])
+def test_later_parts_can_cover_a_failed_or_cut_off_week_together(edgar, scan, first, expected):
+    edgar.search = first
+    _, db_path = scan("--week", WEEK)
+    assert status(db_path) == expected
+    edgar.search = edgar.normal_search
+    scan(*days(MONDAY, WEDNESDAY), "--allow-rescan")
+    assert status(db_path) == expected
+    scan(*days(THURSDAY, SUNDAY), "--allow-rescan")
+    assert status(db_path) == "success"
+
+
+@pytest.mark.parametrize("other", [("--items", "5.02"), ("--sic", "3674")])
+def test_a_run_for_something_else_does_not_cover_a_failed_one(edgar, scan, other):
+    edgar.search = outage
+    _, db_path = scan("--week", WEEK)
+    edgar.search = edgar.normal_search
+    scan("--week", WEEK, *other)
+    assert status(db_path) == "failed"
+    scan("--week", WEEK, "--items", "1.01,5.02")
+    assert status(db_path) == "success"
+
+
+@pytest.mark.parametrize("second", [outage, over_the_cap])
+def test_an_incomplete_run_does_not_cover_a_failed_one(edgar, scan, second):
+    edgar.search = outage
+    scan("--week", WEEK)
+    edgar.search = second
+    _, db_path = scan("--week", WEEK)
+    assert status(db_path) == "failed"
+
+
+# ---- filings with gaps ----
+
+def test_a_missing_text_is_fetched_again_and_replaces_the_decision(three_filings, scan, capsys):
+    three_filings.add_filing(SECOND, HEADER + "Credit Agreement.")
+    three_filings.documents = lambda url: (
+        Response(503) if folder(SECOND) in url else three_filings.normal_document(url))
+    _, db_path = scan("--week", WEEK)
+    assert "the text of 1 filings" in capsys.readouterr().out
+    before = rows(db_path, "SELECT * FROM raw_hits JOIN triage_decisions USING (accession_number)")
+    assert scan("--week", WEEK, "--allow-rescan")[0] == 0
+    assert status(db_path) == "partial"
+    assert rows(db_path, "SELECT * FROM raw_hits JOIN triage_decisions USING (accession_number)") == before
+
+    three_filings.documents = three_filings.normal_document
+    three_filings.document_urls.clear()
+    scan("--week", WEEK, "--allow-rescan")
+    assert status(db_path) == "success"
+    assert all(folder(SECOND) in url for url in three_filings.document_urls)
+    assert rows(db_path, "SELECT body_text, fetch_status, fetch_error, is_candidate, rejection_label, tag "
+                         "FROM raw_hits JOIN triage_decisions USING (accession_number) "
+                         f"JOIN agreement_tags USING (accession_number) WHERE accession_number = '{SECOND}'") == [
+        (HEADER + "Credit Agreement.", "success", None, 0, "noise_only", "debt")]
+    assert rows(db_path, "SELECT triaged_count, candidate_count FROM weekly_scans") == [(3, 2)]
+
+
+def test_a_decision_changed_by_a_person_is_never_replaced(edgar, scan):
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
+    edgar.documents = lambda url: Response(503)
+    _, db_path = scan("--week", WEEK)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE triage_decisions SET is_candidate = 0, manual_override = 1, override_reason = 'read it'")
+    before = rows(db_path, "SELECT * FROM raw_hits JOIN triage_decisions USING (accession_number)")
+    edgar.documents = edgar.normal_document
+    scan("--week", WEEK, "--allow-rescan")
+    assert rows(db_path, "SELECT * FROM raw_hits JOIN triage_decisions USING (accession_number)") == before
+
+
+def test_a_hit_without_a_ticker_makes_the_week_partial_until_it_has_one(edgar, scan, capsys):
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.", display_names=["Test Filer Inc.  (CIK 0000000001)"])
+    code, db_path = scan("--week", WEEK)
+    assert code == 0
+    assert status(db_path) == "partial"
+    assert "the ticker or CIK of 1 hits" in capsys.readouterr().out
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
+    scan("--week", WEEK, "--allow-rescan")
+    assert status(db_path) == "success"
+
+
+def test_an_unread_filing_counts_for_its_week_whichever_run_stored_it(edgar, scan):
+    edgar.add_filing(FIRST, HEADER + "Supply Agreement.")
+    edgar.documents = lambda url: Response(503)
+    scan(*days("2026-09-21", SUNDAY), "--scan-week", "2026-W39")
+    _, db_path = scan("--week", WEEK)
+    assert status(db_path) == "partial"

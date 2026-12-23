@@ -35,12 +35,22 @@ watched industry; the week's notes say how many there were (no_sic).
 EDGAR's items= parameter returned stale answers in May 2026; the details are in
 edgar_monitor.py.
 
-Only days that have ended (US/Eastern) can be scanned.
+Only days that have ended (US/Eastern) can be scanned. The status of a week is
+worked out from all of its runs and stored filings:
 
-A finished week is not scanned again without --allow-rescan. Filings already
-stored are skipped, so runs may overlap. A week with more than 1000 hits must be
-split by date; see the last two examples. A failed part keeps the week at
-"failed" until a later run covers the same dates.
+    failed   a run did not finish, and later complete runs do not cover its days
+    partial  a day from Monday to Friday has no complete run, a search was cut off at
+             1000 hits, the text of a filing is missing, or a hit has no ticker or CIK
+    success  none of these
+
+A complete run listed every filing of its days. It covers another run only if it
+asked for at least the same items and SIC codes. Several runs can cover a week
+together, so split a week with more than 1000 hits by date; see the last two examples.
+
+A partial or finished week is not scanned again without --allow-rescan. Filings
+already stored are skipped, except those without their text: they are fetched again,
+and the text, tags and decision are replaced. A decision that a person changed
+(manual_override) is never replaced.
 
 Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
 2 the request has to change and nothing was sent, 130 stopped with Ctrl-C.
@@ -64,7 +74,7 @@ import re
 import sqlite3
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -227,29 +237,57 @@ def recompute_week(conn: sqlite3.Connection, scan_week: str) -> dict:
     }
 
 
-def week_status(conn: sqlite3.Connection, scan_week: str) -> str:
-    """Status of a week from all of its runs.
+def _days(start: str, end: str) -> set[str]:
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    return {(first + timedelta(n)).isoformat() for n in range((last - first).days + 1)}
 
-    A failed search stays 'failed' until a later run that finished covers the same
-    dates, items and SIC codes. So one good run on Thursday cannot hide a failed
-    search on Monday.
+
+def week_status(conn: sqlite3.Connection, scan_week: str) -> tuple[str, list[str]]:
+    """The status of a week and what it lacks, from all of its runs and stored filings.
+
+    A run without an error listed every filing of its days. The days of a failed run,
+    or of one cut off at the 1000-hit cap, stay open until later runs without an error
+    cover them, for at least the same items and SIC codes. Several runs can do that
+    together. So one good run on Thursday cannot hide a failed search on Monday.
     """
     runs = [
-        (start, end, set(json.loads(items)), set(json.loads(sics)), status)
-        for start, end, items, sics, status in conn.execute(
-            "SELECT start_date, end_date, items, sic_codes, run_status FROM scan_runs "
+        (_days(start, end), set(json.loads(items)), set(json.loads(sics)), status, error)
+        for start, end, items, sics, status, error in conn.execute(
+            "SELECT start_date, end_date, items, sic_codes, run_status, error FROM scan_runs "
             "WHERE scan_week = ? ORDER BY id",
             (scan_week,),
         )
     ]
-    for i, (start, end, items, sics, status) in enumerate(runs):
-        covered = any(
-            s <= start and e >= end and it >= items and sc >= sics and st != "failed"
-            for s, e, it, sc, st in runs[i + 1:]
-        )
-        if status == "failed" and not covered:
-            return "failed"
-    return "partial" if any(r[4] == "partial" for r in runs) else "success"
+
+    def not_covered(days: set[str], items: set[str], sics: set[str], by: list[tuple]) -> set[str]:
+        return days.difference(*(d for d, it, sc, _, error in by if error is None and it >= items and sc >= sics))
+
+    monday, sunday = week_to_range(scan_week)
+    weekdays = _days(monday, (date.fromisoformat(monday) + timedelta(4)).isoformat())
+    failed, cut_off, not_scanned = set(), set(), set()
+    for i, (days, items, sics, status, error) in enumerate(runs):
+        if error is not None:
+            (failed if status == "failed" else cut_off).update(not_covered(days, items, sics, runs[i + 1:]))
+        not_scanned |= not_covered(weekdays, items, sics, runs)
+    # By date as well: a run for another week whose dates overlap may have stored a filing first.
+    of_this_week = "(scan_week = ? OR filed_date BETWEEN ? AND ?)"
+    unread, = conn.execute(
+        f"SELECT COUNT(*) FROM raw_hits WHERE {of_this_week} AND body_text IS NULL", (scan_week, monday, sunday)
+    ).fetchone()
+    unparseable, = conn.execute(
+        f"SELECT COUNT(*) FROM meta_unparseable_hits WHERE {of_this_week} "
+        "AND accession_number NOT IN (SELECT accession_number FROM raw_hits)", (scan_week, monday, sunday)
+    ).fetchone()
+    gaps = [f"{text}: {', '.join(sorted(days))}" for text, days in (
+        ("a run did not finish, and no later run covers", failed),
+        (f"cut off at {PAGINATION_MAX_HITS} hits; scan fewer days at a time", cut_off),
+        ("no complete scan", not_scanned - failed - cut_off),
+    ) if days]
+    if unread:
+        gaps.append(f"the text of {unread} filings; run the week again with --allow-rescan to fetch it")
+    if unparseable:
+        gaps.append(f"the ticker or CIK of {unparseable} hits; look them up in meta_unparseable_hits")
+    return "failed" if failed else "partial" if gaps else "success", gaps
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +300,7 @@ def refresh_week(
 ) -> dict:
     """Work out the week's summary row again. Returns the week's figures."""
     week = recompute_week(conn, scan_week)
-    week["scan_status"] = week_status(conn, scan_week)
+    week["scan_status"], week["gaps"] = week_status(conn, scan_week)
     week["raw_count"] = conn.execute(
         "SELECT COALESCE(SUM(raw_count), 0) FROM scan_runs WHERE scan_week = ?", (scan_week,)
     ).fetchone()[0]
@@ -501,7 +539,8 @@ def main() -> int:
                     help="Ignore market-cap cache; re-fetch via yfinance.")
     ap.add_argument("--allow-rescan", action="store_true",
                     help="Permit running a scan_week that already has a weekly_scans row "
-                         "(chunked backfill / recovery). Notes append; raw_count accumulates.")
+                         "(chunked backfill / recovery). Fetches the texts that are still missing. "
+                         "Notes append; raw_count accumulates.")
     ap.add_argument("--execute", action="store_true",
                     help="Actually fetch + write db. Default: dry run (print plan, no HTTP, no writes).")
     args = ap.parse_args()
@@ -603,7 +642,7 @@ def main() -> int:
         run = scan_and_store(conn, args, scan_week, scan_date, start_date, end_date, items, sic_set,
                              excerpt_max_chars, log)
         week = finish_run(conn, run_id, run["status"], f"{run_label} {run['note']}", round(time.time() - t0, 1),
-                          raw_count=run["raw_count"])
+                          raw_count=run["raw_count"], error=run["error"])
     except KeyboardInterrupt:
         code, word, error = 130, "STOPPED", "stopped with Ctrl-C"
     except EdgarSearchError as e:
@@ -668,9 +707,8 @@ def scan_and_store(
 
     # ---- Phase 3: fetch, tag and store each filing ----
     counters = {
-        "inserted": 0, "triaged": 0, "candidates": 0, "skipped_existing": 0,
-        "meta_unparseable": 0, "unparseable_new": 0, "unparseable_existing": 0,
-        "fetch_failed": 0, "recovered_triage": 0,
+        "inserted": 0, "read_again": 0, "candidates": 0, "skipped_existing": 0,
+        "meta_unparseable": 0, "unparseable_new": 0, "fetch_failed": 0,
         "exhibit99_fetched": 0, "exhibit99_none": 0, "exhibit99_failed": 0,
     }
     candidate_tickers: list[str] = []
@@ -697,23 +735,20 @@ def scan_and_store(
                     f"(ticker/cik NOT NULL); persisted to meta_unparseable_hits for recovery"
                 )
             else:
-                counters["unparseable_existing"] += 1
                 log.info(f"[unparseable] {adsh}: already recorded in meta_unparseable_hits — skipped")
             continue
 
-        exists_raw = conn.execute(
-            "SELECT 1 FROM raw_hits WHERE accession_number = ?", (adsh,)
-        ).fetchone() is not None
-        exists_tri = conn.execute(
-            "SELECT 1 FROM triage_decisions WHERE accession_number = ?", (adsh,)
-        ).fetchone() is not None
-        if exists_raw and exists_tri:
+        stored = conn.execute(
+            "SELECT r.scan_week, r.body_text IS NOT NULL, t.accession_number IS NOT NULL, t.manual_override "
+            "FROM raw_hits r LEFT JOIN triage_decisions t USING (accession_number) WHERE accession_number = ?", (adsh,)
+        ).fetchone()
+        stored_week, has_text, has_decision, by_a_person = stored or (scan_week, False, False, False)
+        if by_a_person or (has_text and has_decision):
             counters["skipped_existing"] += 1
-            log.info(f"[skip] {adsh} ({ticker}): already ingested + triaged")
+            log.info(f"[skip] {adsh} ({ticker}): already stored")
             continue
-        if exists_raw and not exists_tri:
-            counters["recovered_triage"] += 1
-            log.warning(f"[recover] {adsh} ({ticker}): raw_hits row exists without triage — tagging it again")
+        if stored:
+            log.info(f"[again] {adsh} ({ticker}): stored without its text or decision")
 
         # The tagger reads the full filing, never the search excerpt.
         log.info(f"[body] {ticker} {adsh}: fetching filing index + primary 8-K")
@@ -726,6 +761,10 @@ def scan_and_store(
             time.sleep(SEC_RATE_LIMIT_SLEEP)
             if body is None:
                 body_err = f"doc: {doc_err}"
+        if body is None and has_decision:
+            counters["fetch_failed"] += 1
+            log.warning(f"[{ticker}] {adsh}: body fetch failed again ({body_err}) — still surfaced")
+            continue
 
         cap_mm = None
         if args.max_market_cap_mm is not None:
@@ -783,56 +822,45 @@ def scan_and_store(
         filing_type = src.get("file_type") or (src.get("root_forms") or ["8-K"])[0]
         sics = src.get("sics", [])
 
-        if not exists_raw:
-            conn.execute(
-                """
-                INSERT INTO raw_hits (
-                    scan_week, scan_date, accession_number, cik, ticker, company_name,
-                    filing_type, filed_date, items, sic_code, market_cap_millions,
-                    body_excerpt, body_text, exhibit_99_text, fetch_status, fetch_error
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    scan_week, scan_date, adsh, cik, ticker, company,
-                    filing_type, src.get("file_date") or "", json.dumps(src.get("items") or []),
-                    sics[0] if sics else None, cap_mm,
-                    excerpt, body, exhibit_99_text,
-                    fetch_status, fetch_error,
-                ),
-            )
-            counters["inserted"] += 1
-        elif exhibit_99_text is not None:
-            # Recovered-triage crash completion (raw row from an interrupted run
-            # of THIS scan, exhibit column still empty): fill only if NULL —
-            # never overwrites, and prior-week rows can't reach here (their
-            # triage rows exist, so they were skipped above).
-            conn.execute(
-                "UPDATE raw_hits SET exhibit_99_text = ? "
-                "WHERE accession_number = ? AND exhibit_99_text IS NULL",
-                (exhibit_99_text, adsh),
-            )
-        if not exists_tri:
-            conn.execute(
-                """
-                INSERT INTO triage_decisions (
-                    accession_number, rejection_label, is_candidate, triage_method,
-                    triage_evidence, manual_override, override_reason, cap_resolved
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (adsh, rej_label, is_cand, TRIAGE_METHOD, evidence, 0, None, cap_resolved),
-            )
-            conn.executemany(
-                "INSERT INTO agreement_tags (accession_number, tag, tag_group, phrase, start_char, end_char) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                [(adsh, t.tag, t.group, t.phrase, t.start, t.end) for t in tags],
-            )
-            counters["triaged"] += 1
-            if is_cand:
-                counters["candidates"] += 1
-                candidate_tickers.append(ticker)
-                log.info(f"[surfaced] {ticker} {adsh}: {evidence}")
-            else:
-                log.info(f"[held back] {ticker} {adsh}: {evidence}")
+        for table in ("agreement_tags", "triage_decisions", "raw_hits"):  # replace what an unread filing left
+            conn.execute(f"DELETE FROM {table} WHERE accession_number = ?", (adsh,))
+        conn.execute(
+            """
+            INSERT INTO raw_hits (
+                scan_week, scan_date, accession_number, cik, ticker, company_name,
+                filing_type, filed_date, items, sic_code, market_cap_millions,
+                body_excerpt, body_text, exhibit_99_text, fetch_status, fetch_error
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                stored_week, scan_date, adsh, cik, ticker, company,
+                filing_type, src.get("file_date") or "", json.dumps(src.get("items") or []),
+                sics[0] if sics else None, cap_mm,
+                excerpt, body, exhibit_99_text,
+                fetch_status, fetch_error,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO triage_decisions (
+                accession_number, rejection_label, is_candidate, triage_method,
+                triage_evidence, manual_override, override_reason, cap_resolved
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (adsh, rej_label, is_cand, TRIAGE_METHOD, evidence, 0, None, cap_resolved),
+        )
+        conn.executemany(
+            "INSERT INTO agreement_tags (accession_number, tag, tag_group, phrase, start_char, end_char) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(adsh, t.tag, t.group, t.phrase, t.start, t.end) for t in tags],
+        )
+        counters["read_again" if stored else "inserted"] += 1
+        if is_cand:
+            counters["candidates"] += 1
+            candidate_tickers.append(ticker)
+            log.info(f"[surfaced] {ticker} {adsh}: {evidence}")
+        else:
+            log.info(f"[held back] {ticker} {adsh}: {evidence}")
         conn.commit()  # per-hit transaction: crash-safe, rerun skips completed hits
 
     if args.max_market_cap_mm is not None:
@@ -841,9 +869,10 @@ def scan_and_store(
     complete = counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
     note = (
         f"raw={raw_count_run} preparse_matched={len(matched_adsh)} no_sic={no_sic} "
-        f"inserted={counters['inserted']} skipped_existing={counters['skipped_existing']} "
+        f"inserted={counters['inserted']} read_again={counters['read_again']} "
+        f"skipped_existing={counters['skipped_existing']} "
         f"meta_unparseable={counters['meta_unparseable']}(new={counters['unparseable_new']}) "
-        f"fetch_failed={counters['fetch_failed']} recovered_triage={counters['recovered_triage']} "
+        f"fetch_failed={counters['fetch_failed']} "
         f"exhibit99_fetched={counters['exhibit99_fetched']} exhibit99_none={counters['exhibit99_none']} "
         f"exhibit99_failed={counters['exhibit99_failed']} "
         f"candidates_new={counters['candidates']}"
@@ -854,14 +883,18 @@ def scan_and_store(
     return {
         **counters, "status": "success" if complete else "partial", "note": note, "raw_count": raw_count_run,
         "matched": len(matched_adsh), "candidate_tickers": candidate_tickers,
+        "error": f"cut off: EDGAR lists more than {PAGINATION_MAX_HITS} hits" if cap_hit_any else None,
     }
 
 
 def print_summary(scan_week: str, start_date: str, end_date: str, items: list[str], run: dict, week: dict) -> None:
     print()
     print(f"{scan_week} ({start_date} .. {end_date}): {week['scan_status']}")
+    for gap in week["gaps"]:
+        print(f"  missing:         {gap}")
     print(f"  filings found:   {run['raw_count']} with Item {'/'.join(items)}, {run['matched']} in the watched industries")
-    print(f"  stored this run: {run['inserted']} new, {run['skipped_existing']} already stored, "
+    print(f"  stored this run: {run['inserted']} new, {run['read_again']} read again, "
+          f"{run['skipped_existing']} already stored, "
           f"{run['meta_unparseable']} without a ticker or CIK (kept in meta_unparseable_hits)")
     print(f"  not read:        {run['fetch_failed']} (text could not be fetched; surfaced anyway)")
     print(f"  surfaced:        {week['candidate_count']} of {week['triaged_count']} for the week"
