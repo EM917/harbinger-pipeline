@@ -36,11 +36,15 @@ OVER_MARKET_CAP = "over_market_cap"
 # Pattern helpers
 # ---------------------------------------------------------------------------
 
+# Soft hyphens, zero-width spaces and similar characters. They do not show on the page,
+# so names are matched as if they were not there.
+_INVISIBLE = "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"
+
 # A phrase may start at a word start, or where HTML cleaning glued two words
-# together ("Definitive AgreementSupply Agreement"). It may not start inside a
-# word, so "Release Agreement" is not a "lease agreement".
-_START = r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
-_GAP = r"[\s\-\u2010-\u2015]+"
+# together ("Definitive AgreementSupply Agreement", also in capitals). It may not
+# start inside a word, so "Release Agreement" is not a "lease agreement".
+_START = r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z])|(?i:(?<=agreement)))"
+_GAP = r"[\s\-\u2010-\u2015]*"  # may be empty: "SupplyAgreement"
 _NAME_WORDS = (
     r"supply|licen[cs]e|distribution|manufacturing|collaboration|services|development|"
     r"commerciali[sz]ation|marketing|purchase|release|option"
@@ -250,11 +254,14 @@ class TriageResult:
 
 def find_tags(body_text: str) -> tuple[Tag, ...]:
     """Every agreement type named in the text, each at its first mention, in text order."""
+    kept = [i for i, char in enumerate(body_text) if char not in _INVISIBLE]
+    visible = "".join(body_text[i] for i in kept)
     found = []
     for tag, (group, _) in _TAGS.items():
-        m = _COMPILED[tag].search(_hide_lookalikes(tag, body_text))
+        m = _COMPILED[tag].search(_hide_lookalikes(tag, visible))
         if m:
-            found.append(Tag(tag, group, m.group(), m.start(), m.end()))
+            start, end = kept[m.start()], kept[m.end() - 1] + 1
+            found.append(Tag(tag, group, body_text[start:end], start, end))
     return tuple(sorted(found, key=lambda t: (t.start, t.tag)))
 
 

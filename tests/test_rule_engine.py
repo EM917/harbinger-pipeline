@@ -260,7 +260,7 @@ def test_the_same_name_is_noise_with_a_sign_of_a_share_sale_or_company_purchase(
     assert (result.surfaced, {t.tag for t in result.tags}) == (False, {tag})
 
 
-# ---- company names ----
+# ---- company names, hidden characters, glued words ----
 
 @pytest.mark.parametrize("company", [
     "ABC Distribution, LLC", "ABC Supply, Inc", "ABC Services, Limited", "ABC Licensing, Ltd.", "ABC Supply, L.P.",
@@ -274,6 +274,29 @@ def test_a_company_name_is_not_part_of_an_agreement_name(company):
 def test_a_joined_name_can_hold_a_word_that_starts_like_a_company_suffix():
     text = "a License, Co-Development and Commercialization Agreement"
     assert phrases(text)["license"] == "License, Co-Development and Commercialization Agreement"
+
+
+@pytest.mark.parametrize("text, phrase", [
+    ("a Supply\u200bAgreement", "Supply\u200bAgreement"),
+    ("a Supply \u200bAgreement", "Supply \u200bAgreement"),
+    ("a Supply Agree\u00adment", "Supply Agree\u00adment"),
+    ("a Sup\u2060ply\ufeffAgreement\u200b", "Sup\u2060ply\ufeffAgreement"),
+    ("a SupplyAgreement", "SupplyAgreement"),
+    ("MATERIAL DEFINITIVE AGREEMENTSUPPLY AGREEMENT", "SUPPLY AGREEMENT"),
+    ("a material definitive agreementsupply agreement", "supply agreement"),
+])
+def test_hidden_characters_and_glued_words_do_not_hide_a_name(text, phrase):
+    [tag] = find_tags(text)
+    assert (tag.tag, tag.phrase, text[tag.start:tag.end]) == ("supply", phrase, phrase)
+
+
+@pytest.mark.parametrize("path", sorted(FIXTURES.rglob("*.txt")), ids=lambda p: p.stem)
+def test_hidden_characters_change_no_tag(path):
+    plain = path.read_text(encoding="utf-8").replace("\u200b", "")
+    text = "\u00ad".join(plain[i:i + 3] for i in range(0, len(plain), 3))
+    tags = find_tags(text)
+    assert [(t.tag, t.phrase.replace("\u00ad", "")) for t in tags] == [(t.tag, t.phrase) for t in find_tags(plain)]
+    assert all(text[t.start:t.end] == t.phrase for t in tags)
 
 
 # ---- time ----
