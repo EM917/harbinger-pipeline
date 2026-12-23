@@ -306,8 +306,9 @@ percentage points (pp), basis points (bps) and numbers of a million or more that
 with commas. Other numbers, such as "90,000 wafers" or a year, and quotes that you did not
 list are not checked. It needs a `cases/` folder that you make yourself. The top of the script
 shows the smallest one. The tests cover that example and the checks named here, not the other
-types of claims. The script can accept a number that is part of a longer one, so check its
-results by hand.
+types of claims. The script can accept a number that is part of a longer one, and it reports a
+right number that the source writes in another way, such as "$15bn" for "$15 billion". So check
+its results by hand.
 
 ## License
 

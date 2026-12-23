@@ -43,8 +43,10 @@ def test_a_number_that_is_not_in_the_source_fails(case, capsys):
     assert "UNATTRIBUTED tokens=1" in capsys.readouterr().out
 
 
-def test_the_documented_limit_is_real(case):
+def test_the_documented_limits_are_real(case):
     assert case("It is worth $5 million.") == 0
+    assert case("It is worth $15 trillion.") == 0
+    assert case("It is worth $15MM.") == 1
 
 
 def test_a_missing_folder_is_explained(monkeypatch, capsys):
@@ -58,6 +60,8 @@ def test_a_missing_folder_is_explained(monkeypatch, capsys):
 @pytest.mark.parametrize("text", [
     "The discount is 45% of the price.", "The discount is 45%.", "The discount is 45 %, not less.", "(45%)", "45.5%",
     "The price rose by 45 pp.", "The rate is 45 bps.", "It covers 9,000,000 wafers.", "It is worth $90M.",
+    "It is worth $90bn.", "It is worth $90MM.", "It is worth $90 mn.", "It is worth $90mln.", "It is worth $ 90 million.",
+    "It is worth $15 bn.", "It is worth $90, not less.",
 ])
 def test_a_wrong_number_of_a_checked_kind_fails(case, capsys, text):
     assert case(text) == 1

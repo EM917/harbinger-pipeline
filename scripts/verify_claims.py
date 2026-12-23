@@ -5,8 +5,9 @@ verify_claims.py - look up claims and numbers of a write-up in its sources.
 It checks two things:
   1. Every claim that you list in the registry, for example a quote.
   2. These numbers in the write-up: amounts with a $ sign (the units it knows are billion,
-     million, thousand, B, M and K), percentages with a % sign, percentage points ("5 pp"),
-     basis points ("25 bps"), and numbers of a million or more that are written with commas.
+     million, thousand, bn, mn, MM, B, M and K), percentages with a % sign, percentage points
+     ("5 pp"), basis points ("25 bps"), and numbers of a million or more that are written with
+     commas.
 
 Other numbers are not checked, such as "90,000 wafers", "400 MW", "5 percent" or a year.
 A quote in the write-up is checked only if you list it as a claim.
@@ -26,8 +27,10 @@ no such folder. The smallest one that works:
             text: ["five years"]
             sources: ["inputs/sec_filings/*.htm"]
 
-Known limit: a number that is part of a longer one in the source is accepted
-($5 million passes when the source says $15 million). Check the results by hand.
+Known limits: a number that is part of a longer one in the source is accepted
+($5 million passes when the source says $15 million). A right number is reported if the
+source writes it in another way ("$15bn" and "$15 billion"). Of an amount with another unit,
+such as "$15 trillion", only the number is looked up. Check the results by hand.
 
 The registry can declare:
   - source_corpus globs (files swept for UNATTRIBUTED tokens)
@@ -107,8 +110,8 @@ def _normalize_token(t: str) -> str:
 # ---------------------------------------------------------------------------
 
 TOKEN_PATTERNS = [
-    # Currency with optional units
-    re.compile(r"\$[\d,]+(?:\.\d+)?\s*(?:billion|million|thousand|B|M|K)?\b", re.I),
+    # Currency with optional units. Letters straight behind the number belong to it: "$90bn", "$90mln"
+    re.compile(r"\$\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:billion|million|thousand|bn|mn|MM|B|M|K)\b|\w*)", re.I),
     # Percentages
     re.compile(r"\b\d+(?:\.\d+)?\s*%"),
     re.compile(r"\b\d+(?:-\d+)?\s*pp\b"),  # percentage points
