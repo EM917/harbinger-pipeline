@@ -1,6 +1,6 @@
 # The rules
 
-This page explains how `scripts/rule_engine.py` reads a filing and why it
+This page explains how `src/harbinger/rule_engine.py` reads a filing and why it
 surfaces some filings and holds others back.
 
 ## What it reads
@@ -29,8 +29,8 @@ is no AI model in it, so the same text always gives the same answer.
 A noise tag never cancels a commercial tag. A supply agreement stays visible even
 if the filing also mentions a loan or sells some shares.
 
-A filing whose text could not be fetched is surfaced too. Held-back filings are
-not deleted. They are stored with their tags, so you can check them.
+A filing whose text could not be fetched is surfaced too. You can check what was held
+back: `harbinger recent --all` shows it, and the weekly scan stores it with its tags.
 
 ## The tags
 
@@ -83,11 +83,12 @@ sublease, founder shares and sponsor support agreement.
 
 ## Market-cap limit
 
-Off by default. `--max-market-cap-mm 5000` holds back companies worth $5 billion
-or more, with the reason `over_market_cap`. If the market cap is unknown, the
-filing is still surfaced. The old version always applied this limit. It dropped
-the distribution and cross-licence agreements of West Pharmaceutical (WST) and a
-capacity agreement between AXT and Lumentum (AXTI `0001437749-26-024883`).
+Only the weekly scan has one, and it is off by default. `--max-market-cap-mm 5000`
+holds back companies worth $5 billion or more, with the reason `over_market_cap`. If
+the market cap is unknown, the filing is still surfaced. The old version always
+applied this limit. It dropped the distribution and cross-licence agreements of West
+Pharmaceutical (WST) and a capacity agreement between AXT and Lumentum (AXTI
+`0001437749-26-024883`).
 
 ## What changed from the old version
 
@@ -141,8 +142,8 @@ where the rules differ. It does not measure accuracy.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic
   Agreement with CoreWeave is tagged `collaboration`, although it may be closer to
   a customer contract.
-- **Only the filing itself is tagged.** Press releases (Exhibit 99) are stored for
-  the reader. The contract itself (Exhibit 10) is not fetched.
+- **Only the filing itself is tagged.** The weekly scan also stores press releases
+  (Exhibit 99) for the reader. The contract itself (Exhibit 10) is not read.
 - **Accuracy has not been measured.** `data/eval/README.md` explains how to do it.
 - The wording was written from Item 1.01 filings in a few technology and
   medical-device industries (`config/sic_filters.yaml`). Other items and industries

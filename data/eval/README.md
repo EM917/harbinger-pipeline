@@ -22,6 +22,7 @@ that does not depend on the tags, so the first N rows are not a hand-picked samp
 ## Getting the score
 
 ```
+pip install ".[scripts]"
 python scripts/eval_tags.py score
 ```
 
