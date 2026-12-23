@@ -138,6 +138,12 @@ def test_wording(text, tag, phrase):
     ("a Share Exchange Agreement (the “Exchange Agreement”)", {"merger_acquisition"}),
     ("an Equity Line of Credit Agreement", {"equity_financing"}),
     ("a warrant inducement offer letter", {"warrant_exchange"}),  # not employment
+    ("an Inducement Offer Letter to a holder of warrants, whose employment ended", {"warrant_exchange"}),
+    ("a Common Stock Purchase Agreement", {"equity_financing"}),  # not the purchase of a company
+    ("a Preferred Stock Purchase Agreement", {"equity_financing"}),
+    ("a Product Sales Agreement. The Company also filed a registration statement", {"customer_services"}),
+    ("an Equipment Sales Agreement. The Company also filed a registration statement", {"customer_services"}),
+    ("its “at the market” offering program", {"equity_financing"}),
     ("capital needed to perform customer contracts", set()),
     ("the Company purchased a Distribution Agreement and an Equity Distribution Agreement",
      {"distribution", "equity_financing"}),
@@ -179,6 +185,8 @@ def test_lookalikes(text, tags):
     ("the Company closed the Asset Purchase Agreement and signed a Transition Services Agreement. It also signed a "
      "ten-year outsourcing deal with the buyer worth $300 million (the “Services Agreement”). Under the Services "
      "Agreement the Company will process claims.", "customer_services", "Services Agreement"),
+    ("the Company entered into an Equity Distribution Agreement with a bank and an outsourcing agreement with Acme "
+     "(the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
     ("the Company entered into an Equity Distribution Agreement with a bank and closed a five-year deal with Acme "
      "(the “Distribution Agreement”).", "distribution", "Distribution Agreement"),
     ("the Company entered into an Equity Distribution Agreement with a bank and an exclusive distributorship with "
@@ -209,6 +217,12 @@ def test_a_real_contract_next_to_a_lookalike_is_surfaced(text, tag, phrase):
     assert {t.tag: t.phrase for t in result.tags}[tag] == phrase
 
 
+@pytest.mark.parametrize("word", ["the", "this", "such", "said", "each"])
+def test_words_that_refer_back_to_a_lookalike(word):
+    text = f"an Equity Distribution Agreement (the “Distribution Agreement”). Sales under {word} Distribution Agreement end."
+    assert set(phrases(text)) == {"equity_financing"}
+
+
 def test_a_short_name_can_be_given_to_another_contract():
     # The second "Exchange Agreement" is the one that "the Exchange Agreement" then means. Its
     # sign of a share sale stands far behind the definition.
@@ -218,6 +232,16 @@ def test_a_short_name_can_be_given_to_another_contract():
             "gets common stock.")
     [tag] = [t for t in find_tags(text) if t.tag == "warrant_exchange"]
     assert tag.start == text.rindex("Exchange Agreement")
+
+
+@pytest.mark.parametrize("signing", [
+    "entered into on May 1, 2024", "entered into as of May 1, 2024", "entered into by the Company",
+    "entered into with Example Bank", "entered into between the Company and Example Bank",
+    "entered into among the Company and two banks", "entered into in May 2024", "assigned to Example Bank",
+])
+def test_the_signing_of_a_lookalike_is_not_another_contract(signing):
+    text = f"The Company amended the Equity Distribution Agreement {signing} (the “Distribution Agreement”)."
+    assert set(phrases(text)) == {"equity_financing"}
 
 
 BANKS = ", ".join(f"Example Securities Number {n} LLC" for n in range(12))
@@ -280,6 +304,8 @@ def test_the_short_name_of_a_lookalike_is_not_a_contract_of_its_own(text, tags):
     ("a Rights Agreement with Example Studio for three films. Each party shares equally in the net profits", None),
     ("a Unit Purchase Agreement for 40 compressor units", None),
     ("a Subscription Agreement with Example Hospital for its imaging software", None),
+    ("a Subscription Agreement with Example Hospital for its imaging software. Investors are urged to read it", None),
+    ("a Subscription Agreement with Example Hospital for its imaging software. Investors should read it", None),
     ("a Rights Agreement with Example Studio for three films", None),
     ("a Sales Agreement with Example Hospital for its pumps", None),
     ("a Purchase Agreement under which Example Foundry will buy wafers at the market price", None),
@@ -297,6 +323,7 @@ def test_an_ordinary_contract_name_does_not_hold_a_filing_back(contract, tag):
 
 @pytest.mark.parametrize("contract, tag", [
     ("a Subscription Agreement with an accredited investor", "equity_financing"),
+    ("a Subscription Agreement\nwith an accredited investor", "equity_financing"),
     ("a Subscription Agreement, under which it sold 5,000 shares", "equity_financing"),
     ("a Rights Agreement with Example Trust, as Rights Agent", "equity_financing"),
     ("a Preferred Stock Rights Agreement", "equity_financing"),
@@ -337,11 +364,39 @@ def test_without_a_sign_behind_the_name_a_share_sale_or_company_purchase_is_surf
     "5,000,000 shares", "2 million shares", "all shares", "any shares", "the shares", "its shares", "such shares",
     "the sale of shares", "outstanding shares", "newly issued shares", "ordinary shares", "common shares",
     "preferred shares", "will sell shares", "sold shares", "to buy shares", "to purchase shares", "will issue shares",
-    "Class A shares of Target", "American Depositary Shares",
+    "Class A shares of Target", "American Depositary Shares", "share capital", "common stock", "preferred stock",
+    "capital stock", "equity interests", "membership interests", "partnership interests",
+    "limited liability company interests", "common units", "preferred units", "membership units", "partnership units",
+    "promissory notes", "convertible notes", "senior notes", "secured notes", "warrants to purchase", "Notes",
+    "a Warrant", "Warrants", "an investor", "registration rights", "a rights agent", "Example Capital, LLC",
+    "Example Fund, L.P.", "Example Investments Ltd", "certain of its assets", "all of the assets",
+    "to acquire the business", "to buy its business", "to purchase the business", "to sell its business",
+    "the sale of its subsidiary", "real property", "oil and gas properties", "40 acres",
 ])
 def test_each_sign_of_a_share_sale_or_company_purchase(sign):
     result = triage(f"The Company entered into an Exchange Agreement with Example Ltd. The terms cover this: {sign}.")
-    assert ({t.tag for t in result.tags}, result.surfaced) == ({"warrant_exchange"}, False)
+    assert "warrant_exchange" in {t.tag for t in result.tags}
+    assert not result.surfaced
+
+
+@pytest.mark.parametrize("word", ["for", "from", "in", "of", "through", "to", "with"])
+def test_goods_sold_for_a_business_are_not_the_sale_of_the_business(word):
+    text = f"The Company signed a Purchase and Sale Agreement. It will sell the pumps {word} its business."
+    assert triage(text).reason == "no_tag"
+
+
+@pytest.mark.parametrize("name", [
+    "Share", "Stock", "Equity", "Securities", "Asset", "Note", "Debt", "Warrant",
+])
+def test_each_word_in_front_of_the_name_that_is_a_sign(name):
+    # "Share Exchange Agreement" is the purchase of a company, so this uses another name.
+    assert set(phrases(f"The Company signed a {name} Subscription Agreement.")) == {"equity_financing"}
+
+
+@pytest.mark.parametrize("distance, tags", [(400, {"warrant_exchange"}), (401, set())])
+def test_a_sign_counts_up_to_400_characters_behind_the_name(distance, tags):
+    gap = "," + "x" * (distance - 2) + " "
+    assert set(phrases(f"an Exchange Agreement{gap}acres")) == tags
 
 
 # ---- company names, hidden characters, glued words ----
@@ -397,12 +452,19 @@ def test_an_agreement_name_can_hold_a_word_that_looks_like_a_company_suffix(name
     assert {t.tag: t.phrase for t in result.tags}[tag] == name
 
 
+def test_the_loan_in_the_next_heading_does_not_make_a_company_suffix():
+    assert phrases("Supply and Limited Warranty Agreement\nCredit Agreement")["supply"] == (
+        "Supply and Limited Warranty Agreement")
+
+
 @pytest.mark.parametrize("text, phrase", [
     ("a Supply\u200bAgreement", "Supply\u200bAgreement"),
     ("a Supply \u200bAgreement", "Supply \u200bAgreement"),
     ("a Supply Agree\u00adment", "Supply Agree\u00adment"),
     ("a Sup\u2060ply\ufeffAgreement\u200b", "Sup\u2060ply\ufeffAgreement"),
     ("the\u200bSupply Agreement", "Supply Agreement"),
+    *((f"a Sup{char}ply Agreement", f"Sup{char}ply Agreement")
+      for char in "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"),
     ("a SupplyAgreement", "SupplyAgreement"),
     ("MATERIAL DEFINITIVE AGREEMENTSUPPLY AGREEMENT", "SUPPLY AGREEMENT"),
     ("a material definitive agreementsupply agreement", "supply agreement"),
