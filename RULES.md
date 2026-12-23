@@ -124,10 +124,10 @@ noise tag. For example, BNZI has `debt` and `equity_financing`.
 
 ### The other 242 filings in the log
 
-Only their opening lines are stored, up to about 300 characters. So this shows
-where the rules differ. It does not measure accuracy.
+Only their opening lines are stored, up to about 300 characters, and two have no
+text at all. So this shows where the rules differ. It does not measure accuracy.
 
-| In the old version | Commercial tag | Noise tags only | No tag in the opening lines |
+| In the old version | Commercial tag | Noise tags only | No tag, or no text |
 |---|---|---|---|
 | surfaced (68) | 9 | 31 | 28 |
 | rejected (174) | 2 (Netlist, West) | 133 | 39 |
