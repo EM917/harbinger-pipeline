@@ -50,6 +50,8 @@ _SKIPPED = re.compile(
 # together ("Definitive AgreementSupply Agreement", also in capitals). It may not
 # start inside a word, so "Release Agreement" is not a "lease agreement".
 _START = r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z])|(?i:(?<=agreement)))"
+# A noise phrase also ends at a word end: "registered directly" is no "registered direct" offering.
+_END = r"(?:(?![A-Za-z])|(?<=[a-z])(?=[A-Z])|(?i:(?<=agreement)))"
 _SPACE = r"[\s\-\u2010-\u2015]"  # a space or any dash
 _GAP = f"{_SPACE}*"  # may be empty: "SupplyAgreement"
 _WORD_GOES_ON = r"[\w&\-\u2010-\u2015]"
@@ -80,8 +82,8 @@ _COMPANY_SUFFIX = (
 _QUOTE = "[\"\u201c\u201d]"
 
 
-def _compile(patterns: list[str]) -> re.Pattern[str]:
-    return re.compile(f"{_START}(?:{'|'.join(patterns)})", re.DOTALL)
+def _compile(patterns: list[str], end: str = "") -> re.Pattern[str]:
+    return re.compile(f"{_START}(?:{'|'.join(patterns)}){end}", re.DOTALL)
 
 
 def _phrases(*phrases: str) -> list[str]:
@@ -209,7 +211,7 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     ]),
 }
 _DATA_CENTER = _compile(_phrases("data cent(?:er|re)"))
-_COMPILED = {tag: _compile(patterns) for tag, (_, patterns) in _TAGS.items()}
+_COMPILED = {tag: _compile(patterns, _END if group == NOISE else "") for tag, (group, patterns) in _TAGS.items()}
 
 COMMERCIAL_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == COMMERCIAL)
 NOISE_TAGS = tuple(t for t, (group, _) in _TAGS.items() if group == NOISE)

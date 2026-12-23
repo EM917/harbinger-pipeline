@@ -640,6 +640,24 @@ def test_hidden_characters_change_no_tag(path):
     assert all(text[t.start:t.end] == t.phrase for t in tags)
 
 
+@pytest.mark.parametrize("sentence", [
+    "The pumps are registered directly with the FDA.", "THE PUMPS ARE REGISTERED DIRECTLY WITH THE FDA.",
+    "They are made in an office leased from Example.", "The amount of credit increased.",
+    "One owner is the founder shareholder.", "Two convertible noteholders own the plant.",
+])
+def test_a_noise_name_ends_at_a_word_end(sentence):
+    assert triage(f"The Company signed a contract with Example Hospital for 500 pumps. {sentence}").reason == "no_tag"
+
+
+@pytest.mark.parametrize("text, phrase", [
+    ("a Credit AgreementThe Company", "Credit Agreement"), ("A CREDIT AGREEMENTTHE COMPANY", "CREDIT AGREEMENT"),
+    ("a Credit AgreementSupply", "Credit Agreement"), ("Senior NotesThe Company", "Senior Notes"),
+    ("the Credit Agreements1", "Credit Agreements"), ("a credit agreementthe company", "credit agreement"),
+])
+def test_a_noise_name_that_is_glued_to_the_next_word_counts(text, phrase):
+    assert phrases(text) == {"debt": phrase}
+
+
 # ---- time ----
 
 @pytest.mark.parametrize("start, repeated", [
