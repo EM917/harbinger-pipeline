@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from harbinger.edgar_search import find_agreements, read_filing
-from harbinger.sec import EdgarSearchError, UsageError
+from harbinger.sec import EdgarSearchError, UsageError, filing_url
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HEADER = "Item 1.01 Entry into a Material Definitive Agreement. On August 4, 2026, "
@@ -35,6 +35,11 @@ def test_only_item_101_filings_are_kept_and_the_items_filter_is_not_used(sec):
     assert sec.searches == [{"q": '"Item 1.01"', "forms": "8-K", "dateRange": "custom",
                              "startdt": "2026-08-03", "enddt": "2026-08-07"}]
     assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
+
+
+def test_the_link_to_a_filing_has_no_leading_zeros():
+    link = "https://www.sec.gov/Archives/edgar/data/1282631/000000000126000001/0000000001-26-000001-index.htm"
+    assert filing_url("0001282631", "0000000001-26-000001") == filing_url("1282631", "0000000001-26-000001") == link
 
 
 def test_the_contact_wins_over_an_older_one_of_edgartools(sec, monkeypatch):
