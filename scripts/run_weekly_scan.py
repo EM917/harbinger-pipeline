@@ -35,6 +35,8 @@ watched industry; the week's notes say how many there were (no_sic).
 EDGAR's items= parameter returned stale answers in May 2026; the details are in
 edgar_monitor.py.
 
+Only days that have ended (US/Eastern) can be scanned.
+
 A finished week is not scanned again without --allow-rescan. Filings already
 stored are skipped, so runs may overlap. A week with more than 1000 hits must be
 split by date; see the last two examples. A failed part keeps the week at
@@ -57,6 +59,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import re
 import sqlite3
 import sys
@@ -78,6 +81,7 @@ from edgar_monitor import (  # noqa: E402
     PAGINATION_MAX_HITS,
     SEC_RATE_LIMIT_SLEEP,
     _http_get_with_retries,
+    _refuse,
     extract_item_section,
     fetch_document_body,
     fetch_filing_index,
@@ -85,6 +89,8 @@ from edgar_monitor import (  # noqa: E402
     filter_by_sic,
     load_config,
     parse_display_name,
+    parse_item_codes,
+    parse_sic_codes,
 )
 from fetch_market_cap import _load_cache, _save_cache, get_market_cap_mm  # noqa: E402
 from init_funnel_log import DEFAULT_DB_PATH, create_database  # noqa: E402
@@ -106,7 +112,7 @@ _WEEK_RE = re.compile(r"^(\d{4})-W(\d{2})$")
 
 
 # ---------------------------------------------------------------------------
-# Scan-window resolution
+# Checking the request
 # ---------------------------------------------------------------------------
 
 def week_to_range(week: str) -> tuple[str, str]:
@@ -128,42 +134,36 @@ def week_to_range(week: str) -> tuple[str, str]:
 def resolve_window(args) -> tuple[str, str, str]:
     """Returns (scan_week, start_date, end_date). Exits 2 on invalid combos."""
     if args.week and (args.start_date or args.end_date):
-        print("ERROR: --week and --start-date/--end-date are mutually exclusive", file=sys.stderr)
-        sys.exit(2)
-    if args.week:
-        try:
-            start, end = week_to_range(args.week)
-        except ValueError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            sys.exit(2)
-        return args.week, start, end
-    if not (args.start_date and args.end_date):
-        print("ERROR: provide --week, or --start-date and --end-date together", file=sys.stderr)
-        sys.exit(2)
+        _refuse("--week and --start-date/--end-date are mutually exclusive")
     try:
-        d_start = date.fromisoformat(args.start_date)
-        d_end = date.fromisoformat(args.end_date)
+        if args.week:
+            scan_week = args.week
+            start, end = week_to_range(args.week)
+        elif args.start_date and args.end_date:
+            d_start, d_end = date.fromisoformat(args.start_date), date.fromisoformat(args.end_date)
+            start, end = d_start.isoformat(), d_end.isoformat()
+            if start > end:
+                _refuse("--start-date is after --end-date")
+            (sy, sw, _), (ey, ew, _) = d_start.isocalendar(), d_end.isocalendar()
+            if args.scan_week:
+                scan_week = args.scan_week
+                monday, sunday = week_to_range(scan_week)
+                if end < monday or start > sunday:
+                    _refuse(f"{start}..{end} has no day of {scan_week} ({monday}..{sunday})")
+            elif (sy, sw) != (ey, ew):
+                _refuse("date range spans multiple ISO weeks; pass --scan-week to label the "
+                        "weekly_scans row explicitly (chunked-backfill pattern)")
+            else:
+                scan_week = f"{sy}-W{sw:02d}"
+        else:
+            _refuse("provide --week, or --start-date and --end-date together")
     except ValueError as e:
-        print(f"ERROR: invalid date: {e}", file=sys.stderr)
-        sys.exit(2)
-    if d_start > d_end:
-        print("ERROR: --start-date is after --end-date", file=sys.stderr)
-        sys.exit(2)
-    sy, sw, _ = d_start.isocalendar()
-    ey, ew, _ = d_end.isocalendar()
-    if args.scan_week:
-        if not _WEEK_RE.match(args.scan_week):
-            print(f"ERROR: invalid --scan-week {args.scan_week!r} (expected YYYY-WNN)", file=sys.stderr)
-            sys.exit(2)
-        return args.scan_week, args.start_date, args.end_date
-    if (sy, sw) != (ey, ew):
-        print(
-            "ERROR: date range spans multiple ISO weeks; pass --scan-week to label the "
-            "weekly_scans row explicitly (chunked-backfill pattern)",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    return f"{sy}-W{sw:02d}", args.start_date, args.end_date
+        _refuse(str(e))
+    today = datetime.now(NY_TZ).date().isoformat()
+    if end >= today:
+        _refuse(f"{end} is not over yet (today is {today}, US/Eastern), so filings would be missing. "
+                f"Scan days that have ended")
+    return scan_week, start, end
 
 
 # ---------------------------------------------------------------------------
@@ -512,11 +512,10 @@ def main() -> int:
     config_path = config_path_arg if config_path_arg.is_absolute() else REPO_ROOT / config_path_arg
     config = load_config(config_path)
 
-    items = [i.strip() for i in args.items.split(",") if i.strip()]
-    if args.sic:
-        sic_set = {s.strip() for s in args.sic.split(",") if s.strip()}
-    else:
-        sic_set = {str(s) for s in config["default_sic_codes"]}
+    items = parse_item_codes(args.items)
+    sic_set = parse_sic_codes(args.sic, config)
+    if args.max_market_cap_mm is not None and not 0 < args.max_market_cap_mm < math.inf:
+        _refuse("--max-market-cap-mm must be a number above 0")
     excerpt_max_chars = int(config.get("excerpt_max_chars", 300))
 
     db_path = Path(args.db_path).resolve()

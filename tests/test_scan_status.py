@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -11,6 +12,7 @@ from conftest import Response
 from harbinger.cli import main as harbinger
 
 WEEK = "2026-W40"  # Monday 2026-09-28 to Sunday 2026-10-04
+MONDAY, SUNDAY = "2026-09-28", "2026-10-04"
 HEADER = "Item 1.01 Entry into a Material Definitive Agreement. The Company entered into a "
 FIRST, SECOND, THIRD = (f"0000000001-26-00000{n}" for n in (1, 2, 3))
 
@@ -22,6 +24,10 @@ def rows(db_path, sql):
 
 def status(db_path):
     return rows(db_path, "SELECT scan_status FROM weekly_scans WHERE scan_week = '2026-W40'")[0][0]
+
+
+def days(start, end):
+    return "--start-date", start, "--end-date", end
 
 
 def folder(accession):
@@ -136,3 +142,45 @@ def test_other_unreadable_filings_do_not_stop_the_scan(three_filings, scan, code
     assert status(db_path) == "partial"
     assert rows(db_path, "SELECT is_candidate, body_text IS NULL FROM raw_hits JOIN triage_decisions "
                          "USING (accession_number) ORDER BY accession_number") == [(1, 1), (1, 0), (1, 0)]
+
+
+# ---- requests that would look like an empty week ----
+
+TODAY = datetime.now(run_weekly_scan.NY_TZ).date()
+
+
+@pytest.mark.parametrize("args, message", [
+    (("--week", "2099-W10"), "is not over yet"),
+    (days(TODAY.isoformat(), TODAY.isoformat()), "is not over yet"),
+    ((*days("2026-05-25", "2026-05-31"), "--scan-week", WEEK), "has no day of 2026-W40"),
+    ((*days(MONDAY, SUNDAY), "--scan-week", "2026-W99"), "Invalid week"),
+    (("--week", WEEK, "--items", ","), "--items"),
+    (("--week", WEEK, "--items", ""), "--items"),
+    (("--week", WEEK, "--items", "1.01,1.1"), "--items: '1.1'"),
+    (("--week", WEEK, "--sic", ""), "--sic"),
+    (("--week", WEEK, "--sic", "3674;3841"), "--sic"),
+    (("--week", WEEK, "--max-market-cap-mm", "nan"), "above 0"),
+    (("--week", WEEK, "--max-market-cap-mm", "inf"), "above 0"),
+    (("--week", WEEK, "--max-market-cap-mm", "0"), "above 0"),
+    (("--week", WEEK, "--max-market-cap-mm", "-5"), "above 0"),
+])
+def test_a_bad_request_is_refused_before_anything_happens(edgar, scan, tmp_path, capsys, args, message):
+    with pytest.raises(SystemExit) as stop:
+        scan(*args)
+    assert stop.value.code == 2
+    assert message in capsys.readouterr().err
+    assert edgar.search_calls == 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_empty_list_of_industries_in_the_config_is_refused(edgar, scan, tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("default_sic_codes:\nitems_to_monitor: ['1.01']\nitem_descriptions: {}\n")
+    with pytest.raises(SystemExit) as stop:
+        scan("--week", WEEK, "--config", str(config))
+    assert stop.value.code == 2
+
+
+def test_yesterday_can_be_scanned(edgar, scan):
+    yesterday = (TODAY - timedelta(1)).isoformat()
+    assert scan(*days(yesterday, yesterday))[0] == 0

@@ -76,6 +76,7 @@ import time
 import warnings
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import NoReturn
 from zoneinfo import ZoneInfo
 
 import requests
@@ -145,22 +146,47 @@ def load_config(path: Path) -> dict:
 # Effective-parameter resolution (CLI overrides + config defaults)
 # ---------------------------------------------------------------------------
 
+def _refuse(message: str) -> NoReturn:
+    """The request has to change. Say why and exit 2, before any request and any write."""
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def _parse_codes(text: str, pattern: str, source: str, example: str) -> list[str]:
+    """Split a comma-separated list. An empty or malformed code is refused: a search
+    for it finds nothing, and that would look like days without filings."""
+    codes = [c.strip() for c in text.split(",")]
+    for code in codes:
+        if not re.fullmatch(pattern, code):
+            _refuse(f"{source}: {code!r} is not a code like {example}")
+    return codes
+
+
+def parse_item_codes(text: str) -> list[str]:
+    return _parse_codes(text, r"[1-9]\.0[1-9]", "--items", "1.01")
+
+
+def parse_sic_codes(text: str | None, config: dict) -> set[str]:
+    """The SIC codes of --sic, or of the config if --sic was not given."""
+    source = "--sic"
+    if text is None:
+        text, source = ",".join(str(s) for s in config["default_sic_codes"] or []), "default_sic_codes in the config"
+    return set(_parse_codes(text, r"[0-9]{3,4}", source, "3674"))
+
+
 def resolve_effective_params(args, config: dict) -> dict:
     """Merge CLI args over config; resolve date range in US/Eastern."""
     now_et = datetime.now(NY_TZ)
     today_et = now_et.date()
 
     # Items
-    if args.items:
-        items = [i.strip() for i in args.items.split(",") if i.strip()]
+    if args.items is not None:
+        items = parse_item_codes(args.items)
     else:
         items = [str(i) for i in config["items_to_monitor"]]
 
     # SIC set (strings; EDGAR returns strings in _source.sics)
-    if args.sic:
-        sic_set = {s.strip() for s in args.sic.split(",") if s.strip()}
-    else:
-        sic_set = {str(s) for s in config["default_sic_codes"]}
+    sic_set = parse_sic_codes(args.sic, config)
 
     # Date range
     if args.start_date and args.end_date:

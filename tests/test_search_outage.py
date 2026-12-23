@@ -219,6 +219,13 @@ def test_the_digest_command_stops_when_sec_refuses(edgar, digest):
     assert len(set(edgar.document_urls)) == 1
 
 
+def test_the_digest_command_refuses_an_empty_list_of_items(edgar, digest):
+    with pytest.raises(SystemExit) as stop:
+        digest("--items", ",")
+    assert stop.value.code == 2
+    assert edgar.search_calls == 0
+
+
 @pytest.mark.parametrize("status", [500, 502, 503])
 def test_a_server_error_on_a_direct_get_is_retried(edgar, status):
     answers = [Response(status), Response(status), Response(200, "ok")]
