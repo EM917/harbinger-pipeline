@@ -27,7 +27,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+from harbinger.records import FULL_TEXT, OPENING_LINES  # noqa: E402
 from harbinger.rule_engine import COMMERCIAL_TAGS, NOISE_TAGS, TRIAGE_METHOD, find_tags, triage  # noqa: E402
+from harbinger.scan_log import stored_text  # noqa: E402
 from harbinger.sec import filing_url  # noqa: E402
 
 from edgar_monitor import extract_item_section  # noqa: E402
@@ -36,8 +38,6 @@ DEFAULT_LABELS = REPO_ROOT / "data" / "eval" / "item_101_labels.csv"
 DEFAULT_DB = REPO_ROOT / "data" / "funnel_log.db"
 BODIES = REPO_ROOT / "tests" / "fixtures" / "week1_bodies"
 
-FULL_TEXT = "full_text"
-OPENING_LINES = "opening_lines"
 COLUMNS = ["accession", "ticker", "company", "filed_date", "url", "text_source",
            "suggested_tags", "suggested_by", "evidence", "confirmed_tags", "confirmed_by"]
 ALL_TAGS = (*COMMERCIAL_TAGS, *NOISE_TAGS)
@@ -54,15 +54,11 @@ def load_filings(db_path: Path) -> dict[str, dict]:
     for row in conn.execute("SELECT * FROM raw_hits"):
         filing = dict(row)
         body_file = BODIES / f"{row['accession_number']}.txt"
-        body = filing.get("body_text") or (body_file.read_text(encoding="utf-8") if body_file.exists() else None)
-        excerpt = filing["body_excerpt"] or "["
-        if body:
-            filing.update(text=body, text_source=FULL_TEXT)
-        elif not excerpt.startswith("["):  # "[...]" is an error note, not filing text
-            filing.update(text=excerpt, text_source=OPENING_LINES)
-        else:
-            continue
-        filings[row["accession_number"]] = filing
+        text, source = stored_text(filing)
+        if source != FULL_TEXT and body_file.exists():
+            text, source = body_file.read_text(encoding="utf-8"), FULL_TEXT
+        if text:
+            filings[row["accession_number"]] = {**filing, "text": text, "text_source": source}
     conn.close()
     return filings
 
