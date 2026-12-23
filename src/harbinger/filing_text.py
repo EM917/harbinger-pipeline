@@ -10,6 +10,7 @@ paragraph and every table cell its own line.
 
 from __future__ import annotations
 
+import codecs
 import re
 
 # Tags that only HTML has. Old plain text filings mark tables with <TABLE>, <CAPTION>, <S> and <C>.
@@ -24,6 +25,14 @@ BLOCK = re.compile(
     r"(?i)(?=</?(?:address|article|blockquote|br|caption|center|d[dlt]|div|h[1-6r]|li|[ou]l|p|pre|section|t[dhr]|table)\b)")
 INVISIBLE = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")  # soft hyphens and spaces without width, also inside words
 END = "END-OF-FILING"
+
+
+def decode(content: bytes) -> str:
+    """UTF-8. A byte that does not fit is read as Windows-1252, which older filings use for spaces and quotes."""
+    return content.decode("utf-8", errors="windows-1252")
+
+
+codecs.register_error("windows-1252", lambda e: (e.object[e.start:e.end].decode("cp1252", "replace"), e.end))
 
 
 def html_text(html: str) -> str:

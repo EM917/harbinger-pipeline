@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from harbinger.filing_text import submission_text
+from harbinger.filing_text import decode, submission_text
 from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, SearchResult, agreement
 from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent, item_codes
 
@@ -185,7 +185,7 @@ def _text(url: str) -> str:
     try:
         answer = _get(url)
         copy = answer.headers.get("x-cache") == "HIT"
-        text = submission_text(answer.text)
+        text = submission_text(decode(answer.content))
         if text.strip():
             return text
     except _Refused:
@@ -195,7 +195,7 @@ def _text(url: str) -> str:
             raise
     except Exception:  # the next answer decides
         pass
-    return submission_text(_get(url, fresh=True).text)
+    return submission_text(decode(_get(url, fresh=True).content))
 
 
 def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | None]:

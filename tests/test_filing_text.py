@@ -8,7 +8,7 @@ from itertools import count
 import pytest
 
 from harbinger.edgar_search import read_filing
-from harbinger.filing_text import html_text, submission_text
+from harbinger.filing_text import decode, html_text, submission_text
 from harbinger.rule_engine import find_tags
 
 ACCESSION = "0000000001-26-000001"
@@ -104,6 +104,14 @@ def test_a_page_number_stays_and_does_not_split_a_name(page_end):
     [tag] = [t for t in find_tags(text) if t.tag == "supply"]
     assert tag.phrase == text[tag.start:tag.end]
     assert (tag.phrase.split()[0], tag.phrase.split()[-1]) == ("Supply", "Agreement")
+
+
+@pytest.mark.parametrize("content", [
+    "a “Supply Agreement” with Zoë".encode(), "a “Supply Agreement” with Zoë".encode("cp1252"),
+    "a “Supply ".encode() + "Agreement” with Zoë".encode("cp1252"),
+])
+def test_both_common_encodings_are_read(content):
+    assert decode(content) == "a “Supply Agreement” with Zoë"
 
 
 @pytest.mark.parametrize("html", [
