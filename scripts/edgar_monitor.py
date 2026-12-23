@@ -281,7 +281,9 @@ _CIK_TAIL_RE = re.compile(r"\(CIK\s+(\d+)\)\s*$")
 # format remains supported because the trailing group is zero-or-more.
 # Known limitation (not handled here): semicolon-separated pairings
 # "(TICK1; TICK2)" -- not observed in EDGAR sample as of 2026-05-23.
-_TICKER_TAIL_RE = re.compile(r"\(([A-Z][A-Z0-9.\-]*)(?:,\s*[A-Z][A-Z0-9.\-]*)*\)\s*$")
+# EDGAR puts two spaces in front of the tickers. With one space, the brackets are a part
+# of the company's name, like "Example Holdings (DE)".
+_TICKER_TAIL_RE = re.compile(r"\s{2,}\(([A-Z][A-Z0-9.\-]*)(?:,\s*[A-Z][A-Z0-9.\-]*)*\)\s*$")
 
 
 def parse_display_name(s: str) -> tuple[str | None, str, str | None]:

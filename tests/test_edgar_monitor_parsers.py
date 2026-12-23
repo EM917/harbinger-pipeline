@@ -17,7 +17,8 @@ P-series — parse_display_name (pure function, representative EDGAR
 display_names strings from the function's own docstring + observed formats):
   P1 single ticker; P2 comma pairing "(SKIL, SKILW)" -> first (primary) ticker;
   P3 no-ticker filer; P4 semicolon pairing = pinned known limitation;
-  P5 unparseable input passthrough; P6 lowercase parenthetical is not a ticker.
+  P5 unparseable input passthrough; P6 lowercase parenthetical is not a ticker;
+  P7, P8 capitals in brackets that belong to the name.
 
 E-series — extract_item_section against the committed real 8-K bodies under
 tests/fixtures/week1_bodies/ (read-only; NO network):
@@ -125,6 +126,18 @@ def run_display_name() -> list[str]:
             "Lowercase ticker (abc) (CIK 0000000001)",
             (None, "Lowercase ticker (abc)", "0000000001"),
             "ticker regex is uppercase-anchored",
+        ),
+        (
+            "P7 capitals-in-the-name",
+            "Example Devices (DE)  (CIK 0000000001)",
+            (None, "Example Devices (DE)", "0000000001"),
+            "one space: a part of the name, not a ticker",
+        ),
+        (
+            "P8 capitals-in-the-name-and-a-ticker",
+            "Example Devices (DE)  (EXDV)  (CIK 0000000001)",
+            ("EXDV", "Example Devices (DE)", "0000000001"),
+            "two spaces in front of the ticker",
         ),
     ]
     for case_id, raw, expected, note in cases:
@@ -300,7 +313,7 @@ def main() -> int:
         pass
     print("P — parse_display_name pinned behaviors:")
     fp = run_display_name()
-    print(f"\nP: {6 - len(fp)}/6 pinned" + (" — PASS" if not fp else " — FAIL"))
+    print(f"\nP: {8 - len(fp)}/8 pinned" + (" — PASS" if not fp else " — FAIL"))
     print("\nE — extract_item_section fixture regressions:")
     fe = run_extract()
     print(f"E: {12 - len(fe)}/12 pinned" + (" — PASS" if not fe else " — FAIL"))
