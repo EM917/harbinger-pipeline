@@ -115,6 +115,8 @@ def test_market_cap_limit(cap, surfaced, reason, resolved):
     ("a Product Sales Agreement", "customer_services", "Product Sales Agreement"),
     ("an agreement and statement of work", "customer_services", "statement of work"),
     ("a Manufacturing and Supply Agreement", "manufacturing", "Manufacturing and Supply Agreement"),
+    ("SUPPLY AND SUPPORT AGREEMENT", "supply", "SUPPLY AND SUPPORT AGREEMENT"),
+    ("SUPPLY, LICENSE, AND SUPPORT AGREEMENT", "supply", "SUPPLY, LICENSE, AND SUPPORT AGREEMENT"),
     ("a Material Definitive AgreementSupply Agreement", "supply", "Supply Agreement"),
     ("a Second Amendment to Credit Agreement", "debt", "Credit Agreement"),
     ("a Common Stock Purchase Agreement", "equity_financing", "Common Stock Purchase Agreement"),

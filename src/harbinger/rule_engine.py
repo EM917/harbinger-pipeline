@@ -74,7 +74,7 @@ def _phrases(*phrases: str) -> list[str]:
 def _agreements(*kinds: str) -> list[str]:
     """Agreement names: "Supply Agreement", and joined names such as
     "Supply, License and Release Agreement" or "supply and distribution agreement"."""
-    joined = r"(?:,\s*(?:and\s+)?|\s+(?:and|&)\s+|/)"
+    joined = r"(?:,\s*(?i:and\s+)?|\s+(?i:and|&)\s+|/)"
     end = "(?i:agreement)s?"
     out = []
     for kind in kinds:
