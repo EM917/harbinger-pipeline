@@ -81,8 +81,10 @@ def test_recent_for_one_company_from_the_second_filing_on(filings, capsys):
     assert [s["ciks"] for s in filings.searches] == ["0001282631"]
 
 
-NOTHING_FOUND = "Many foreign companies use form 6-K, which harbinger does not read."
-HELD_BACK = "Add --all to see what was held back."
+NOTHING_FOUND = ("This does not mean that the company signed nothing. It does not have to report a contract that is part "
+                 "of its normal business. Many foreign companies use form 6-K, which harbinger does not read.\n")
+HELD_BACK = ("Run the same command with --all to see what was held back. It can still be a commercial contract, for "
+             "example under a name that the rules do not know.\n")
 
 
 @pytest.mark.parametrize("company", [["--ticker", "NLST"], ["--cik", "1282631"]])
@@ -92,6 +94,9 @@ HELD_BACK = "Add --all to see what was held back."
     (["Credit Agreement"], [], [HELD_BACK]),
     (["Credit Agreement"], ["--all"], []),
     (["Credit Agreement", "Supply Agreement"], [], []),
+    (["Supply Agreement", "Credit Agreement"], ["--limit", "1"], [HELD_BACK]),  # the newest comes last here
+    (["Credit Agreement", "Supply Agreement"], ["--skip", "1"], [HELD_BACK]),
+    (["Credit Agreement", "Supply Agreement"], ["--limit", "1"], []),
     (["Settlement Agreement"], [], []),
 ])
 def test_no_contract_for_one_company_is_not_the_last_word(sec, capsys, company, filed, arguments, hints):

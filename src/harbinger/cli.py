@@ -57,8 +57,8 @@ def _recent(args: argparse.Namespace) -> None:
             _note("This does not mean that the company signed nothing. It does not have to report a contract that is "
                   "part of its normal business. Many foreign companies use form 6-K, which harbinger does not read.")
         elif result.held_back == result.filings_read and not args.all:
-            _note("Add --all to see what was held back. It can still be a commercial contract, under a name that the "
-                  "rules do not know.")
+            _note("Run the same command with --all to see what was held back. It can still be a commercial contract, "
+                  "for example under a name that the rules do not know.")
     if result.filings_unread:
         _note(f"The text of {result.filings_unread} could not be read. They are surfaced as text_unavailable.")
     if result.next_skip:

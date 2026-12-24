@@ -27,11 +27,12 @@ UNTRUSTED = (
 )
 TAGS = (
     "Tags come from fixed word patterns, and their accuracy has not been measured. A tag means that the filing "
-    "names such an agreement, not that it was just signed, so read the phrase in its place. "
-    "reason is commercial_tag: it names a commercial contract; no_tag: the rules cannot say what kind of agreement "
-    "it is, so it can be any kind; or noise_only: the only names that the rules know in it are those of loans, share "
-    "sales, mergers, leases, employment contracts and similar. Then surfaced is false, but it can still hold a "
-    "commercial contract under a name that the rules do not know."
+    "names such an agreement, not that it was just signed. Each type is tagged once, at its first mention, so read "
+    "the text around it and after it. "
+    "reason is commercial_tag: it has a name that commercial contracts use; no_tag: the rules cannot say what kind "
+    "of agreement it is, if any; or noise_only: the only names that the rules know in it are those of loans, share "
+    "sales, mergers, leases, employment contracts and similar. Then surfaced is false, but it can still be a "
+    "commercial contract, for example under a name that the rules do not know, or a lease of equipment to a customer."
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 
@@ -78,9 +79,9 @@ def _explained() -> Iterator[None]:
     "collaboration, customer or manufacturing contract. Each has the company, ticker, accession number, date, filing "
     f"URL, reason, and the tags found, with the exact phrase and position. {UNTRUSTED} {TAGS} A fourth reason is "
     "text_unavailable: the text could not be read, so give the user the link. Read a no_tag filing before you call "
-    "it a commercial contract. Before you say that a company reported no contract: if held_back is not 0, call again "
-    "with include_held_back and the same other arguments, and read those filings. No result does not prove that there "
-    "is no contract. A company does not have to report one that is part of its normal business, and many foreign "
+    "it a commercial contract. held_back counts only the filings read in that call. Before you say that a company "
+    "reported no contract, go on until next_skip is null, make each call where held_back is not 0 again with "
+    "include_held_back, and read those filings. No result does not prove that there is no contract. A company does not have to report one that is part of its normal business, and many foreign "
     "companies, such as ASML, use form 6-K, which is not searched. If next_skip is set, there are older filings: call "
     "again with skip set to it. A filing that arrives between two calls can be missing from the later parts: start "
     "again without skip to see it."
@@ -101,7 +102,8 @@ def find_recent_agreements(
 @server.tool(annotations=READ_ONLY, description=(
     "Get the text of one 8-K filing that reports Item 1.01, with its tags. This is the company's own summary of the "
     "agreement, not the contract. Long texts come in parts: if next_start is set, call again with start set to it. "
-    f"The positions of a tag count from the start of the full text. {UNTRUSTED}"
+    "The positions of a tag count from the start of the full text. If the reason is noise_only, it can still be a "
+    f"commercial contract. {UNTRUSTED}"
 ))
 def get_agreement_text(
     accession: Annotated[str, Field(description="Accession number, e.g. 0001829126-26-005453.")],

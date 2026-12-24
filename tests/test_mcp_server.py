@@ -15,7 +15,7 @@ import httpx2
 import pytest
 from mcp import Client
 
-from harbinger.mcp_server import server
+from harbinger.mcp_server import TAGS, server
 from test_cli import AGREEMENT, CLASSIFICATION, SEARCH
 
 TOOLS = {"find_recent_agreements", "get_agreement_text", "classify_text"}
@@ -77,16 +77,29 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
     # Claude Code before 2.1.296 cuts a description after this many characters.
     assert max(map(len, descriptions.values())) <= 2048 and len(server.instructions) <= 2048
     for name in ("find_recent_agreements", "classify_text"):
-        for reason in ("commercial_tag: it names", "no_tag: the rules cannot say", "noise_only: the only names"):
-            assert reason in descriptions[name]
-        assert "it can still hold a commercial contract under a name that the rules do not know" in descriptions[name]
-    search = descriptions["find_recent_agreements"]
-    for part in ("that report, or may report, a supply", "text_unavailable: the text could not be read",
-                 "Read a no_tag filing before you call it a commercial contract",
-                 "if held_back is not 0, call again with include_held_back and the same other arguments",
-                 "No result does not prove that there is no contract", "use form 6-K, which is not searched",
-                 "start again without skip to see it"):
-        assert part in search
+        assert TAGS in descriptions[name]
+    for sentence in (
+        "commercial_tag: it has a name that commercial contracts use; no_tag: the rules cannot say what kind of agreement",
+        "noise_only: the only names that the rules know in it are those of loans, share sales, mergers, leases, "
+        "employment contracts and similar. Then surfaced is false, but it can still be a commercial contract",
+        "Each type is tagged once, at its first mention",
+    ):
+        assert sentence in TAGS
+    for sentence in (
+        "that report, or may report, a supply",
+        "text_unavailable: the text could not be read, so give the user the link.",
+        "Read a no_tag filing before you call it a commercial contract.",
+        "held_back counts only the filings read in that call. Before you say that a company reported no contract, go on "
+        "until next_skip is null, make each call where held_back is not 0 again with include_held_back, and read",
+        "A company does not have to report one that is part of its normal business, and many foreign companies, such as "
+        "ASML, use form 6-K, which is not searched.",
+        "If next_skip is set, there are older filings: call again with skip set to it.",
+        "start again without skip to see it",
+    ):
+        assert sentence in descriptions["find_recent_agreements"]
+    [search] = [t["inputSchema"]["properties"] for t in tools if t["name"] == "find_recent_agreements"]
+    assert search["include_held_back"]["description"] == "Also list the held-back filings (noise_only)."
+    assert "If the reason is noise_only, it can still be a commercial contract." in descriptions["get_agreement_text"]
     assert "form 6-K, which many foreign companies use instead" in server.instructions
     assert set(tagged["structuredContent"]) == CLASSIFICATION
     assert [(t["tag"], t["phrase"]) for t in tagged["structuredContent"]["tags"]] == [
@@ -158,6 +171,13 @@ def test_the_list_holds_what_its_description_says(sec):
     surfaced = {"1": (True, "commercial_tag"), "2": (True, "no_tag"), "4": (True, "text_unavailable")}
     assert listed() == (1, surfaced)
     assert listed(include_held_back=True) == (1, surfaced | {"3": (False, "noise_only")})
+
+
+def test_held_back_counts_only_the_filings_of_that_call(sec):
+    for number, name in enumerate(["Settlement Agreement", "Credit Agreement"], 1):
+        sec.add_filing(f"0000000001-26-00000{number}", f"Item 1.01 The Company entered into a {name}.")
+    parts = [call("find_recent_agreements", {**WEEK, "limit": 1, "skip": skip}).structured_content for skip in (0, 1)]
+    assert [(p["held_back"], p["next_skip"]) for p in parts] == [(1, 1), (0, None)]
 
 
 def test_the_text_comes_in_parts_that_the_tag_positions_fit(sec):
