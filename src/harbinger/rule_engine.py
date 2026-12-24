@@ -295,7 +295,7 @@ def _hide_lookalikes(tag: str, body_text: str) -> str:
 # ---------------------------------------------------------------------------
 
 # A heading, not "incorporated into this Item 1.01". It can be glued to the text before it: "oItem 1.01".
-_ITEM_HEADING = re.compile(
+ITEM_HEADING = re.compile(
     r"(?i)(?<!\bthis\s)(?<!\bin\s)(?<!\bto\s)(?<!\bof\s)(?<!\bunder\s)(?<!\bsee\s)items?\s*\d\.\d\d")
 
 
@@ -350,7 +350,7 @@ def find_tags(body_text: str) -> tuple[Tag, ...]:
     cover page in front of it lists the company's securities, such as "8.50% Senior Notes".
     A filing about a data center gets no lease tag: the other side is often a customer."""
     readings = _readings(body_text)
-    headings = [_ITEM_HEADING.search(text) for text, _ in readings]
+    headings = [ITEM_HEADING.search(text) for text, _ in readings]
     data_center = any(_DATA_CENTER.search(text) for text, _ in readings)
     found = []
     for tag, (group, _) in _TAGS.items():
