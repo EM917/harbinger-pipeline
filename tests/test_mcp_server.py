@@ -93,7 +93,7 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
         "Read a no_tag filing before you call it a commercial contract.",
         "held_back counts only the filings read in that call. If filings_found is not 0, do this before you say that a "
         "company reported no contract: start again with include_held_back, go on until next_skip is null, and read the "
-        "noise_only filings.",
+        "no_tag and noise_only filings.",
         "A company does not have to report one that is part of its normal business, and many foreign companies, such as "
         "ASML, use form 6-K, which is not searched.",
         "If next_skip is set, there are older filings: call again with skip set to it.",
