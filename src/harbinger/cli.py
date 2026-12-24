@@ -52,6 +52,13 @@ def _recent(args: argparse.Namespace) -> None:
     _note(f"Item 1.01 filings from {result.start_date} to {result.end_date or 'today'}: {result.filings_found}. "
           f"Read: {result.filings_read}. Surfaced: {result.filings_read - result.held_back}. "
           f"Held back: {result.held_back}.")
+    if args.ticker or args.cik:
+        if not result.filings_found:
+            _note("This does not mean that the company signed nothing. It does not have to report a contract that is "
+                  "part of its normal business. Many foreign companies use form 6-K, which harbinger does not read.")
+        elif result.held_back == result.filings_read and not args.all:
+            _note("Add --all to see what was held back. It can still be a commercial contract, under a name that the "
+                  "rules do not know.")
     if result.filings_unread:
         _note(f"The text of {result.filings_unread} could not be read. They are surfaced as text_unavailable.")
     if result.next_skip:

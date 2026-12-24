@@ -81,6 +81,34 @@ def test_recent_for_one_company_from_the_second_filing_on(filings, capsys):
     assert [s["ciks"] for s in filings.searches] == ["0001282631"]
 
 
+NOTHING_FOUND = "Many foreign companies use form 6-K, which harbinger does not read."
+HELD_BACK = "Add --all to see what was held back."
+
+
+@pytest.mark.parametrize("company", [["--ticker", "NLST"], ["--cik", "1282631"]])
+@pytest.mark.parametrize("filed, arguments, hints", [
+    ([], [], [NOTHING_FOUND]),
+    ([], ["--all"], [NOTHING_FOUND]),
+    (["Credit Agreement"], [], [HELD_BACK]),
+    (["Credit Agreement"], ["--all"], []),
+    (["Credit Agreement", "Supply Agreement"], [], []),
+    (["Settlement Agreement"], [], []),
+])
+def test_no_contract_for_one_company_is_not_the_last_word(sec, capsys, company, filed, arguments, hints):
+    for i, name in enumerate(filed):
+        sec.add_filing(f"0000000001-26-00001{i}", f"Item 1.01 The Company entered into a {name}.")
+    assert main([*WEEK, *company, *arguments, "--format", "jsonl"]) == 0
+    out, err = capsys.readouterr()
+    assert all(json.loads(line) for line in out.splitlines())  # the hint is not part of the result
+    assert [hint for hint in (NOTHING_FOUND, HELD_BACK) if hint in err] == hints
+
+
+def test_a_search_of_every_company_gives_no_hint_about_one(sec, capsys):
+    assert main(WEEK) == 0
+    assert capsys.readouterr().err == (
+        "Item 1.01 filings from 2026-08-03 to 2026-08-07: 0. Read: 0. Surfaced: 0. Held back: 0.\n")
+
+
 def test_an_unread_filing_is_announced(filings, capsys):
     del filings.bodies[LOAN]
     assert main(WEEK) == 0
