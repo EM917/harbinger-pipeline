@@ -355,8 +355,8 @@ and new scans are not written to it.
 - Known weak spot: a mention counts the same as a signature. A loan filing that names
   an old licence agreement is surfaced too.
 - Known weak spot: a contract under a name that the rules do not know is held back if the
-  filing also names a credit agreement, a share sale or similar. "Development and
-  Commercialization Agreement" is such a name. `harbinger recent --all` shows these filings too.
+  filing also names a credit agreement, a share sale or similar. "Co-Promotion Agreement"
+  is such a name. `harbinger recent --all` shows these filings too.
 
 ## Files
 

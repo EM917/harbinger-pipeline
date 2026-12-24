@@ -22,7 +22,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-TRIAGE_METHOD = "agreement_tags_v2"
+TRIAGE_METHOD = "agreement_tags_v3"
 
 COMMERCIAL = "commercial"
 NOISE = "noise"
@@ -157,7 +157,8 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     ]),
     "collaboration": (COMMERCIAL, [
         *_agreements("collaboration", "partnership", "strategic", "joint venture",
-                     "(?:joint|master) development", "co development"),
+                     "(?:joint|master) development", "co development",
+                     f"development {_AND} commerciali[sz]ation"),
         *_phrases("strategic (?:collaboration|cooperation|partnership|alliance|commercial relationship)"),
     ]),
     "customer_services": (COMMERCIAL, [

@@ -627,6 +627,8 @@ def test_an_ordinary_word_is_a_company_suffix_in_front_of_a_loan_and_the_like(co
     ("Supply and Limited Warranty and Loan Agreement", "supply"),
     ("Services and Limited Access Agreement", "customer_services"),
     ("Collaboration, Option and Company Support Agreement", "collaboration"),
+    ("Development and Commercialization Agreement", "collaboration"),
+    ("development & commercialisation agreement", "collaboration"),
     ("License, Co-Development and Commercialization Agreement", "license"),
     ("Supply and Co Marketing Agreement", "supply"),
     ("Supply, LP-Gas Storage and Transport Agreement", "supply"),
@@ -724,7 +726,7 @@ def test_other_numbers_do_split_a_name(gap):
 
 def test_known_limits_that_the_documents_name():
     loan = "The Credit Agreement was amended. The Company signed "
-    for name in ("a Development and Commercialization Agreement", "a Joint Venture and Limited Partnership Agreement"):
+    for name in ("a Co-Promotion Agreement", "a Joint Venture and Limited Partnership Agreement"):
         assert triage(f"{loan}{name} with Example Pharma.").reason == "noise_only"
     assert "collaboration" in phrases(f'{loan}an Agreement of Limited Partnership (the "Partnership Agreement").')
 

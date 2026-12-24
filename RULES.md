@@ -97,7 +97,7 @@ If one of these comes before "agreement", it is not a joined name:
 | `supply` | supply agreement, supplier agreement, supply contract, capacity reservation agreement, off-take agreement, power purchase agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas sale and purchase agreement, natural gas purchase and sale agreement | AXTI `0001437749-26-020978` |
 | `license` | license agreement, licence agreement, licensing agreement, patent license agreement, cross-license agreement, sublicense agreement, cross-license, media rights agreement, naming rights agreement, marketing rights agreement | VPRB `0001213900-26-080635` |
 | `distribution` | distribution agreement, distributor agreement, distributorship agreement, reseller agreement | WST `0000105770-26-000093` |
-| `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, joint development agreement, master development agreement, co-development agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
+| `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, joint development agreement, master development agreement, co-development agreement, development and commercialization agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
 | `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, hosting agreement, co-location agreement, data center lease, data centre lease, statement of work, statements of work | OM `0001193125-26-274135` |
 | `manufacturing` | manufacturing agreement, manufacturing services agreement | KRMD `0001161697-26-000139` |
 
@@ -174,8 +174,8 @@ sale and purchase agreement, natural gas purchase and sale agreement, licence ag
 licensing agreement, sublicense agreement, media rights agreement, naming rights
 agreement, marketing rights agreement, distributor agreement, reseller agreement,
 partnership agreement, joint venture agreement, joint development agreement, master
-development agreement, co-development agreement, strategic collaboration, strategic
-cooperation, strategic partnership, strategic alliance, strategic commercial
+development agreement, co-development agreement, development and commercialization
+agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial
 relationship, master service agreement, customer agreement, commercial agreement,
 product sales agreement, equipment sales agreement, master subscription agreement,
 software subscription agreement, SaaS subscription agreement, hosting agreement,
