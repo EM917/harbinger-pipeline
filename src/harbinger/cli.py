@@ -13,13 +13,15 @@ import logging
 import os
 import sys
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from harbinger.piles import NOISE, PILE_WORDS, contract_name, counts, main_signings, other_names, quote
 from harbinger.records import Agreement, Classification, SearchResult, classify
 from harbinger.sec import EdgarSearchError, UsageError
 from harbinger.signings import Signing
+
+NEW_YORK = timezone(timedelta(hours=-5))  # SEC's time in winter. In Asia, Saturday starts before SEC's Friday is over
 
 
 def _note(message: str) -> None:
@@ -90,6 +92,38 @@ def _recent(args: argparse.Namespace) -> None:
     _note_counts(result)
 
 
+def _check_page_path(path: Path) -> None:
+    """Refuse a place where the page cannot go. Reading a week takes minutes, so this comes first."""
+    from harbinger.weekly_page import is_weekly_page
+
+    if not path.parent.is_dir():
+        raise UsageError(f"there is no folder {path.parent}")
+    try:
+        if path.exists() and not is_weekly_page(path):
+            raise UsageError(f"{path} was not made by harbinger week, so it stays as it is. Use another name with --out")
+    except OSError as e:
+        raise UsageError(f"{path} cannot be read: {e.strerror}") from e
+
+
+def _week(args: argparse.Namespace) -> None:
+    from harbinger.edgar_search import find_agreements
+    from harbinger.weekly_page import last_full_week, page
+
+    if (args.start is None) != (args.end is None):
+        raise UsageError("give both --from and --to, or neither of them for the last full week")
+    today = datetime.now(NEW_YORK).date()
+    start, end = (args.start, args.end) if args.start else last_full_week(today)
+    path = args.out or Path(f"new-contracts-{start}.html")
+    _check_page_path(path)
+    result = find_agreements(start, end, include_noise=True)
+    try:
+        path.write_text(page(result, today), encoding="utf-8")
+    except OSError as e:
+        raise UsageError(f"{path} cannot be written: {e.strerror}") from e
+    _note_counts(result)
+    print(path.absolute())
+
+
 def _classify(args: argparse.Namespace) -> None:
     from harbinger.edgar_search import ACCESSION, read_filing
     from harbinger.filing_text import HTML_TAG, html_text
@@ -153,6 +187,13 @@ def _parser() -> argparse.ArgumentParser:
     recent.add_argument("--skip", type=_at_least(0), default=0, metavar="N", help="leave out the newest N filings")
     recent.add_argument("--format", choices=["text", "json", "jsonl"], default="text")
     recent.set_defaults(run=_recent)
+
+    week = commands.add_parser("week", help="write a page with the new contracts of one week (uses the network)")
+    week.add_argument("--from", dest="start", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                      help="first day. Default: Monday of the last full week")
+    week.add_argument("--to", dest="end", type=date.fromisoformat, metavar="YYYY-MM-DD", help="last day. Default: its Friday")
+    week.add_argument("--out", type=Path, metavar="FILE", help="default: new-contracts-FIRST-DAY.html in this folder")
+    week.set_defaults(run=_week)
 
     one = commands.add_parser("classify", help="sort one filing (uses the network) or one text file (does not)")
     one.add_argument("filing", metavar="FILE_OR_ACCESSION_NUMBER")
