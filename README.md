@@ -61,8 +61,8 @@ pip install .
 
 After `git pull` or a change in `src/harbinger`, run the `pip install` command again.
 Without that, the old rules stay in use and nothing tells you. If you want to change the
-rules, use `pip install -e ".[test]"` in place of every other install command here. Your
-changes then work the next time `harbinger` starts.
+rules, use `pip install -e ".[test]"` in place of every other install command in this
+repository. Your changes then work the next time `harbinger` starts.
 
 ## Try it without the network
 
@@ -329,8 +329,8 @@ and new scans are not written to it.
 - Large companies are no longer left out. For the old limit, add `--max-market-cap-mm 5000`.
 - A database from an older version cannot be continued. New scans go to `data/scans.db`.
   `harbinger export` still reads the old file, but that has only the opening lines of each
-  filing, and the old script could store a failed search as a `success` without filings. To be
-  sure, scan those weeks again.
+  filing, and the old script could store a failed search as a `success`, with some or all
+  filings missing. To be sure, scan those weeks again.
 
 ## What has been tested, and what has not
 
