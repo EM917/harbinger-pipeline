@@ -131,6 +131,15 @@ def test_a_search_outage_fails_and_prints_no_result(sec, capsys, output):
     assert "FAILED, this is not an empty result" in err
 
 
+def test_a_short_outage_is_announced_and_the_result_is_complete(filings, capsys, caplog):
+    answers = [httpx2.Response(500)]
+    filings.answer = lambda request: answers.pop() if answers else filings.normal_answer(request)
+    assert main([*WEEK, "--format", "jsonl"]) == 0
+    assert [json.loads(line)["accession"] for line in capsys.readouterr().out.splitlines()] == [SUPPLY]
+    assert caplog.messages[0] == (
+        "SEC answered with HTTP 500 to https://efts.sec.gov/LATEST/search-index. Asking again in 2 seconds")
+
+
 @pytest.mark.parametrize("status", [403, 429, 503])
 def test_a_ticker_that_cannot_be_looked_up_fails(sec, capsys, status):
     sec.answer = lambda r: httpx2.Response(status) if "company_tickers" in r.url.path else sec.normal_answer(r)

@@ -124,6 +124,7 @@ class FakeSec:
         self.bodies: dict[str, str] = {}
         self.tickers = {"NLST": 1282631, "BRK-B": 1067983}
         self.requests: list[httpx2.Request] = []
+        self.waits: list[int] = []  # the seconds that harbinger waited before it asked again
         self.answer = self.normal_answer
 
     def add_filing(self, accession: str, body: str = "Item 1.01", items=("1.01", "9.01"), cik: str = "0001282631",
@@ -179,6 +180,7 @@ def sec(monkeypatch, tmp_path) -> FakeSec:
 
     fake = FakeSec()
     monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda transport, request: fake.handle(request))
+    monkeypatch.setattr("harbinger.edgar_search.sleep", fake.waits.append)
     monkeypatch.setattr(httpclient.HTTP_MGR, "cache_dir", tmp_path / "copies")
     monkeypatch.setattr(httpclient.HTTP_MGR, "rate_limiter_enabled", False)  # nothing is sent, so there is no need to wait
     httpclient.close_clients()

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
+import stamina
 
 from harbinger.edgar_search import find_agreements, read_filing
 from harbinger.sec import EdgarSearchError, UsageError, filing_url
@@ -334,6 +335,247 @@ def test_a_broken_answer_is_an_error_that_names_the_reason(sec, answer, reason):
     sec.answer = lambda request: answer
     with pytest.raises(EdgarSearchError, match=reason):
         find_agreements(*WEEK)
+
+
+def fail_at_first(sec, url_part, *failures):
+    """These answers come first, one after another, for the addresses with url_part."""
+    left = list(failures)
+
+    def answer(request):
+        if url_part not in str(request.url) or not left:
+            return sec.normal_answer(request)
+        failure = left.pop(0)
+        return failure(request) if callable(failure) else failure
+    sec.answer = answer
+
+
+SEARCH, TICKERS = "efts.sec.gov", "company_tickers.json"
+BROKEN = [
+    httpx2.Response(500), httpx2.Response(502), httpx2.Response(503, html="<html>Service Unavailable</html>"),
+    httpx2.Response(504), httpx2.Response(200, json={"message": "Internal server error"}),
+    httpx2.Response(200, html="<html>Under maintenance</html>"), httpx2.Response(200, text='{"hits": {"total": '),
+]
+
+
+@pytest.mark.parametrize("failures", [1, 3])
+@pytest.mark.parametrize("broken", BROKEN)
+@pytest.mark.parametrize("part", [SEARCH, TICKERS])
+def test_after_a_broken_answer_sec_is_asked_again(sec, caplog, part, broken, failures):
+    sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
+    fail_at_first(sec, part, *[broken] * failures)
+    result = find_agreements(*WEEK, ticker="NLST")
+    assert [a.accession for a in result.agreements] == [SUPPLY]
+    assert sum(part in str(r.url) for r in sec.requests) == failures + 1
+    assert sec.waits == [2, 5, 10][:failures]
+    assert [r.message.rpartition(". ")[2] for r in caplog.records if r.levelname == "WARNING"] == [
+        f"Asking again in {wait} seconds" for wait in sec.waits]
+
+
+@pytest.mark.parametrize("answer", [
+    httpx2.Response(200, json={"timed_out": True, "hits": NOTHING}),
+    httpx2.Response(200, json={"_shards": {"total": 5, "successful": 2, "failed": 3}, "hits": NOTHING}),
+    httpx2.Response(200, json={"hits": {"total": {"value": 1}, "hits": [{"_id": "x"}]}}),
+], ids=["timed out", "a part failed", "unusable result"])
+def test_after_a_part_of_an_answer_sec_is_asked_again(sec, answer):
+    sec.add_filing(SUPPLY)
+    fail_at_first(sec, SEARCH, answer)
+    assert (find_agreements(*WEEK).filings_found, sec.waits) == (1, [2])
+
+
+def test_the_list_of_tickers_is_asked_for_again_without_a_connection(sec):
+    sec.add_filing(SUPPLY)
+    fail_at_first(sec, TICKERS, no_answer, no_answer)
+    assert (find_agreements(*WEEK, ticker="NLST").filings_found, sec.waits) == (1, [2, 5])
+
+
+def test_only_the_page_that_failed_is_asked_for_again(sec):
+    for n in range(150):
+        sec.add_filing(accession(n))
+    fail_at_first(sec, "from=100", httpx2.Response(500))
+    assert find_agreements(*WEEK, limit=1).filings_found == 150
+    assert [s.get("from") for s in sec.searches] == [None, "100", "100"]
+
+
+@pytest.mark.parametrize("part", [SEARCH, TICKERS])
+def test_an_outage_that_lasts_is_an_error_after_four_tries(sec, part):
+    fail_at_first(sec, part, *[httpx2.Response(500)] * 9)
+    with pytest.raises(EdgarSearchError, match=r"tries: 4\)\. Try again later\. SEC answered with HTTP 500 to https://"):
+        find_agreements(*WEEK, ticker="NLST")
+    assert sum(part in str(r.url) for r in sec.requests) == 4
+    assert sec.waits == [2, 5, 10]
+
+
+@pytest.fixture
+def clock(sec, monkeypatch):
+    """Answers and waits take no time, but this clock counts them. clock["answer"] is the time for one answer."""
+    clock = {"now": 0, "answer": 0}
+    handle = sec.handle
+
+    def slow(request):
+        clock["now"] += clock["answer"]
+        return handle(request)
+
+    def wait(seconds):
+        clock["now"] += seconds
+        sec.waits.append(seconds)
+    sec.handle = slow
+    monkeypatch.setattr("harbinger.edgar_search.monotonic", lambda: clock["now"])
+    monkeypatch.setattr("harbinger.edgar_search.sleep", wait)
+    return clock
+
+
+@pytest.mark.parametrize("seconds, tries", [(0, 4), (28, 2), (29, 1)])
+def test_a_new_try_has_to_fit_into_30_seconds(sec, clock, seconds, tries):
+    clock["answer"] = seconds
+    fail_at_first(sec, SEARCH, *[httpx2.Response(504)] * 9)
+    with pytest.raises(EdgarSearchError, match=f"tries: {tries}\\).*HTTP 504"):
+        find_agreements(*WEEK)
+    assert len(sec.searches) == tries
+
+
+def test_the_30_seconds_are_for_all_requests_together(sec, clock):
+    for n in range(300):
+        sec.add_filing(accession(n))
+    failures = {}  # every address fails three times before it answers
+
+    def answer(request):
+        failures[request.url] = failures.get(request.url, 0) + 1
+        return httpx2.Response(500) if failures[request.url] <= 3 else sec.normal_answer(request)
+    sec.answer = answer
+    with pytest.raises(EdgarSearchError, match=r"tries: 3\).*HTTP 500"):
+        find_agreements(*WEEK, ticker="NLST")
+    assert (sec.waits, clock["now"]) == ([2, 5, 10, 2, 5], 24)
+
+
+def test_good_answers_that_take_long_leave_the_time_for_new_tries(sec, clock):
+    for n in range(300):
+        sec.add_filing(accession(n))
+    clock["answer"] = 20
+    fail_at_first(sec, "from=200", httpx2.Response(500))
+    assert find_agreements(*WEEK, limit=1).filings_found == 300
+    assert sec.waits == [2]
+
+
+THREE = [{"_id": f"{accession(n)}:body.htm", "_source": {
+    "adsh": accession(n), "ciks": ["1282631"], "form": "8-K", "file_date": "2026-08-05", "items": ["1.01"]}} for n in range(3)]
+
+
+@pytest.mark.parametrize("first", [
+    {"timed_out": True, "hits": {"total": {"value": 3}, "hits": THREE}},
+    {"_shards": {"failed": 1}, "hits": {"total": {"value": 3}, "hits": []}},
+    {"hits": {"total": {"value": 3, "relation": "gte"}, "hits": THREE}},
+    {"hits": {"total": {"value": 3}, "hits": [*THREE[:2], {"_id": "x"}]}},
+    {"hits": {"total": {"value": 3}, "hits": None}},
+    {"hits": {"total": {"value": 1}, "hits": THREE}},
+    {"hits": {"total": None, "hits": THREE}},
+    {"hits": {"hits": THREE}},
+    {"hits": {"total": 3, "hits": []}},
+    '{"timed_out":false,"_shards":{"total":50},"hits":{"total":{"value":3,"relation":"eq"},"hits":[{"_id":',
+], ids=["timed out", "a part failed", "at least 3", "unusable result", "no list", "more than reported", "no total", "no number", "a plain number",
+        "broke off"])
+@pytest.mark.parametrize("found", [0, 2, 3])
+def test_a_new_try_with_fewer_results_does_not_pass_for_all_of_them(sec, first, found):
+    for n in range(found):
+        sec.add_filing(accession(n))
+    first = httpx2.Response(200, text=first) if isinstance(first, str) else httpx2.Response(200, json=first)
+    fail_at_first(sec, SEARCH, first)
+    if found == 3:
+        assert find_agreements(*WEEK).filings_found == 3
+    else:
+        with pytest.raises(EdgarSearchError, match=f"reported 3 search results but gave only {found} different"):
+            find_agreements(*WEEK)
+        with pytest.raises(EdgarSearchError, match="reported 3 search results"):  # and not "there is no such filing"
+            fail_at_first(sec, SEARCH, first)
+            read_filing(accession(9))
+
+
+def test_a_filing_that_only_a_broken_answer_had_is_missed(sec):
+    sec.add_filing(SUPPLY)
+    broken = {"timed_out": True, "hits": {"total": {"value": 1}, "hits": THREE[:1]}}
+    fail_at_first(sec, SEARCH, httpx2.Response(200, json=broken))
+    with pytest.raises(EdgarSearchError, match="reported 2 search results but gave only 1 different"):
+        find_agreements(*WEEK)
+    fail_at_first(sec, SEARCH, httpx2.Response(200, json=broken))
+    with pytest.raises(EdgarSearchError):  # and not "there is no such filing"
+        read_filing(accession(0))
+
+
+def test_a_page_that_is_repeated_once_does_not_end_the_search(sec):
+    for n in range(150):
+        sec.add_filing(accession(n))
+    fail_at_first(sec, "from=100", httpx2.Response(200, json={"hits": {"total": {"value": 150}, "hits": sec.hits[:100]}}))
+    assert find_agreements(*WEEK, limit=1).filings_found == 150
+    assert (len(sec.searches), sec.waits) == (3, [2])
+
+
+@pytest.mark.parametrize("field, other", [("ciks", ["0001067983"]), ("file_date", "2025-08-05")])
+def test_the_answer_to_another_search_does_not_count(sec, field, other):
+    sec.add_filing(SUPPLY)
+    wrong = {"_id": "x", "_source": {**THREE[0]["_source"], field: other}}
+    fail_at_first(sec, SEARCH, httpx2.Response(200, json={"hits": {"total": {"value": 40}, "hits": [wrong] * 40}}))
+    assert (find_agreements(*WEEK, cik="1282631").filings_found, sec.waits) == (1, [2])
+
+
+def test_a_list_of_tickers_that_does_not_come_is_asked_for_again(sec, clock):
+    sec.add_filing(SUPPLY)
+
+    def stall(request):
+        clock["now"] += request.extensions["timeout"]["read"]
+        raise httpx2.ReadTimeout("no data")
+    fail_at_first(sec, TICKERS, stall, stall)
+    assert (find_agreements(*WEEK, ticker="NLST").filings_found, sec.waits) == (1, [2, 5])
+
+
+def test_edgartools_repeats_a_search_without_a_connection(sec):
+    stamina.set_testing(True, attempts=2)
+    sec.add_filing(SUPPLY)
+    fail_at_first(sec, SEARCH, no_answer)
+    assert (find_agreements(*WEEK).filings_found, len(sec.searches), sec.waits) == (1, 2, [])
+
+
+def bad_certificate(request):
+    raise httpx2.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+
+
+def bad_proxy(request):
+    raise ValueError("Unknown scheme for proxy URL")
+
+
+@pytest.mark.parametrize("answer, error", [
+    (httpx2.Response(400), "HTTP 400"), (httpx2.Response(404), "HTTP 404"), (httpx2.Response(410), "HTTP 410"),
+    (bad_certificate, "CERTIFICATE_VERIFY_FAILED"), (bad_proxy, "Unknown scheme"),
+], ids=["400", "404", "410", "certificate", "proxy"])
+@pytest.mark.parametrize("part", [SEARCH, TICKERS])
+def test_an_error_that_would_come_again_is_not_repeated(sec, part, answer, error):
+    fail_at_first(sec, part, answer)
+    with pytest.raises(EdgarSearchError, match=f"^(?!no usable answer).*{error}"):
+        find_agreements(*WEEK, ticker="NLST")
+    assert (sum(part in str(r.url) for r in sec.requests), sec.waits) == (1, [])
+
+
+@pytest.mark.parametrize("refusal", [
+    httpx2.Response(403), httpx2.Response(429),
+    httpx2.Response(200, html="<html>Your Request Originates from an Undeclared Automated Tool</html>"),
+], ids=["403", "429", "a page that says so"])
+@pytest.mark.parametrize("before", [[], [httpx2.Response(500)]], ids=["at once", "after a broken answer"])
+@pytest.mark.parametrize("part", [SEARCH, TICKERS])
+def test_after_a_refusal_nothing_more_is_sent(sec, part, before, refusal):
+    fail_at_first(sec, part, *before, refusal)
+    with pytest.raises(EdgarSearchError, match="^SEC refused the request.*EDGAR_USER_AGENT"):
+        find_agreements(*WEEK, ticker="NLST")
+    assert part in str(sec.requests[-1].url)
+    assert sum(part in str(r.url) for r in sec.requests) == len(before) + 1
+
+
+@pytest.mark.parametrize("answer, error", [
+    (no_answer, "no route to host"),
+    (httpx2.Response(200, json={"hits": {"total": {"value": 10_000}, "hits": []}}), "fewer days"),
+], ids=["no connection, which edgartools tries again itself", "too many results"])
+def test_a_search_that_would_fail_again_is_not_repeated(sec, answer, error):
+    fail_at_first(sec, SEARCH, answer)
+    with pytest.raises((EdgarSearchError, UsageError), match=error):
+        find_agreements(*WEEK)
+    assert (len(sec.searches), sec.waits) == (1, [])
 
 
 def test_the_search_fails_if_edgartools_no_longer_has_what_it_needs(sec, monkeypatch):

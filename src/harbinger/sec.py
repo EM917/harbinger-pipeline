@@ -8,6 +8,9 @@ import re
 # SEC asks automated clients to put a name and a contact in the User-Agent.
 USER_AGENT_ENV = "EDGAR_USER_AGENT"
 
+# SEC can answer HTTP 200 with a page that says this. It is a refusal like HTTP 403.
+REFUSAL = b"Your Request Originates from an Undeclared Automated Tool"
+
 
 class UsageError(ValueError):
     """The request has to change. Asking again the same way gives the same error."""

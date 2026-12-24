@@ -86,7 +86,7 @@ import yaml
 from bs4 import BeautifulSoup
 
 from harbinger.filing_text import decode, html_text
-from harbinger.sec import EdgarSearchError, MissingContactError, edgar_user_agent, filing_url, item_codes
+from harbinger.sec import REFUSAL, EdgarSearchError, MissingContactError, edgar_user_agent, filing_url, item_codes
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -96,9 +96,6 @@ EDGAR_FTS_URL = "https://efts.sec.gov/LATEST/search-index"
 
 # Politeness sleep between paginated calls (SEC publishes 10 req/sec ceiling).
 SEC_RATE_LIMIT_SLEEP = 0.15
-
-# SEC can answer HTTP 200 with a page that says this. It is a refusal like HTTP 403.
-REFUSAL = b"Your Request Originates from an Undeclared Automated Tool"
 
 # Pagination: EDGAR FTS default page size is 100. Safety cap at 1000 hits per
 # Item query to prevent runaway scans on wide date ranges.

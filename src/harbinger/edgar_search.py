@@ -17,12 +17,14 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import date, timedelta
+from time import monotonic, sleep
 
 from harbinger.filing_text import decode, submission_text
 from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, SearchResult, agreement
-from harbinger.sec import EdgarSearchError, UsageError, edgar_user_agent, item_codes
+from harbinger.sec import REFUSAL, EdgarSearchError, UsageError, edgar_user_agent, item_codes
 
 # edgartools takes over a second to import, so the functions import it when they need it.
 
@@ -33,6 +35,9 @@ ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 RESULT_WINDOW = 10_000  # EDGAR does not list more search results than this
 SWEEPS = 3  # how often all pages are read before missing results are an error
+WAITS = (2, 5, 10)  # seconds before each new try after a broken answer
+PATIENCE = 30  # no new try after one command lost so many seconds, because a program can be waiting for it
+STALLED = 10  # seconds without any data, after which the list of tickers is asked for again
 
 log = logging.getLogger(__name__)
 
@@ -49,34 +54,68 @@ def _short(text: str) -> str:
     return " ".join(text.split())[:300]
 
 
-class _Refused(EdgarSearchError):
-    """SEC refuses this contact or this address for now, so more requests make no sense."""
+class _Final(EdgarSearchError):
+    """An error that asking again right away does not change."""
 
 
-def _get(url: str, params: dict | None = None, fresh: bool = False):
+class _Refused(_Final):
+    """SEC refuses this contact or this address for now. More requests can make it last longer."""
+
+
+def _get(url: str, params: dict | None = None, fresh: bool = False, **limits):
     """SEC's answer to one request, sent by edgartools. Anything but HTTP 200 is an error.
 
-    edgartools keeps copies of filings. fresh asks SEC even if there is one.
+    edgartools keeps copies of filings. fresh asks SEC even if there is one, and only once.
+    Otherwise edgartools itself tries again if there is no connection. limits, like timeout,
+    are for a fresh answer.
     """
     try:
+        from edgar.httpclient import uncached_http_client
+        from edgar.httprequests import get_with_retry, should_retry
         if fresh:
-            from edgar.httpclient import uncached_http_client
-            with uncached_http_client() as client:
+            with uncached_http_client(**limits) as client:
                 response = client.get(url)
         else:
-            from edgar.httprequests import get_with_retry
             response = get_with_retry(url, params=params)
         status = response.status_code
     except Exception as e:
         status = getattr(e, "status_code", None)
         if status != 429:  # edgartools turns this one into an exception
-            raise EdgarSearchError(f"no answer from {url}. {type(e).__name__}: {_short(str(e))}") from e
+            passing = fresh and not isinstance(e, ImportError) and should_retry(e)  # a wrong certificate is not
+            raise (EdgarSearchError if passing else _Final)(f"no answer from {url}. {type(e).__name__}: {_short(str(e))}") from e
     if status in (403, 429):
         raise _Refused(f"SEC refused the request with HTTP {status}. Check EDGAR_USER_AGENT and wait before "
                        f"you try again. {url}")
     if status != 200:
-        raise EdgarSearchError(f"SEC answered with HTTP {status} to {url}")
+        # From 500 on, the fault is at SEC.
+        raise (EdgarSearchError if status >= 500 else _Final)(f"SEC answered with HTTP {status} to {url}")
     return response
+
+
+@dataclass
+class _Patience:
+    """How many seconds one command may still lose with broken answers and waiting, over all its requests."""
+    left: float = PATIENCE
+
+
+def _ask(read: Callable, url: str, patience: _Patience, **request):
+    """What read makes of SEC's answer. If the answer is broken, this waits and asks again."""
+    for tries, wait in enumerate((*WAITS, None), 1):
+        started = monotonic()
+        try:
+            answer = _get(url, **request)
+            if REFUSAL in answer.content:
+                raise _Refused("SEC refused the request, because it does not accept the contact in EDGAR_USER_AGENT. "
+                               f"Check it and wait before you try again. {url}")
+            return read(answer)
+        except _Final:
+            raise
+        except EdgarSearchError as e:
+            patience.left -= monotonic() - started + (wait or 0)
+            if wait is None or patience.left < 0:
+                raise EdgarSearchError(f"no usable answer from SEC (tries: {tries}). Try again later. {e}") from e
+            log.warning("%s. Asking again in %d seconds", _short(str(e)), wait)
+            sleep(wait)
 
 
 @dataclass(frozen=True)
@@ -91,9 +130,14 @@ class _Hit:
     items: tuple[str, ...]  # empty if they are unknown
 
 
+class _OtherSearch(EdgarSearchError):
+    """EDGAR gave a filing that was not asked for, so its answer belongs to another search."""
+
+
 def _hit(result: dict, asked: dict) -> _Hit:
     """asked is what the search asked for. Raises EdgarSearchError if EDGAR left out something
     that every filing has, or if the result is not one that was asked for."""
+    shown = _short(json.dumps(result))
     try:
         source = result["_source"]
         accession = re.sub(r"(\d{10})(\d{2})(\d{6})", r"\1-\2-\3", source["adsh"].replace("-", ""))
@@ -101,11 +145,11 @@ def _hit(result: dict, asked: dict) -> _Hit:
             raise ValueError("no accession number, document or form")
         filed = date.fromisoformat(source["file_date"]).isoformat()
         if not asked.get("startdt", filed) <= filed <= asked.get("enddt", filed):
-            raise ValueError("its date was not asked for")
+            raise _OtherSearch(f"EDGAR gave a search result that cannot be used, its date was not asked for: {shown}")
         ciks = [int(c) for c in source["ciks"]]
         cik = int(asked.get("ciks", ciks[0]))  # companies can file together, so it need not be the first
         if cik not in ciks:
-            raise ValueError(f"it is not from CIK {cik}")
+            raise _OtherSearch(f"EDGAR gave a search result that cannot be used, it is not from CIK {cik}: {shown}")
         names = dict(zip(ciks, source.get("display_names") or []))  # EDGAR lists both in the same order
         return _Hit(
             accession, result["_id"], str(cik), form=source["form"], filed=filed, items=item_codes(source),
@@ -113,39 +157,62 @@ def _hit(result: dict, asked: dict) -> _Hit:
         )
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
         raise EdgarSearchError(
-            f"EDGAR gave a search result that cannot be used ({type(e).__name__}: {e}): {_short(json.dumps(result))}") from e
+            f"EDGAR gave a search result that cannot be used ({type(e).__name__}: {e}): {shown}") from e
 
 
-def _page(params: dict) -> tuple[int, list[_Hit]]:
-    """One page of search results, and the number of results on all pages.
+@dataclass
+class _Told:
+    """What EDGAR told about the results of one search, also in broken answers.
+
+    If a new try gives less than that, it does not have everything.
+    """
+    total: int = 0  # the largest number of results
+    documents: set[tuple[str, str]] = field(default_factory=set)
+
+
+def _page(response, params: dict, told: _Told) -> list[_Hit]:
+    """One page of search results. Adds what it says to told.
 
     A broken answer can look like a search without results, so everything that says
     "this is the whole answer" has to be there.
     """
-    response = _get(SEARCH_URL, params)
     try:
         answer = response.json()
-    except ValueError as e:
+    except ValueError as e:  # it can have broken off after the number of results
+        told.total = max(told.total, *map(int, re.findall(r'"total"\s*:\s*{\s*"value"\s*:\s*(\d+)', response.text)), 0)
         raise EdgarSearchError(f"the EDGAR search answered with something that is not JSON: {_short(response.text)}") from e
     try:
-        total, results = answer["hits"]["total"]["value"], answer["hits"]["hits"]
-        exact = answer["hits"]["total"].get("relation", "eq") == "eq"
+        said, results = answer["hits"].get("total"), answer["hits"].get("hits")
+        total = said.get("value") if type(said) is dict else said
         partial = answer.get("timed_out") or answer.get("_shards", {}).get("failed")
-        if type(total) is not int or type(results) is not list:
-            raise TypeError
     except (AttributeError, KeyError, TypeError) as e:
         raise EdgarSearchError(f"the EDGAR search answered without results and their number: {_short(response.text)}") from e
+
+    hits, unusable = [], []
+    for result in results if type(results) is list else []:
+        try:
+            hits.append(_hit(result, params))
+        except EdgarSearchError as e:
+            unusable.append(e)
+    told.documents |= {(hit.accession, hit.document) for hit in hits}
+    if type(total) is int and not any(isinstance(e, _OtherSearch) for e in unusable):
+        told.total = max(told.total, total)
+
+    if type(said) is not dict or type(total) is not int or type(results) is not list:
+        raise EdgarSearchError(f"the EDGAR search answered without results and their number: {_short(response.text)}")
     if total >= RESULT_WINDOW:
         raise UsageError(f"EDGAR lists at most {RESULT_WINDOW:,} search results, and there are more. Use fewer days.")
-    if partial or not exact:
+    if partial or said.get("relation", "eq") != "eq":
         raise EdgarSearchError(f"EDGAR searched only a part of its filings: {_short(response.text)}")
     last = params.get("from", 0) + len(results)
     if results and last > total:  # then the total is wrong, and nothing says how many are missing
         raise EdgarSearchError(f"EDGAR reported {total} search results but gave number {last}")
-    return total, [_hit(r, params) for r in results]
+    if unusable:
+        raise unusable[0]
+    return hits
 
 
-def _search(**params: str) -> list[_Hit]:
+def _search(patience: _Patience, **params: str) -> list[_Hit]:
     """All 8-K results of a full-text search, from every page.
 
     EDGAR can stop early, repeat a page or change the order between two pages. So this
@@ -154,36 +221,42 @@ def _search(**params: str) -> list[_Hit]:
     """
     params["forms"] = "8-K"
     found: dict[tuple[str, str], _Hit] = {}
-    total = 0
+    told = _Told()
     for _ in range(SWEEPS):
         start = 0
-        while start == 0 or start < total:
-            page_total, page = _page({**params, "from": start} if start else params)
-            total = max(total, page_total)
+        while start == 0 or start < told.total:
+            asked = {**params, "from": start} if start else params
+            page = _ask(lambda response: _page(response, asked, told), SEARCH_URL, patience, params=asked)
             found |= {(hit.accession, hit.document): hit for hit in page}
             start += len(page)
             if not page:
                 break
-        if len(found) >= total:
+        if len(found) >= told.total and told.documents <= found.keys():
             return list(found.values())
-    raise EdgarSearchError(f"EDGAR reported {total} search results but gave only {len(found)} different ones")
+    raise EdgarSearchError(f"EDGAR reported {max(told.total, len(told.documents))} search results "
+                           f"but gave only {len(found)} different ones")
 
 
-def _look_up(ticker: str) -> tuple[str, str]:
+def _ticker_list(response) -> dict[str, str]:
+    """The CIK of every ticker."""
+    try:
+        ciks = {c["ticker"].upper(): str(int(c["cik_str"])) for c in response.json().values()}
+        if not ciks:
+            raise ValueError("no companies")
+        return ciks
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        raise EdgarSearchError(f"SEC's list of tickers cannot be used ({type(e).__name__}: {e}): "
+                               f"{_short(response.text)}") from e
+
+
+def _look_up(ticker: str, patience: _Patience) -> tuple[str, str]:
     """The ticker as SEC writes it, and the CIK that has it now.
 
     edgartools can look this up too, but without an answer from SEC it uses an older list and
     does not say so. If the ticker has moved to another CIK since then, filings are missing.
     Its copy of the file is not used either: a file that broke off stays there until SEC changes it.
     """
-    response = _get(TICKERS_URL, fresh=True)
-    try:
-        ciks = {c["ticker"].upper(): str(int(c["cik_str"])) for c in response.json().values()}
-        if not ciks:
-            raise ValueError("no companies")
-    except (AttributeError, KeyError, TypeError, ValueError) as e:
-        raise EdgarSearchError(f"SEC's list of tickers cannot be used ({type(e).__name__}: {e}): "
-                               f"{_short(response.text)}") from e
+    ciks = _ask(_ticker_list, TICKERS_URL, patience, fresh=True, timeout=STALLED)
     listed = ticker.upper().replace(".", "-")  # BRK.B is BRK-B there
     if listed not in ciks:
         raise UsageError(f"SEC lists no company with the ticker {ticker!r}. If you know its CIK, ask for that")
@@ -272,14 +345,15 @@ def find_agreements(
     if cik and not re.fullmatch("[0-9]{1,10}", cik):
         raise UsageError(f"a CIK is a number of up to 10 digits, got {cik!r}")
     _connect()
+    patience = _Patience()
     if ticker:
-        ticker, cik = _look_up(ticker)
+        ticker, cik = _look_up(ticker, patience)
     start, end = start_date.isoformat(), end_date and end_date.isoformat()
     # EDGAR ignores the dates if one is missing. Tomorrow, because its day can be ahead of ours.
     last = end or (date.today() + timedelta(days=1)).isoformat()
     asked = {"q": f'"Item {ITEM}"', "dateRange": "custom", "startdt": start, "enddt": last}
     searches = [{**asked, "ciks": f"{number:010d}"} for number in _all_ciks(cik)] if cik else [asked]
-    results = [hit for search in searches for hit in _search(**search)]
+    results = [hit for search in searches for hit in _search(patience, **search)]
     # A filing appears once for each of its documents that has the phrase, and for each CIK that
     # was searched. One with unknown items is read too, because it may report Item 1.01.
     filings = {r.accession: r for r in results if ITEM in r.items or not r.items}
@@ -312,7 +386,7 @@ def read_filing(accession: str) -> tuple[Agreement, str]:
         raise UsageError(f"an accession number looks like 0001829126-26-005453, got {accession!r}")
     _connect()
     # Other filings can quote this number, so the match has to be exact.
-    result = next((r for r in _search(q=f'"{accession}"') if r.accession == accession), None)
+    result = next((r for r in _search(_Patience(), q=f'"{accession}"') if r.accession == accession), None)
     if result is None:
         raise UsageError(f"EDGAR full-text search has no 8-K with the accession number {accession}")
     if result.items and ITEM not in result.items:

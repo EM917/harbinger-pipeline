@@ -235,13 +235,17 @@ harbinger export data/funnel_log.db | grep 0001104659-26-090641
 
 ### When something goes wrong
 
-- **The search fails, stops early or gives a broken answer:** the command says why, prints
-  no result and exits with status 1. This also covers an answer without a number of
-  results or with more results than that number, a filing that was not asked for, and a
-  search that EDGAR itself marks as cut short. If EDGAR gives fewer different documents
-  than it reported, Harbinger reads the list up to three times and then stops with both
-  numbers. With `--ticker`, the command also stops if it cannot get SEC's current list of
-  tickers.
+- **The search fails, stops early or gives a broken answer:** Harbinger asks again after 2,
+  5 and 10 seconds, with a message each time. It starts no new try when one command has lost
+  about 30 seconds this way. Then it says why, prints no result and exits with status 1. A
+  broken answer is an HTTP error from 500 on, one without a number of results or with more
+  results than that number, one with a filing that was not asked for, and one that EDGAR
+  itself marks as cut short. Other HTTP errors stop the command at once. If the search gets
+  no connection, edgartools tries again and shows no message, which can take a minute. If
+  EDGAR gives fewer different documents than it reported, Harbinger reads the list up to
+  three times and then stops with both numbers. With `--ticker`, Harbinger first gets SEC's
+  current list of tickers. It asks for the list again in the same way, also if there is no
+  connection.
 - **A filing cannot be read:** after a second try, it is surfaced with the reason
   `text_unavailable`, so that you can open it yourself. If this happens to every filing,
   it is an outage: the command prints no result and exits with status 1. A document
