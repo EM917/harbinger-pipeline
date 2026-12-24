@@ -319,8 +319,9 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
   sells shares for the company is tagged `distribution`. An "Agreement of Limited Partnership
   (the "Partnership Agreement")" is tagged `collaboration`.
 - **The filer can be the landlord or the lessor.** "An Equipment Lease Agreement" is tagged
-  `lease` and held back, also if the company rents out its trucks to a customer. Only filings
-  about data centers are treated in another way.
+  `lease` and held back, also if the company rents out its trucks to a customer. A filing that
+  names a data center gets no `lease` tag, but next to a loan or a share sale it is still held back,
+  unless it says "data center lease" or has another commercial name.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic
   Agreement with CoreWeave is tagged `collaboration`, although it may be closer to
   a customer contract.
