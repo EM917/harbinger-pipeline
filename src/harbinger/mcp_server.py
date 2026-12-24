@@ -79,12 +79,13 @@ def _explained() -> Iterator[None]:
     "collaboration, customer or manufacturing contract. Each has the company, ticker, accession number, date, filing "
     f"URL, reason, and the tags found, with the exact phrase and position. {UNTRUSTED} {TAGS} A fourth reason is "
     "text_unavailable: the text could not be read, so give the user the link. Read a no_tag filing before you call "
-    "it a commercial contract. held_back counts only the filings read in that call. Before you say that a company "
-    "reported no contract, go on until next_skip is null, make each call where held_back is not 0 again with "
-    "include_held_back, and read those filings. No result does not prove that there is no contract. A company does not have to report one that is part of its normal business, and many foreign "
-    "companies, such as ASML, use form 6-K, which is not searched. If next_skip is set, there are older filings: call "
-    "again with skip set to it. A filing that arrives between two calls can be missing from the later parts: start "
-    "again without skip to see it."
+    "it a commercial contract. held_back counts only the filings read in that call. If filings_found is not 0, do "
+    "this before you say that a company reported no contract: start again with include_held_back, go on until "
+    "next_skip is null, and read the noise_only filings. No result does not prove that there is no contract. "
+    "A company does not have to report one that is part of its normal business, and many foreign companies, such as "
+    "ASML, use form 6-K, which is not searched. If next_skip is set, there are older filings: call again with skip "
+    "set to it. A filing that arrives between two calls can be missing from the later parts: start again without "
+    "skip to see it."
 ))
 def find_recent_agreements(
     start_date: Annotated[date, Field(description="First filing date, YYYY-MM-DD.")],

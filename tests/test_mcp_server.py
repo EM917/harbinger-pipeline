@@ -79,18 +79,21 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
     for name in ("find_recent_agreements", "classify_text"):
         assert TAGS in descriptions[name]
     for sentence in (
-        "commercial_tag: it has a name that commercial contracts use; no_tag: the rules cannot say what kind of agreement",
+        "commercial_tag: it has a name that commercial contracts use; no_tag: the rules cannot say what kind of agreement "
+        "it is, if any;",
         "noise_only: the only names that the rules know in it are those of loans, share sales, mergers, leases, "
-        "employment contracts and similar. Then surfaced is false, but it can still be a commercial contract",
-        "Each type is tagged once, at its first mention",
+        "employment contracts and similar. Then surfaced is false, but it can still be a commercial contract, for example "
+        "under a name that the rules do not know, or a lease of equipment to a customer.",
+        "Each type is tagged once, at its first mention, so read the text around it and after it.",
     ):
         assert sentence in TAGS
     for sentence in (
         "that report, or may report, a supply",
         "text_unavailable: the text could not be read, so give the user the link.",
         "Read a no_tag filing before you call it a commercial contract.",
-        "held_back counts only the filings read in that call. Before you say that a company reported no contract, go on "
-        "until next_skip is null, make each call where held_back is not 0 again with include_held_back, and read",
+        "held_back counts only the filings read in that call. If filings_found is not 0, do this before you say that a "
+        "company reported no contract: start again with include_held_back, go on until next_skip is null, and read the "
+        "noise_only filings.",
         "A company does not have to report one that is part of its normal business, and many foreign companies, such as "
         "ASML, use form 6-K, which is not searched.",
         "If next_skip is set, there are older filings: call again with skip set to it.",
