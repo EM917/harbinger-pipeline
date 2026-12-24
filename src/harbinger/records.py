@@ -25,7 +25,7 @@ TEXT_UNAVAILABLE = "text_unavailable"  # a reason next to those in rule_engine
 @dataclass(frozen=True)
 class Classification:
     schema_version: int
-    surfaced: bool           # False: only loans, share sales, mergers and similar were found
+    surfaced: bool           # False: the rules know only names of loans, share sales, mergers and similar in it
     reason: str              # commercial_tag, no_tag, noise_only or text_unavailable
     tags: tuple[Tag, ...]    # start and end count characters in the text that was read
     rules: str               # version of the rules that chose the tags

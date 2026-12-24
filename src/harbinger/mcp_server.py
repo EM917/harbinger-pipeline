@@ -28,7 +28,10 @@ UNTRUSTED = (
 TAGS = (
     "Tags come from fixed word patterns, and their accuracy has not been measured. A tag means that the filing "
     "names such an agreement, not that it was just signed, so read the phrase in its place. "
-    "surfaced is false when only loans, share sales, mergers and similar were found."
+    "reason is commercial_tag: it names a commercial contract; no_tag: the rules cannot say what kind of agreement "
+    "it is, so it can be any kind; or noise_only: the only names that the rules know in it are those of loans, share "
+    "sales, mergers, leases, employment contracts and similar. Then surfaced is false, but it can still hold a "
+    "commercial contract under a name that the rules do not know."
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 
@@ -52,8 +55,8 @@ server = _Server(
     "harbinger",
     version=version("harbinger-pipeline"),
     instructions=(
-        "Finds supply, licensing, customer and partnership contracts that US-listed companies report to the SEC "
-        "(form 8-K, Item 1.01). It does not cover earnings. " + UNTRUSTED
+        "Finds supply, licensing, customer and partnership contracts that companies report to the SEC on form 8-K, "
+        "Item 1.01. It does not cover earnings, or form 6-K, which many foreign companies use instead. " + UNTRUSTED
     ),
     log_level="WARNING",  # to stderr
 )
@@ -71,18 +74,23 @@ def _explained() -> Iterator[None]:
 
 
 @server.tool(annotations=READ_ONLY, description=(
-    "List recent 8-K filings in which a company reports a supply, licensing, distribution, collaboration, customer "
-    "or manufacturing contract. Each has the company, ticker, accession number, date, filing URL, and tags with the "
-    f"exact phrase and position. {TAGS} If next_skip is set, there are older filings: call again with skip set to "
-    "it. A filing that arrives between two calls can be missing from the later parts: start again without "
-    f"skip to see it. {UNTRUSTED}"
+    "List recent 8-K filings under Item 1.01 that report, or may report, a supply, licensing, distribution, "
+    "collaboration, customer or manufacturing contract. Each has the company, ticker, accession number, date, filing "
+    f"URL, reason, and the tags found, with the exact phrase and position. {UNTRUSTED} {TAGS} A fourth reason is "
+    "text_unavailable: the text could not be read, so give the user the link. Read a no_tag filing before you call "
+    "it a commercial contract. Before you say that a company reported no contract: if held_back is not 0, call again "
+    "with include_held_back and the same other arguments, and read those filings. No result does not prove that there "
+    "is no contract. A company does not have to report one that is part of its normal business, and many foreign "
+    "companies, such as ASML, use form 6-K, which is not searched. If next_skip is set, there are older filings: call "
+    "again with skip set to it. A filing that arrives between two calls can be missing from the later parts: start "
+    "again without skip to see it."
 ))
 def find_recent_agreements(
     start_date: Annotated[date, Field(description="First filing date, YYYY-MM-DD.")],
     end_date: Annotated[date | None, Field(description="Last filing date. Default: today.")] = None,
     ticker: Annotated[str | None, Field(description="Only this company, e.g. AXTI.")] = None,
     cik: Annotated[str | None, Field(description="Only this company, by SEC number. Not together with ticker.")] = None,
-    include_held_back: Annotated[bool, Field(description="Also list filings that are not surfaced.")] = False,
+    include_held_back: Annotated[bool, Field(description="Also list the held-back filings (noise_only).")] = False,
     limit: Annotated[int, Field(ge=1, le=50, description="How many filings to read. Each one is a download.")] = 20,
     skip: Annotated[int, Field(ge=0, description="Leave out this many of the newest filings.")] = 0,
 ) -> SearchResult:
@@ -111,7 +119,7 @@ def get_agreement_text(
 
 @server.tool(annotations=READ_ONLY, description=(
     "Tag the agreement types in a text that you already have, such as the body of an 8-K. Uses no network. "
-    f"{TAGS} {UNTRUSTED}"
+    f"{UNTRUSTED} {TAGS}"
 ))
 def classify_text(text: Annotated[str, Field(description="Plain text.")]) -> Classification:
     with _explained():

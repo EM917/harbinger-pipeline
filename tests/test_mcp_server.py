@@ -73,8 +73,21 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
     assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
     assert {t["name"] for t in tools if "accuracy has not been measured" in t["description"]} == {
         "find_recent_agreements", "classify_text"}
-    [search] = [t["description"] for t in tools if t["name"] == "find_recent_agreements"]
-    assert "start again without skip to see it" in search
+    descriptions = {t["name"]: t["description"] for t in tools}
+    # Claude Code before 2.1.296 cuts a description after this many characters.
+    assert max(map(len, descriptions.values())) <= 2048 and len(server.instructions) <= 2048
+    for name in ("find_recent_agreements", "classify_text"):
+        for reason in ("commercial_tag: it names", "no_tag: the rules cannot say", "noise_only: the only names"):
+            assert reason in descriptions[name]
+        assert "it can still hold a commercial contract under a name that the rules do not know" in descriptions[name]
+    search = descriptions["find_recent_agreements"]
+    for part in ("that report, or may report, a supply", "text_unavailable: the text could not be read",
+                 "Read a no_tag filing before you call it a commercial contract",
+                 "if held_back is not 0, call again with include_held_back and the same other arguments",
+                 "No result does not prove that there is no contract", "use form 6-K, which is not searched",
+                 "start again without skip to see it"):
+        assert part in search
+    assert "form 6-K, which many foreign companies use instead" in server.instructions
     assert set(tagged["structuredContent"]) == CLASSIFICATION
     assert [(t["tag"], t["phrase"]) for t in tagged["structuredContent"]["tags"]] == [
         ("supply", "Supply Agreement"), ("debt", "Credit Agreement")]
@@ -131,6 +144,20 @@ def test_the_list_can_be_continued_and_can_show_what_was_held_back(sec):
     assert (result["filings_read"], result["held_back"], result["next_skip"], result["agreements"]) == (1, 1, 2, [])
     result = call("find_recent_agreements", {**request, "include_held_back": True}).structured_content
     assert [(a["accession"], a["surfaced"]) for a in result["agreements"]] == [(LOAN, False)]
+
+
+def test_the_list_holds_what_its_description_says(sec):
+    unknown = "The Company entered into a Development and Commercialization Agreement."
+    for number, body in [(1, BODY), (2, f"Item 1.01 {unknown}"), (3, f"Item 1.01 {unknown} It has a Credit Agreement."),
+                         (4, "unread")]:
+        sec.add_filing(f"0000000001-26-00000{number}", body)
+    del sec.bodies["0000000001-26-000004"]
+    def listed(**arguments):
+        result = call("find_recent_agreements", {**WEEK, **arguments}).structured_content
+        return result["held_back"], {a["accession"][-1]: (a["surfaced"], a["reason"]) for a in result["agreements"]}
+    surfaced = {"1": (True, "commercial_tag"), "2": (True, "no_tag"), "4": (True, "text_unavailable")}
+    assert listed() == (1, surfaced)
+    assert listed(include_held_back=True) == (1, surfaced | {"3": (False, "noise_only")})
 
 
 def test_the_text_comes_in_parts_that_the_tag_positions_fit(sec):
