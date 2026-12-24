@@ -7,7 +7,7 @@ surfaces some filings and holds others back.
 
 US public companies file a form 8-K when something important happens. The form
 has numbered items. **Item 1.01 means "we just signed an important contract
-outside our normal business".** Supply deals and licences are filed there. So
+outside our normal business".** Some supply deals and licences are filed there. So
 are bank loans, share sales and mergers, and this project's log has far more of
 those.
 
@@ -290,6 +290,10 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
 - **A mention counts the same as a signature.** A loan filing that names an old
   licence agreement is surfaced with a `license` tag. Read the phrase in its place
   before you rely on it.
+- **No result does not mean no contract.** A company does not have to file a contract that is
+  part of its normal business, with some exceptions, such as a contract that the business
+  depends on ([Form 8-K](https://www.sec.gov/files/form8-k.pdf), Item 1.01, instruction 1).
+  Many foreign companies report on form 6-K, which is not read.
 - **A commercial deal under a name the rules do not know can be held back** if the
   filing also has noise wording. "An agreement to supply wafers", "a manufacturing
   contract" or "a Master Purchase Agreement" next to a loan is held back. Without noise

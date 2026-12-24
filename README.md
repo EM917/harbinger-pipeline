@@ -1,8 +1,9 @@
 # Harbinger: see which companies just signed a deal
 
 A chip maker lands a long-term supply agreement. A medical-device company licenses
-its patents. If the company is listed in the US and the contract is important, it
-usually has to tell the SEC within four business days, in a form called an 8-K.
+its patents. If a US company with listed shares signs an important contract outside its
+normal business, it usually has to tell the SEC within four business days, in a form
+called an 8-K.
 
 The deals are public, but they are hard to spot. They are filed under the heading
 **Item 1.01, "Entry into a Material Definitive Agreement"**. In plain words: "we
@@ -18,6 +19,9 @@ gives the exact words that made it stand out and a link to the filing, so you ca
 check it yourself. It also shows the filings in which it finds no agreement name that it
 knows, because one of them can be such a contract too.
 
+**Status:** tested offline only. The `harbinger` command has not been run against the live
+EDGAR yet, and nobody has measured its accuracy.
+
 What you can do with the result:
 
 - **Watch the companies you follow.** Ask for one ticker and see its new contracts.
@@ -30,9 +34,18 @@ It is **not an earnings tool**. Quarterly results are filed under another headin
 (Item 2.02), and Harbinger does not read them. It does not predict prices, and
 nothing here is investment advice.
 
+**No result does not mean no contract:**
+
+- A company does not have to report a contract that is part of its normal business, with
+  some exceptions, such as a contract that the business depends on.
+- Many foreign companies with US-listed shares, such as ASML and TSMC, report on form 6-K.
+  Harbinger does not read that form.
+
+For the `harbinger` command and the MCP server,
 [edgartools](https://github.com/dgunning/edgartools) does the fetching: it sends the
 requests to EDGAR, takes the filings apart and turns HTML into text. Harbinger checks that
-the answers are not cut short, and adds the sorting.
+the answers are not cut short, and adds the sorting. The weekly scan script sends its own
+requests and uses edgartools only to turn HTML into text.
 
 ## Install
 
@@ -180,8 +193,8 @@ filing has the same fields, also in the MCP tools:
 | `accession`, `url` | the filing's number and its page on EDGAR |
 | `company`, `ticker`, `cik` | who filed. If several companies filed together, this is the one you asked for, otherwise the first. If you asked for a ticker, this is the ticker as SEC lists it now. Otherwise the ticker comes from the list inside edgartools and is `null` if the company is not on it. An export has what the scan stored: the first company with a ticker |
 | `form`, `filed_date` | `8-K`, or `8-K/A` for an amendment |
-| `surfaced` | `false` if only loans, share sales, mergers and similar were found |
-| `reason` | `commercial_tag`, `no_tag` (the rules cannot say what kind of agreement it is), `noise_only` (only loans, share sales, mergers, leases, employment contracts and similar), or `text_unavailable` |
+| `surfaced` | `false` if the reason is `noise_only`, otherwise `true` |
+| `reason` | `commercial_tag`, `no_tag` (the rules cannot say what kind of agreement it is), `noise_only` (the only names that the rules know in it are those of loans, share sales, mergers, leases, employment contracts and similar), or `text_unavailable` |
 | `tags` | every agreement type found: `tag`, `group` (`commercial` or `noise`), `phrase`, `start`, `end`. The positions count characters in the text that was read |
 | `text_scope` | `full_text`, `opening_lines` (only in old logs) or `none` |
 | `rules` | version of the rules |
