@@ -59,6 +59,10 @@ source .venv/bin/activate
 pip install .
 ```
 
+After `git pull` or a change in `src/harbinger`, run the `pip install` command again.
+Without that, the old rules stay in use and nothing tells you. If you want to change the
+rules, use `pip install -e .`, and your changes work at once.
+
 ## Try it without the network
 
 The repository includes the text of 18 real filings. This one was filed by Nexalin
@@ -158,6 +162,9 @@ For Claude Code:
 ```
 claude mcp add harbinger -e EDGAR_USER_AGENT="Your Name you@your-domain" -- /full/path/to/harbinger-pipeline/.venv/bin/harbinger mcp
 ```
+
+This adds it only for the project folder you are in. To have it in every folder, write
+`claude mcp add --scope user harbinger` and then the rest of the command.
 
 For Claude Desktop, add this to `claude_desktop_config.json`:
 
