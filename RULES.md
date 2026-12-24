@@ -251,9 +251,12 @@ That dropped real deals:
 
 - **Netlist and Samsung** (`0001104659-26-090641`): a patent cross-licence and a
   supply agreement, rejected as "financing" because the filing also has a share
-  purchase. The stored excerpt is now tagged `license` and surfaced. The full text
-  is not in this repository, because SEC refused a download without a contact. The
-  test for all three tags uses a synthetic text with the same shape.
+  purchase. The stored excerpt is now tagged `license` and surfaced. It names only the
+  licence. Netlist's
+  [press release](https://www.prnewswire.com/news-releases/netlist-announces-strategic-alliance-with-samsung-for-advanced-memory-technology-302843325.html)
+  names the supply agreement too. The full text of the filing is not in this repository,
+  because SEC refused a download without a contact. The test for all three tags uses a
+  synthetic text with the same shape.
 - **Nexalin** (`0001829126-26-005453`): see the next table.
 
 ### The 18 filings labelled by hand
@@ -287,13 +290,13 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
 
 ## Known limits
 
-- **A mention counts the same as a signature.** A loan filing that names an old
-  licence agreement is surfaced with a `license` tag. Read the phrase in its place
-  before you rely on it.
 - **No result does not mean no contract.** A company does not have to file a contract that is
   part of its normal business, with some exceptions, such as a contract that the business
   depends on ([Form 8-K](https://www.sec.gov/files/form8-k.pdf), Item 1.01, instruction 1).
   Many foreign companies report on form 6-K, which is not read.
+- **A mention counts the same as a signature.** A loan filing that names an old
+  licence agreement is surfaced with a `license` tag. Read the phrase in its place
+  before you rely on it.
 - **A commercial deal under a name the rules do not know can be held back** if the
   filing also has noise wording. "An agreement to supply wafers", "a manufacturing
   contract" or "a Master Purchase Agreement" next to a loan is held back. Without noise

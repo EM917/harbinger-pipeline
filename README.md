@@ -312,9 +312,22 @@ not been run against the live EDGAR yet.
 
 `data/funnel_log.db` is the record of the earlier scans: 260 filings from twelve weeks
 (2026-W21 to W32), with the decisions of that time. The older rules gave each filing
-one label and surfaced 68. They also dropped real deals, such as the Netlist and
-Samsung licence and supply agreements. RULES.md explains what changed. The file is
-kept as it was, and new scans are not written to it.
+one label and surfaced 68. They also dropped real deals, such as the patent cross-licence
+and the [supply agreement](https://www.prnewswire.com/news-releases/netlist-announces-strategic-alliance-with-samsung-for-advanced-memory-technology-302843325.html)
+between Netlist and Samsung. RULES.md explains what changed. The file is kept as it was,
+and new scans are not written to it.
+
+## If you used an older version
+
+- `requirements.txt` is gone. Use `pip install ".[scripts]"`.
+- `scripts/rule_engine.py` is gone. The rules are in `src/harbinger/rule_engine.py`, and
+  `harbinger classify FILE` applies them to a text.
+- The contact is no longer in `scripts/edgar_monitor.py`. Undo your change there before you
+  pull, and set `EDGAR_USER_AGENT`.
+- `--scan-week` is gone. The week comes from the dates, and one run stays inside one week.
+- Large companies are no longer left out. For the old limit, add `--max-market-cap-mm 5000`.
+- A database from an older version cannot be continued. New scans go to `data/scans.db`, and
+  `harbinger export` still reads the old file.
 
 ## What has been tested, and what has not
 
