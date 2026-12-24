@@ -19,8 +19,8 @@ gives the exact words that made it stand out and a link to the filing, so you ca
 check it yourself. It also shows the filings in which it finds no agreement name that it
 knows, because one of them can be such a contract too.
 
-**Status:** tested offline only. The `harbinger` command has not been run against the live
-EDGAR yet, and nobody has measured its accuracy.
+**Status:** tested offline only. Neither the `harbinger` command nor the weekly scan script
+has been run against the live EDGAR in this version, and nobody has measured the accuracy.
 
 What you can do with the result:
 
@@ -61,7 +61,8 @@ pip install .
 
 After `git pull` or a change in `src/harbinger`, run the `pip install` command again.
 Without that, the old rules stay in use and nothing tells you. If you want to change the
-rules, use `pip install -e .`, and your changes work at once.
+rules, use `pip install -e ".[test]"` in place of every other install command here. Your
+changes then work the next time `harbinger` starts.
 
 ## Try it without the network
 
@@ -307,8 +308,7 @@ A scan is stored as `failed` when it starts, and the status changes when it gets
 end. So Ctrl-C or a power cut never looks like a week without deals. There is no
 company-size filter unless you ask for one with `--max-market-cap-mm`. A filing held back
 by such a limit is decided again when you scan its week again. The company sizes come from
-Yahoo Finance, through yfinance. This version of the script has been tested offline and has
-not been run against the live EDGAR yet.
+Yahoo Finance, through yfinance.
 
 `data/funnel_log.db` is the record of the earlier scans: 260 filings from twelve weeks
 (2026-W21 to W32), with the decisions of that time. The older rules gave each filing
@@ -323,11 +323,14 @@ and new scans are not written to it.
 - `scripts/rule_engine.py` is gone. The rules are in `src/harbinger/rule_engine.py`, and
   `harbinger classify FILE` applies them to a text.
 - The contact is no longer in `scripts/edgar_monitor.py`. Undo your change there before you
-  pull, and set `EDGAR_USER_AGENT`.
+  pull, and set `EDGAR_USER_AGENT`. A changed `config/sic_filters.yaml` also stops the pull:
+  keep a copy, and add your codes again.
 - `--scan-week` is gone. The week comes from the dates, and one run stays inside one week.
 - Large companies are no longer left out. For the old limit, add `--max-market-cap-mm 5000`.
-- A database from an older version cannot be continued. New scans go to `data/scans.db`, and
-  `harbinger export` still reads the old file.
+- A database from an older version cannot be continued. New scans go to `data/scans.db`.
+  `harbinger export` still reads the old file, but that has only the opening lines of each
+  filing, and the old script could store a failed search as a `success` without filings. To be
+  sure, scan those weeks again.
 
 ## What has been tested, and what has not
 
@@ -336,8 +339,8 @@ and new scans are not written to it.
   SEC's answers are synthetic. That includes the HTML pages with tables and columns:
   they were made for the tests and are not copies of real filings. The copies that
   edgartools keeps are part of the tests, its limit on requests per second is not.
-- **The `harbinger` command and the current rules have not been run against the live
-  EDGAR yet.**
+- **The `harbinger` command, the weekly scan script and the current rules have not been run
+  against the live EDGAR yet.**
 - The MCP server is tested over stdio with a scripted client. Claude Code connects to it
   with the command above. Nobody has asked Claude a question through it yet, and the
   Claude Desktop setup has not been tried.
