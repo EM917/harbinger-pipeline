@@ -69,10 +69,13 @@ def _recent(args: argparse.Namespace) -> None:
 
 def _classify(args: argparse.Namespace) -> None:
     from harbinger.edgar_search import ACCESSION, read_filing
+    from harbinger.filing_text import HTML_TAG, html_text
 
     if os.path.isfile(args.filing):
         try:
-            record = classify(Path(args.filing).read_text(encoding="utf-8"))
+            text = Path(args.filing).read_text(encoding="utf-8")
+            # In a web page, "Supply Agreement" can be "Supply&#160;<b>Agreement</b>".
+            record = classify(html_text(text) if HTML_TAG.search(text) else text)
         except UnicodeDecodeError as e:
             raise UsageError(f"{args.filing} is not a UTF-8 text file") from e
         except OSError as e:

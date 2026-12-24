@@ -220,6 +220,15 @@ def test_classify_a_filing_by_number(filings, capsys):
     assert (record["surfaced"], record["reason"]) == (False, "noise_only")
 
 
+@pytest.mark.parametrize("name", ["Supply&#160;Agreement", "Supply&nbsp;Agreement", "<b>Supply</b> Agreement", "Sup&#173;ply Agreement"])
+def test_classify_a_saved_web_page(tmp_path, capsys, name):
+    page = tmp_path / "filing.htm"
+    page.write_text(f"<html><body><p>The Company signed a {name} with Beta Inc.</p><p>It has a Credit Agreement.</p></body></html>")
+    assert main(["classify", str(page), "--format", "json"]) == 0
+    record = json.loads(capsys.readouterr().out)
+    assert (record["surfaced"], [tag["tag"] for tag in record["tags"]]) == (True, ["supply", "debt"])
+
+
 @pytest.mark.parametrize("content, message", [
     (None, "not a file, and not an accession number"),
     (b"\xff\xfe\x00", "not a UTF-8 text file"),
