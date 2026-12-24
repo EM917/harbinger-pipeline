@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -9,7 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from harbinger.records import FULL_TEXT, NO_TEXT, OPENING_LINES, Agreement, LoggedDecision, agreement
-from harbinger.sec import UsageError
+from harbinger.sec import UsageError, item_codes
 
 REQUIRED = ("accession_number", "company_name", "filing_type", "filed_date")
 OPTIONAL = ("ticker", "body_text", "body_excerpt", "rejection_label", "triage_method")
@@ -33,6 +34,14 @@ def _check(filing: Mapping, path: Path) -> None:
         wrong.append("cik")
     if wrong:
         raise UsageError(f"{path} is damaged: filing {filing['accession_number']!r} has a wrong {', '.join(wrong)}")
+
+
+def _items(stored: object) -> tuple[str, ...]:
+    """The item codes, which the database keeps as a JSON list. Empty if they cannot be read."""
+    try:
+        return item_codes({"items": json.loads(stored)})
+    except (TypeError, ValueError):
+        return ()
 
 
 def read_log(path: Path) -> tuple[list[Agreement], dict[str, str]]:
@@ -74,6 +83,7 @@ def read_log(path: Path) -> tuple[list[Agreement], dict[str, str]]:
             surfaced=bool(row["is_candidate"]), label=row["rejection_label"], method=row["triage_method"])
         records.append(agreement(
             text, scope, row["cik"], row["accession_number"], company=row["company_name"], ticker=row["ticker"],
-            form=row["filing_type"], filed_date=row["filed_date"], logged_decision=decision,
+            form=row["filing_type"], filed_date=row["filed_date"], items=_items(row.get("items")),
+            logged_decision=decision,
         ))
     return records, gaps

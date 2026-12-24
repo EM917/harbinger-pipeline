@@ -12,6 +12,9 @@ has no tag at all. Only a filing with noise tags and nothing else is held back.
 So a loan mentioned in passing cannot hide a supply agreement, and an agreement
 that the rules cannot place goes to a person instead of disappearing.
 
+The weekly scan script stores this decision. The harbinger command goes one step further: with the
+tags and the reason from here, and with who signed what, piles.py sorts the filings into three piles.
+
 Fixed patterns only. No model, no network, no clock: the same text always gives
 the same answer. RULES.md explains the wording, the evidence and the known limits.
 """

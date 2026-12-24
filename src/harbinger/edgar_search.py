@@ -23,6 +23,7 @@ from datetime import date, timedelta
 from time import monotonic, sleep
 
 from harbinger.filing_text import decode, submission_text
+from harbinger.piles import NOISE, place
 from harbinger.records import FULL_TEXT, NO_TEXT, SCHEMA_VERSION, Agreement, SearchResult, agreement
 from harbinger.sec import REFUSAL, EdgarSearchError, UsageError, edgar_user_agent, item_codes
 
@@ -319,6 +320,7 @@ def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | Non
         text = None
     record = agreement(
         text, FULL_TEXT, result.cik, accession, company=result.company, form=result.form, filed_date=result.filed,
+        items=result.items,
         # edgartools ships a copy of SEC's ticker list, so this sends no request.
         ticker=ticker or find_ticker(result.cik) or None,
     )
@@ -327,9 +329,10 @@ def _read(result: _Hit, ticker: str | None = None) -> tuple[Agreement, str | Non
 
 def find_agreements(
     start_date: date, end_date: date | None = None, ticker: str | None = None, cik: str | None = None,
-    include_held_back: bool = False, limit: int | None = None, skip: int = 0,
+    include_noise: bool = False, limit: int | None = None, skip: int = 0,
 ) -> SearchResult:
-    """Item 1.01 filings from a date range, read and classified, newest first.
+    """Item 1.01 filings from a date range, read and classified. The list starts with those that are
+    worth reading, then come the unsure ones, the newest first in each pile.
 
     limit is the number of filings to read. skip leaves out that many of the newest.
     """
@@ -357,6 +360,9 @@ def find_agreements(
     # A filing appears once for each of its documents that has the phrase, and for each CIK that
     # was searched. One with unknown items is read too, because it may report Item 1.01.
     filings = {r.accession: r for r in results if ITEM in r.items or not r.items}
+    if results and not filings:
+        log.warning("The search found filings (%d), but none of them reports Item %s. They only mention it.",
+                    len({r.accession for r in results}), ITEM)
     newest = sorted(filings.values(), key=lambda r: (r.filed, r.accession), reverse=True)
     if newest and skip >= len(newest):
         raise UsageError(f"there are only {len(newest)} Item 1.01 filings, so skipping {skip} leaves none")
@@ -374,9 +380,9 @@ def find_agreements(
         schema_version=SCHEMA_VERSION, start_date=start, end_date=end,
         filings_found=len(newest), filings_read=len(batch),
         filings_unread=sum(r.text_scope == NO_TEXT for r in records),
-        held_back=sum(not r.surfaced for r in records),
+        noise=sum(r.pile == NOISE for r in records),
         next_skip=skip + len(batch) if skip + len(batch) < len(newest) else None,
-        agreements=tuple(r for r in records if r.surfaced or include_held_back),
+        agreements=tuple(sorted((r for r in records if r.pile != NOISE or include_noise), key=place)),
     )
 
 

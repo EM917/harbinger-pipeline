@@ -15,6 +15,7 @@ import httpx2
 import pytest
 
 from harbinger.cli import main
+from harbinger.signings import Amount, Name, Signing
 from init_funnel_log import create_database
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,12 +27,14 @@ WEEK = ["recent", "--from", "2026-08-03", "--to", "2026-08-07"]
 
 # The public JSON format. A change here breaks the programs that read it: adding a
 # field is fine, anything else needs a new SCHEMA_VERSION.
-CLASSIFICATION = {"schema_version", "surfaced", "reason", "tags", "rules"}
+CLASSIFICATION = {"schema_version", "pile", "why", "reason", "tags", "signings", "rules"}
 AGREEMENT = CLASSIFICATION | {
-    "accession", "company", "ticker", "cik", "form", "filed_date", "url", "text_scope", "logged_decision"}
+    "accession", "company", "ticker", "cik", "form", "filed_date", "url", "text_scope", "items", "logged_decision"}
 TAG = {"tag", "group", "phrase", "start", "end"}
+SIGNING = {"contract", "tags", "status", "names", "amounts", "sentence", "start", "end"}
+NAME = {"text", "start", "end", "role"}
 SEARCH = {"schema_version", "start_date", "end_date", "filings_found", "filings_read", "filings_unread",
-          "held_back", "next_skip", "agreements"}
+          "noise", "next_skip", "agreements"}
 
 
 @pytest.fixture
@@ -48,12 +51,60 @@ def test_recent_as_text(filings, capsys):
     out, err = capsys.readouterr()
     assert out == (
         "2026-08-05  NLST  NETLIST INC  8-K\n"
-        "surfaced: yes (commercial_tag)\n"
-        "  commercial supply             'Supply Agreement' at 37-53\n"
-        "  noise      debt               'Credit Agreement' at 59-75\n"
+        "Worth reading. Signed: Supply Agreement\n"
+        "  other side: no name found, open the filing\n"
+        '  "The Company entered into a Supply Agreement."\n'
+        "  Also in this filing: a loan or notes (Credit Agreement)\n"
         f"  https://www.sec.gov/Archives/edgar/data/1282631/000000000126000001/{SUPPLY}-index.htm\n\n"
     )
-    assert "from 2026-08-03 to 2026-08-07: 2. Read: 2. Surfaced: 1. Held back: 1." in err
+    assert err.endswith("Item 1.01 from 2026-08-03 to 2026-08-07: "
+                        "2 filings found, 2 read. 1 worth reading, 0 unsure, 1 noise.\n")
+
+
+def test_recent_with_all_shows_noise_last(filings, capsys):
+    assert main([*WEEK, "--all"]) == 0
+    out, err = capsys.readouterr()
+    assert re.findall("(?m)^[WUN].*", out) == ["Worth reading. Signed: Supply Agreement", "Noise. Only a loan or notes"]
+    assert "  Names found: a loan or notes (Credit Agreement)\n" in out
+    assert "1 worth reading, 0 unsure, 1 noise." in err
+
+
+def signing(contract="Supply Agreement", sentence="A sentence.", names=(), amounts=()) -> Signing:
+    return Signing(contract, ("supply",), "signed", tuple(Name(n, 0, 1, None) for n in names),
+                   tuple(Amount(a, 0, 1) for a in amounts), sentence, 0, 1)
+
+
+def print_signings(monkeypatch, tmp_path, *signings) -> None:
+    """Run "harbinger classify" on a text in which the rules find these contracts."""
+    monkeypatch.setattr("harbinger.records.find_signings", lambda text, company: signings)
+    path = tmp_path / "filing.txt"
+    path.write_text("Supply Agreement")
+    assert main(["classify", str(path)]) == 0
+
+
+def test_the_other_side_and_the_amounts_stand_with_their_contract(monkeypatch, tmp_path, capsys):
+    print_signings(monkeypatch, tmp_path,
+                   signing(names=["Sample Wafers, Inc.", "Beta Ltd."], amounts=["$335 million", "RMB 173,000,000"]),
+                   signing("Second Supply Agreement"))
+    assert capsys.readouterr().out == (
+        "Worth reading. Signed: Supply Agreement, Second Supply Agreement\n"
+        "  Supply Agreement\n"
+        "  with Sample Wafers, Inc., Beta Ltd.\n"
+        "  Money amounts in the text about this contract: $335 million, RMB 173,000,000\n"
+        '  "A sentence."\n'
+        "  Second Supply Agreement\n"
+        "  other side: no name found, open the filing\n"
+        '  "A sentence."\n')
+
+
+def test_only_the_start_of_a_long_sentence_is_printed(monkeypatch, tmp_path, capsys):
+    print_signings(monkeypatch, tmp_path, signing(sentence="The Company signed " + "something " * 100))
+    assert re.fullmatch('  "The Company signed (something ){20,35}\\.\\.\\."', capsys.readouterr().out.splitlines()[-1])
+
+
+def test_filing_text_cannot_control_the_terminal(monkeypatch, tmp_path, capsys):
+    print_signings(monkeypatch, tmp_path, signing(names=["Beta\x1b[2J Inc."], sentence="Signed \x1b]0;title\x07 it.\u202e"))
+    assert not re.search("[\x00-\x09\x0b-\x1f\u202e]", capsys.readouterr().out)
 
 
 def test_recent_as_json(filings, capsys):
@@ -61,18 +112,20 @@ def test_recent_as_json(filings, capsys):
     out, err = capsys.readouterr()
     result = json.loads(out)
     assert set(result) == SEARCH
-    assert (result["schema_version"], result["filings_found"], result["next_skip"]) == (1, 2, 1)
+    assert (result["schema_version"], result["filings_found"], result["noise"], result["next_skip"]) == (2, 2, 1, 1)
     [record] = result["agreements"]
     assert set(record) == AGREEMENT
-    assert (record["accession"], record["surfaced"]) == (LOAN, False)
-    assert err.endswith("start again without --skip to see it.\nTo continue, add: --skip 1\n")
+    assert (record["accession"], record["pile"], record["items"]) == (LOAN, "noise", ["1.01", "9.01"])
+    assert "start again without --skip to see it.\nTo continue, add: --skip 1\n" in err
 
 
 def test_recent_as_jsonl(filings, capsys):
     assert main([*WEEK, "--format", "jsonl", "--all"]) == 0
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [(r["schema_version"], r["accession"], r["surfaced"]) for r in records] == [(1, LOAN, False), (1, SUPPLY, True)]
+    assert [(r["schema_version"], r["accession"], r["pile"]) for r in records] == [
+        (2, SUPPLY, "worth_reading"), (2, LOAN, "noise")]
     assert all(set(r) == AGREEMENT and set(t) == TAG for r in records for t in r["tags"])
+    assert all(set(s) == SIGNING for r in records for s in r["signings"])
 
 
 def test_recent_for_one_company_from_the_second_filing_on(filings, capsys):
@@ -83,19 +136,19 @@ def test_recent_for_one_company_from_the_second_filing_on(filings, capsys):
 
 NOTHING_FOUND = ("This does not mean that the company signed nothing. It does not have to report a contract that is part "
                  "of its normal business. Many foreign companies use form 6-K, which harbinger does not read.\n")
-HELD_BACK = ("Run the same command with --all to see what was held back. It can still be a commercial contract, for "
-             "example under a name that the rules do not know.\n")
+ONLY_NOISE = ("Only noise was found. Run the same command with --all to see it. It can still be a business contract, for "
+              "example under a name that the rules do not know.\n")
 
 
 @pytest.mark.parametrize("company", [["--ticker", "NLST"], ["--cik", "1282631"]])
 @pytest.mark.parametrize("filed, arguments, hints", [
     ([], [], [NOTHING_FOUND]),
     ([], ["--all"], [NOTHING_FOUND]),
-    (["Credit Agreement"], [], [HELD_BACK]),
+    (["Credit Agreement"], [], [ONLY_NOISE]),
     (["Credit Agreement"], ["--all"], []),
     (["Credit Agreement", "Supply Agreement"], [], []),
-    (["Supply Agreement", "Credit Agreement"], ["--limit", "1"], [HELD_BACK]),  # the newest comes last here
-    (["Credit Agreement", "Supply Agreement"], ["--skip", "1"], [HELD_BACK]),
+    (["Supply Agreement", "Credit Agreement"], ["--limit", "1"], [ONLY_NOISE]),  # the newest comes last here
+    (["Credit Agreement", "Supply Agreement"], ["--skip", "1"], [ONLY_NOISE]),
     (["Credit Agreement", "Supply Agreement"], ["--limit", "1"], []),
     (["Settlement Agreement"], [], []),
 ])
@@ -105,21 +158,29 @@ def test_no_contract_for_one_company_is_not_the_last_word(sec, capsys, company, 
     assert main([*WEEK, *company, *arguments, "--format", "jsonl"]) == 0
     out, err = capsys.readouterr()
     assert all(json.loads(line) for line in out.splitlines())  # the hint is not part of the result
-    assert [hint for hint in (NOTHING_FOUND, HELD_BACK) if hint in err] == hints
+    assert [hint for hint in (NOTHING_FOUND, ONLY_NOISE) if hint in err] == hints
 
 
 def test_a_search_of_every_company_gives_no_hint_about_one(sec, capsys):
     assert main(WEEK) == 0
     assert capsys.readouterr().err == (
-        "Item 1.01 filings from 2026-08-03 to 2026-08-07: 0. Read: 0. Surfaced: 0. Held back: 0.\n")
+        "Item 1.01 from 2026-08-03 to 2026-08-07: 0 filings found, 0 read. 0 worth reading, 0 unsure, 0 noise.\n")
+
+
+def test_ctrl_c_stops_with_one_line(sec, capsys):
+    def interrupt(request):
+        raise KeyboardInterrupt
+    sec.answer = interrupt
+    assert main(WEEK) == 130
+    assert capsys.readouterr() == ("", "harbinger: stopped\n")
 
 
 def test_an_unread_filing_is_announced(filings, capsys):
     del filings.bodies[LOAN]
     assert main(WEEK) == 0
     out, err = capsys.readouterr()
-    assert "surfaced: yes (text_unavailable)" in out
-    assert "The text of 1 could not be read" in err
+    assert "Unsure. The text could not be read\n" in out
+    assert "2 filings found, 1 read, 1 without a readable text. 1 worth reading, 1 unsure, 0 noise." in err
 
 
 @pytest.mark.parametrize("output", ["text", "json", "jsonl"])
@@ -210,6 +271,8 @@ def test_classify_a_text_file_without_network(sec, capsys):
     assert set(record) == CLASSIFICATION
     assert [t["tag"] for t in record["tags"]] == ["merger_acquisition", "collaboration", "license"]
     assert all(text[t["start"]:t["end"]] == t["phrase"] for t in record["tags"])
+    assert record["pile"] == "worth_reading" and "Collaboration Agreement" in record["why"]
+    assert all(text[s["start"]:s["end"]] == s["sentence"] for s in record["signings"])
     assert sec.requests == []
 
 
@@ -217,7 +280,7 @@ def test_classify_a_filing_by_number(filings, capsys):
     assert main(["classify", LOAN, "--format", "json"]) == 0
     record = json.loads(capsys.readouterr().out)
     assert set(record) == AGREEMENT
-    assert (record["surfaced"], record["reason"]) == (False, "noise_only")
+    assert (record["pile"], record["reason"]) == ("noise", "noise_only")
 
 
 @pytest.mark.parametrize("name", ["Supply&#160;Agreement", "Supply&nbsp;Agreement", "<b>Supply</b> Agreement", "Sup&#173;ply Agreement"])
@@ -226,7 +289,9 @@ def test_classify_a_saved_web_page(tmp_path, capsys, name):
     page.write_text(f"<html><body><p>The Company signed a {name} with Beta Inc.</p><p>It has a Credit Agreement.</p></body></html>")
     assert main(["classify", str(page), "--format", "json"]) == 0
     record = json.loads(capsys.readouterr().out)
-    assert (record["surfaced"], [tag["tag"] for tag in record["tags"]]) == (True, ["supply", "debt"])
+    assert (record["pile"], [tag["tag"] for tag in record["tags"]]) == ("worth_reading", ["supply", "debt"])
+    [[name]] = [signing["names"] for signing in record["signings"]]
+    assert set(name) == NAME and name["text"] == "Beta Inc."
 
 
 @pytest.mark.parametrize("content, message", [
@@ -266,7 +331,8 @@ def test_export_the_committed_log(capsys):
     assert sum(r["logged_decision"]["surfaced"] for r in records) == 68
     [netlist] = [r for r in records if r["accession"] == "0001104659-26-090641"]
     assert netlist["logged_decision"] == {"surfaced": False, "label": "financing_marker", "method": "rule_engine_v1"}
-    assert netlist["surfaced"]
+    assert netlist["pile"] == "worth_reading"
+    assert "1.01" in netlist["items"]
     assert "2026-W23 (partial)" in err
     assert LOG.read_bytes() == before
 
@@ -290,17 +356,18 @@ def test_export_uses_the_full_text_of_new_scans_and_names_failed_weeks(tmp_path,
     path = tmp_path / "scans.db"
     create_database(path)
     with sqlite3.connect(path) as conn:
-        for accession, body, excerpt in [(SUPPLY, "x" * 400 + " a Supply Agreement", "x" * 300),
-                                         (LOAN, None, "[body unavailable: index]")]:
+        for accession, items, body, excerpt in [
+                (SUPPLY, '["1.01", "9.01"]', "x" * 400 + " a Supply Agreement", "x" * 300),
+                (LOAN, "not a list", None, "[body unavailable: index]")]:
             conn.execute(
                 "INSERT INTO raw_hits (scan_week, scan_date, accession_number, cik, ticker, company_name, filing_type, "
                 "filed_date, items, body_text, body_excerpt, fetch_status) VALUES ('2026-W40', '2026-10-05', ?, '1', "
-                "'T', 'Test', '8-K', '2026-09-29', '[\"1.01\"]', ?, ?, 'success')", (accession, body, excerpt))
+                "'T', 'Test', '8-K', '2026-09-29', ?, ?, ?, 'success')", (accession, items, body, excerpt))
         conn.execute("INSERT INTO weekly_scans VALUES ('2026-W41', '2026-10-12', 0, 0, 0, 0, 0, 0, NULL, 'failed', 1, NULL)")
     assert main(["export", str(path)]) == 0
     out, err = capsys.readouterr()
-    assert [(r["reason"], r["text_scope"], r["logged_decision"]) for r in map(json.loads, out.splitlines())] == [
-        ("commercial_tag", "full_text", None), ("text_unavailable", "none", None)]
+    assert [(r["reason"], r["text_scope"], r["items"], r["logged_decision"]) for r in map(json.loads, out.splitlines())] == [
+        ("commercial_tag", "full_text", ["1.01", "9.01"], None), ("text_unavailable", "none", [], None)]
     assert "2026-W41 (failed)" in err
 
 
@@ -333,7 +400,7 @@ def test_export_names_the_damage_in_a_database(tmp_path, capsys, damage, column)
 def test_a_reader_may_stop_early():
     with subprocess.Popen([sys.executable, "-c", "import sys; from harbinger.cli import main; sys.exit(main())",
                            "export", str(LOG)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
-        assert json.loads(process.stdout.readline())["schema_version"] == 1
+        assert json.loads(process.stdout.readline())["schema_version"] == 2
         process.stdout.close()
         assert process.stderr.read() == ""
     assert process.returncode == 0

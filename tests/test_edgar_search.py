@@ -64,7 +64,17 @@ def test_a_filing_without_a_usable_item_list_is_read(sec, items):
     if items is ...:
         del source["items"]
     assert [a.accession for a in find_agreements(*WEEK).agreements] == [SUPPLY]
-    assert read_filing(SUPPLY)[0].surfaced
+    assert read_filing(SUPPLY)[0].pile == "worth_reading"
+
+
+def test_filings_that_only_mention_item_101_are_announced(sec, caplog):
+    sec.add_filing(EARNINGS, "Item 2.02 Results. See Item 1.01.", items=("2.02", "9.01"))
+    assert find_agreements(*WEEK).filings_found == 0
+    assert caplog.messages == ["The search found filings (1), but none of them reports Item 1.01. They only mention it."]
+    caplog.clear()
+    sec.add_filing(SUPPLY)
+    assert find_agreements(*WEEK).filings_found == 1
+    assert not any("only mention it" in message for message in caplog.messages)
 
 
 def test_the_record_of_a_filing(sec):
@@ -73,7 +83,23 @@ def test_the_record_of_a_filing(sec):
     assert (record.company, record.ticker, record.cik, record.form, record.filed_date) == (
         "NETLIST INC", "NLST", "1282631", "8-K", "2026-08-05")
     assert record.url == f"https://www.sec.gov/Archives/edgar/data/1282631/000000000126000001/{SUPPLY}-index.htm"
-    assert (record.surfaced, record.reason, record.text_scope) == (True, "commercial_tag", "full_text")
+    assert (record.pile, record.reason, record.text_scope) == ("worth_reading", "commercial_tag", "full_text")
+    assert record.items == ("1.01", "9.01")
+
+
+def test_a_subsidiary_of_the_company_is_not_the_other_side(sec):
+    sec.add_filing(SUPPLY, HEADER + "Netlist entered into a Supply Agreement with Netlist Asia, Ltd. and Sample Wafers, Inc.")
+    for record in (*find_agreements(*WEEK).agreements, read_filing(SUPPLY)[0]):
+        assert [name.text for signing in record.signings for name in signing.names] == ["Sample Wafers, Inc."]
+
+
+def test_worth_reading_comes_first_and_the_newest_first_in_each_pile(sec):
+    names = ["Credit Agreement", "Supply Agreement", "Settlement Agreement"]
+    for n, day in enumerate([4, 5, 6, 7, 4, 5]):
+        sec.add_filing(accession(n), HEADER + f"the Company entered into a {names[n % 3]}.", filed=f"2026-08-0{day}")
+    result = find_agreements(*WEEK, include_noise=True)
+    assert [(a.pile, a.filed_date[-1]) for a in result.agreements] == [
+        ("worth_reading", "5"), ("worth_reading", "4"), ("unsure", "6"), ("unsure", "5"), ("noise", "7"), ("noise", "4")]
 
 
 def test_every_page_is_read_and_a_filing_is_listed_once(sec):
@@ -211,7 +237,7 @@ def test_several_agreements_in_one_filing_each_with_phrase_and_position(sec):
         "equity_financing": "Securities Purchase Agreement",
     }
     assert all(read[t.start:t.end] == t.phrase for t in record.tags)
-    assert record.surfaced
+    assert record.pile == "worth_reading"
 
 
 def test_a_mention_of_a_loan_does_not_hide_a_supply_agreement(sec):
@@ -219,9 +245,9 @@ def test_a_mention_of_a_loan_does_not_hide_a_supply_agreement(sec):
     sec.add_filing(LOAN, HEADER + "the Company entered into a Credit Agreement with a bank.")
     result = find_agreements(*WEEK)
     assert [(a.accession, {t.tag for t in a.tags}) for a in result.agreements] == [(SUPPLY, {"supply", "debt"})]
-    assert result.held_back == 1
-    everything = find_agreements(*WEEK, include_held_back=True)
-    assert [(a.accession, a.surfaced) for a in everything.agreements] == [(LOAN, False), (SUPPLY, True)]
+    assert result.noise == 1
+    everything = find_agreements(*WEEK, include_noise=True)
+    assert [(a.accession, a.pile) for a in everything.agreements] == [(SUPPLY, "worth_reading"), (LOAN, "noise")]
 
 
 # ---- an incomplete answer is never a short list ----
@@ -690,13 +716,13 @@ def test_more_results_than_edgar_lists_is_an_error(sec):
         find_agreements(*WEEK)
 
 
-def test_a_filing_that_cannot_be_read_is_surfaced_next_to_the_others(sec):
+def test_a_filing_that_cannot_be_read_is_unsure_and_listed(sec):
     sec.add_filing(SUPPLY, HEADER + "the Company entered into a Supply Agreement.")
     sec.add_filing(LOAN)
     del sec.bodies[LOAN]
     result = find_agreements(*WEEK)
-    assert [(a.accession, a.reason, a.text_scope) for a in result.agreements] == [
-        (LOAN, "text_unavailable", "none"), (SUPPLY, "commercial_tag", "full_text")]
+    assert [(a.accession, a.pile, a.reason, a.text_scope) for a in result.agreements] == [
+        (SUPPLY, "worth_reading", "commercial_tag", "full_text"), (LOAN, "unsure", "text_unavailable", "none")]
     assert result.filings_unread == 1
 
 
@@ -764,7 +790,7 @@ def test_a_kept_answer_that_is_not_a_filing_is_asked_for_again(sec, bad):
     sec.answer = sec.normal_answer
     [found] = find_agreements(*WEEK).agreements
     assert found.reason == "commercial_tag"
-    assert read_filing(SUPPLY)[0].surfaced
+    assert read_filing(SUPPLY)[0].reason == "commercial_tag"
     assert {r.headers["User-Agent"] for r in sec.requests} == {"Test Client contact@test.invalid"}
 
 

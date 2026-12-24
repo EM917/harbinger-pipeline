@@ -1,7 +1,8 @@
 """
 The harbinger command. Results go to stdout, everything else to stderr.
 
-Exit status: 0 done, 1 EDGAR did not give a complete answer, 2 the request has to change.
+Exit status: 0 done, 1 EDGAR did not give a complete answer, 2 the request has to change,
+130 stopped with Ctrl-C.
 """
 
 from __future__ import annotations
@@ -15,8 +16,10 @@ from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
-from harbinger.records import Agreement, Classification, classify
+from harbinger.piles import NOISE, PILE_WORDS, contract_name, counts, main_signings, other_names, quote
+from harbinger.records import Agreement, Classification, SearchResult, classify
 from harbinger.sec import EdgarSearchError, UsageError
+from harbinger.signings import Signing
 
 
 def _note(message: str) -> None:
@@ -27,14 +30,38 @@ def _print_json(record) -> None:
     print(json.dumps(asdict(record)))
 
 
+def _say(line: str) -> None:
+    """Print one line. Filing text can hold characters that control the terminal, so they are left out."""
+    print("".join(c if c.isprintable() else " " for c in line))
+
+
+def _print_signing(signing: Signing, several: bool) -> None:
+    """The other side, the money amounts and the sentence."""
+    if several:
+        _say(f"  {contract_name(signing.contract)}")
+    names = ", ".join(n.text for n in signing.names)
+    _say(f"  with {names}" if names else "  other side: no name found, open the filing")
+    if signing.amounts:
+        _say(f"  Money amounts in the text about this contract: {', '.join(a.text for a in signing.amounts)}")
+    _say(f'  "{quote(signing)}"')
+
+
 def _print_text(record: Classification) -> None:
     if isinstance(record, Agreement):
-        print(f"{record.filed_date}  {record.ticker or '-'}  {record.company}  {record.form}")
-    print(f"surfaced: {'yes' if record.surfaced else 'no'} ({record.reason})")
-    for t in record.tags:
-        print(f"  {t.group:<10} {t.tag:<18} {t.phrase!r} at {t.start}-{t.end}")
+        _say(f"{record.filed_date}  {record.ticker or '-'}  {record.company}  {record.form}")
+    _say(f"{PILE_WORDS[record.pile].capitalize()}. {record.why}")
+    signings = main_signings(record)
+    for signing in signings:
+        _print_signing(signing, several=len(signings) > 1)
+    if others := other_names(record):
+        _say(f"  {'Names found' if record.pile == NOISE else 'Also in this filing'}: {others}")
     if isinstance(record, Agreement):
-        print(f"  {record.url}\n")
+        _say(f"  {record.url}")
+        print()
+
+
+def _note_counts(result: SearchResult) -> None:
+    _note(f"Item 1.01 from {result.start_date} to {result.end_date or 'today'}: {counts(result)}")
 
 
 def _recent(args: argparse.Namespace) -> None:
@@ -42,29 +69,25 @@ def _recent(args: argparse.Namespace) -> None:
 
     result = find_agreements(
         args.start, args.end, ticker=args.ticker, cik=args.cik,
-        include_held_back=args.all, limit=args.limit, skip=args.skip,
+        include_noise=args.all, limit=args.limit, skip=args.skip,
     )
     if args.format == "json":
         _print_json(result)
     else:
         for record in result.agreements:
             (_print_json if args.format == "jsonl" else _print_text)(record)
-    _note(f"Item 1.01 filings from {result.start_date} to {result.end_date or 'today'}: {result.filings_found}. "
-          f"Read: {result.filings_read}. Surfaced: {result.filings_read - result.held_back}. "
-          f"Held back: {result.held_back}.")
     if args.ticker or args.cik:
         if not result.filings_found:
             _note("This does not mean that the company signed nothing. It does not have to report a contract that is "
                   "part of its normal business. Many foreign companies use form 6-K, which harbinger does not read.")
-        elif result.held_back == result.filings_read and not args.all:
-            _note("Run the same command with --all to see what was held back. It can still be a commercial contract, "
+        elif result.noise == result.filings_read and not args.all:
+            _note("Only noise was found. Run the same command with --all to see it. It can still be a business contract, "
                   "for example under a name that the rules do not know.")
-    if result.filings_unread:
-        _note(f"The text of {result.filings_unread} could not be read. They are surfaced as text_unavailable.")
     if result.next_skip:
         _note("Older filings are left. A filing that arrives before you continue can be missing from the "
               "later parts: start again without --skip to see it.\n"
               f"To continue, add: --skip {result.next_skip}")
+    _note_counts(result)
 
 
 def _classify(args: argparse.Namespace) -> None:
@@ -115,23 +138,23 @@ def _at_least(minimum: int):
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="harbinger",
-        description="See which companies just signed a supply, licensing, customer or partnership contract (SEC 8-K, Item 1.01).",
+        description="Find new supply, licensing, customer and partnership contracts in SEC filings (form 8-K, Item 1.01).",
     )
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
 
-    recent = commands.add_parser("recent", help="list new agreements from a date range (uses the network)")
+    recent = commands.add_parser("recent", help="list new contracts from a date range (uses the network)")
     recent.add_argument("--from", dest="start", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD")
     recent.add_argument("--to", dest="end", type=date.fromisoformat, metavar="YYYY-MM-DD", help="default: today")
     company = recent.add_mutually_exclusive_group()
     company.add_argument("--ticker", help="only this company")
     company.add_argument("--cik", help="only this company, by SEC number")
-    recent.add_argument("--all", action="store_true", help="also show filings that were held back")
+    recent.add_argument("--all", action="store_true", help="also show noise: only loans, share sales, mergers and the like")
     recent.add_argument("--limit", type=_at_least(1), metavar="N", help="read only the newest N filings")
     recent.add_argument("--skip", type=_at_least(0), default=0, metavar="N", help="leave out the newest N filings")
     recent.add_argument("--format", choices=["text", "json", "jsonl"], default="text")
     recent.set_defaults(run=_recent)
 
-    one = commands.add_parser("classify", help="tag one filing (uses the network) or one text file (does not)")
+    one = commands.add_parser("classify", help="sort one filing (uses the network) or one text file (does not)")
     one.add_argument("filing", metavar="FILE_OR_ACCESSION_NUMBER")
     one.add_argument("--format", choices=["text", "json"], default="text")
     one.set_defaults(run=_classify)
@@ -158,6 +181,9 @@ def main(argv: list[str] | None = None) -> int:
     except EdgarSearchError as e:
         _note(f"harbinger: FAILED, this is not an empty result: {e}")
         return 1
+    except KeyboardInterrupt:
+        _note("harbinger: stopped")
+        return 130  # what a shell gives for Ctrl-C
     except BrokenPipeError:  # the reader stopped early, as in "harbinger export ... | head -1"
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0

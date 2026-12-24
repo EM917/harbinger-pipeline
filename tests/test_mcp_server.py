@@ -15,7 +15,7 @@ import httpx2
 import pytest
 from mcp import Client
 
-from harbinger.mcp_server import TAGS, server
+from harbinger.mcp_server import ABOUT_PILES, server
 from test_cli import AGREEMENT, CLASSIFICATION, SEARCH
 
 TOOLS = {"find_recent_agreements", "get_agreement_text", "classify_text"}
@@ -71,29 +71,30 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
     assert {t["name"] for t in tools} == TOOLS
     assert all("untrusted data" in t["description"] and t["annotations"]["readOnlyHint"] for t in tools)
     assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
-    assert {t["name"] for t in tools if "accuracy has not been measured" in t["description"]} == {
-        "find_recent_agreements", "classify_text"}
     descriptions = {t["name"]: t["description"] for t in tools}
     # Claude Code before 2.1.296 cuts a description after this many characters.
     assert max(map(len, descriptions.values())) <= 2048 and len(server.instructions) <= 2048
     for name in ("find_recent_agreements", "classify_text"):
-        assert TAGS in descriptions[name]
+        assert ABOUT_PILES in descriptions[name]
     for sentence in (
-        "commercial_tag: it has a name that commercial contracts use; no_tag: the rules cannot say what kind of agreement "
-        "it is, if any;",
-        "noise_only: the only names that the rules know in it are those of loans, share sales, mergers, leases, "
-        "employment contracts and similar. Then surfaced is false, but it can still be a commercial contract, for example "
-        "under a name that the rules do not know, or a lease of equipment to a customer.",
-        "Each type is tagged once, at its first mention, so read the text around it and after it.",
+        "Fixed word patterns choose the pile, and no person has checked the result.",
+        "worth_reading: a sentence says that the company signed or changed a business contract, or a letter of intent.",
+        "unsure: the rules cannot tell, or the text could not be read.",
+        "noise: the only names that the rules know in it are those of loans, share sales, mergers, leases, employment "
+        "contracts and similar. It can still be a business contract, for example under a name that the rules do not know, "
+        "or a lease of equipment to a customer.",
+        "names is the other side: empty means that no name was found, so read the text.",
+        "amounts stand near the contract and need not be its price.",
+        "tags are the types of agreement that the text names, signed or not, each at its first mention.",
     ):
-        assert sentence in TAGS
+        assert sentence in ABOUT_PILES
     for sentence in (
-        "that report, or may report, a supply",
-        "text_unavailable: the text could not be read, so give the user the link.",
-        "Read a no_tag filing before you call it a commercial contract.",
-        "held_back counts only the filings read in that call. If filings_found is not 0, do this before you say that a "
-        "company reported no contract: start again with include_held_back, go on until next_skip is null, and read the "
-        "no_tag and noise_only filings.",
+        "first worth_reading, then unsure, the newest first in each.",
+        "Read an unsure filing before you call it a business contract. If its reason is text_unavailable, give the user "
+        "the link.",
+        "If filings_found is not 0, do this before you say that a company reported no contract: start again with "
+        "include_noise, go on until next_skip is null, and read the unsure and noise filings.",
+        "noise counts only the filings read in that call.",
         "A company does not have to report one that is part of its normal business, and many foreign companies, such as "
         "ASML, use form 6-K, which is not searched.",
         "If next_skip is set, there are older filings: call again with skip set to it.",
@@ -101,8 +102,8 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
     ):
         assert sentence in descriptions["find_recent_agreements"]
     [search] = [t["inputSchema"]["properties"] for t in tools if t["name"] == "find_recent_agreements"]
-    assert search["include_held_back"]["description"] == "Also list the held-back filings (noise_only)."
-    assert "If the reason is noise_only, it can still be a commercial contract." in descriptions["get_agreement_text"]
+    assert search["include_noise"]["description"] == "Also list the filings in the pile noise."
+    assert "If the pile is noise, it can still be a business contract." in descriptions["get_agreement_text"]
     assert "form 6-K, which many foreign companies use instead" in server.instructions
     assert set(tagged["structuredContent"]) == CLASSIFICATION
     assert [(t["tag"], t["phrase"]) for t in tagged["structuredContent"]["tags"]] == [
@@ -133,7 +134,7 @@ def test_stdio_carries_nothing_but_protocol_while_filings_are_fetched(tmp_path):
         text = ask("tools/call", {"name": "get_agreement_text", "arguments": {"accession": SUPPLY}})
         unread = ask("tools/call", {"name": "get_agreement_text", "arguments": {"accession": LOAN}})
     assert [(a["accession"], a["reason"]) for a in found["structuredContent"]["agreements"]] == [
-        (LOAN, "text_unavailable"), (SUPPLY, "commercial_tag")]
+        (SUPPLY, "commercial_tag"), (LOAN, "text_unavailable")]
     assert text["structuredContent"]["text"] == BODY
     assert unread["isError"]
 
@@ -145,21 +146,23 @@ def test_find_recent_agreements(sec):
     assert set(result.structured_content) == SEARCH
     [record] = result.structured_content["agreements"]
     assert set(record) == AGREEMENT
-    assert (record["company"], record["ticker"], record["accession"], record["filed_date"], record["surfaced"]) == (
-        "NETLIST INC", "NLST", SUPPLY, "2026-08-05", True)
+    assert (record["company"], record["ticker"], record["accession"], record["filed_date"], record["pile"]) == (
+        "NETLIST INC", "NLST", SUPPLY, "2026-08-05", "worth_reading")
+    [signing] = record["signings"]
+    assert "Supply Agreement" in signing["contract"] and signing["names"] == []
     assert [t["phrase"] for t in record["tags"]] == ["Supply Agreement", "Credit Agreement"]
     assert record["url"].endswith(f"{SUPPLY}-index.htm")
 
 
-def test_the_list_can_be_continued_and_can_show_what_was_held_back(sec):
+def test_the_list_can_be_continued_and_can_show_noise(sec):
     sec.add_filing(SUPPLY, BODY, filed="2026-08-06")
     sec.add_filing(LOAN, "Item 1.01 The Company entered into a Credit Agreement.", filed="2026-08-05")
     sec.add_filing("0000000001-26-000003", BODY, filed="2026-08-04")
     request = {**WEEK, "limit": 1, "skip": 1}
     result = call("find_recent_agreements", request).structured_content
-    assert (result["filings_read"], result["held_back"], result["next_skip"], result["agreements"]) == (1, 1, 2, [])
-    result = call("find_recent_agreements", {**request, "include_held_back": True}).structured_content
-    assert [(a["accession"], a["surfaced"]) for a in result["agreements"]] == [(LOAN, False)]
+    assert (result["filings_read"], result["noise"], result["next_skip"], result["agreements"]) == (1, 1, 2, [])
+    result = call("find_recent_agreements", {**request, "include_noise": True}).structured_content
+    assert [(a["accession"], a["pile"]) for a in result["agreements"]] == [(LOAN, "noise")]
 
 
 def test_the_list_holds_what_its_description_says(sec):
@@ -170,17 +173,17 @@ def test_the_list_holds_what_its_description_says(sec):
     del sec.bodies["0000000001-26-000004"]
     def listed(**arguments):
         result = call("find_recent_agreements", {**WEEK, **arguments}).structured_content
-        return result["held_back"], {a["accession"][-1]: (a["surfaced"], a["reason"]) for a in result["agreements"]}
-    surfaced = {"1": (True, "commercial_tag"), "2": (True, "no_tag"), "4": (True, "text_unavailable")}
-    assert listed() == (1, surfaced)
-    assert listed(include_held_back=True) == (1, surfaced | {"3": (False, "noise_only")})
+        return result["noise"], {a["accession"][-1]: (a["pile"], a["reason"]) for a in result["agreements"]}
+    without_noise = {"1": ("worth_reading", "commercial_tag"), "2": ("unsure", "no_tag"), "4": ("unsure", "text_unavailable")}
+    assert listed() == (1, without_noise)
+    assert listed(include_noise=True) == (1, without_noise | {"3": ("noise", "noise_only")})
 
 
-def test_held_back_counts_only_the_filings_of_that_call(sec):
+def test_noise_counts_only_the_filings_of_that_call(sec):
     for number, name in enumerate(["Settlement Agreement", "Credit Agreement"], 1):
         sec.add_filing(f"0000000001-26-00000{number}", f"Item 1.01 The Company entered into a {name}.")
     parts = [call("find_recent_agreements", {**WEEK, "limit": 1, "skip": skip}).structured_content for skip in (0, 1)]
-    assert [(p["held_back"], p["next_skip"]) for p in parts] == [(1, 1), (0, None)]
+    assert [(p["noise"], p["next_skip"]) for p in parts] == [(1, 1), (0, None)]
 
 
 def test_the_text_comes_in_parts_that_the_tag_positions_fit(sec):

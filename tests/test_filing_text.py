@@ -131,11 +131,11 @@ def test_a_large_table_does_not_grow():
     assert len(html_text(page(table(*rows)))) == len("Start.\nEnd.\n") + 5_000 * len("Revenue\n$\n1,234\n") + 9_999 + len("\n$\n1")
 
 
-def test_a_contract_deep_in_a_table_cell_is_surfaced(sec):
+def test_a_contract_deep_in_a_table_cell_is_worth_reading(sec):
     sec.add_filing(ACCESSION, table(["Item 1.01", "The Company amended its Credit Agreement. " + "Terms follow. " * 40
                                      + "The Company also entered into a Supply Agreement."]))
     record, text = read_filing(ACCESSION)
-    assert record.surfaced
+    assert record.pile == "worth_reading"
     assert [text[tag.start:tag.end] for tag in record.tags] == ["Credit Agreement", "Supply Agreement"]
 
 
