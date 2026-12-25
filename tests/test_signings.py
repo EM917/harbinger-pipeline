@@ -99,6 +99,7 @@ def test_the_company_or_its_subsidiary_signed(signer):
     ("with Sample Capital Master Fund, L.P. – Series 5.", []),
     ("with Japan-based Sample Wafers, Inc.", []),
     ("with Sample Corp...", []),  # an old log cut the text here
+    ("with Sample Corp., a Delaware corporation (“Sample”)...", ["Sample Corp."]),  # cut behind the name
     # Without a legal form nobody can tell where a name starts or ends. Some of these are right names that are missed.
     ("with John Smith and Beta Corp.", []),
     ("with the University of Somewhere.", []),
@@ -308,7 +309,8 @@ def test_amounts_are_copied_and_not_added_up():
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("$25 Million", ["$25 Million"]), ("NZ$5 million", ["NZ$5 million"]), ("€3.5 million", ["€3.5 million"]),
+    ("$25 Million", ["$25 Million"]), ("NZ$5 million", ["NZ$5 million"]), ("US $5 million", ["US $5 million"]), ("€3.5 million", ["€3.5 million"]),
+    ("fees that it pays to ABC $25,000 a year", ["$25,000"]),  # a short name in front of it is no currency
     # Without thousands or a word such as "million" it can be a price or a part of an amount.
     ("$12 for each wafer", []), ("shares with a par value of $0.001", []), ("$3, $5 and $7 million", ["$7 million"]),
 ])

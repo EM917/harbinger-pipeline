@@ -120,7 +120,7 @@ _ABOUT = (
 # sentence tells something else about the name: "with A, and B agreed to help", "with Sample Inc. shareholders". A dash
 # and a word with a capital letter are not clear either: "Sample Fund, L.P. - Series 5", "Sample Corp Trust".
 _SMALL = r"(?:(?:and|along|dated|effective|for|in|is|on|pursuant|to|under|whereby|which|with|[a-z]+ing)\b)"
-_IT_ENDS = rf"(?!['\u2019\w]|\.\.|\s?[-\u2010-\u2015]|(?<!\.)\s[A-Z0-9]|,?\s(?!{_SMALL}|{_GROUP})[a-z])"
+_IT_ENDS = rf"(?!['\u2019\w]|(?<!\))\.\.|\s?[-\u2010-\u2015]|(?<!\.)\s[A-Z0-9]|,?\s(?!{_SMALL}|{_GROUP})[a-z])"
 _PARTY = re.compile(
     rf"\s*(?:(?P<name>{_NAME})|(?P<short>{_SHORT})|(?P<group>{_GROUP}{_UP_TO_NEXT}))(?P<about>{_ABOUT}){_IT_ENDS}")
 _SEPARATOR = re.compile(_AND)
@@ -330,9 +330,9 @@ def _status(contract: str, before: str, reported: date | None) -> str:
 SIGNS_BEHIND = 500  # characters. The rule engine looks up to 400 behind a name such as "Subscription Agreement"
 _SIZE = r"[\s-]?(?:(?i:thousand|million|billion|trillion)|bn|mm?|[MB])\b"
 # With its currency, and with thousands or a word such as "million". So "$12 per wafer" and "$0.001 par value" are none.
-# The letters in front of "$" belong to it: without them "NZ$5 million" would look like US dollars.
+# The letters that touch "$" belong to it: without them "NZ$5 million" would look like US dollars.
 _AMOUNT = re.compile(
-    r"(?:(?<![A-Za-z])[A-Z]{0,3}\s?\$|[\u20ac\u00a3\u00a5\u20a9]|\b(?:USD|EUR|GBP|CHF|JPY|KRW|RMB|CNY|CAD|AUD))\s?"
+    r"(?:(?<![A-Za-z])(?:US\s|[A-Z]{0,3})\$|[\u20ac\u00a3\u00a5\u20a9]|\b(?:USD|EUR|GBP|CHF|JPY|KRW|RMB|CNY|CAD|AUD))\s?"
     rf"(?:\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?(?:{_SIZE})?|\d+(?:\.\d+)?{_SIZE})")
 MAX_AMOUNTS = 3
 
