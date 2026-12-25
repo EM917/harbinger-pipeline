@@ -90,7 +90,7 @@ def test_the_other_side_and_the_amounts_stand_with_their_contract(monkeypatch, t
         "Worth reading. Signed: Supply Agreement, Second Supply Agreement\n"
         "  Supply Agreement\n"
         "  with Sample Wafers, Inc., Beta Ltd.\n"
-        "  Money amounts in the text about this contract: $335 million, RMB 173,000,000\n"
+        "  First money amounts in the text about this contract: $335 million, RMB 173,000,000\n"
         '  "A sentence."\n'
         "  Second Supply Agreement\n"
         "  other side: no name found, open the filing\n"
@@ -180,7 +180,7 @@ def test_an_unread_filing_is_announced(filings, capsys):
     assert main(WEEK) == 0
     out, err = capsys.readouterr()
     assert "Unsure. The text could not be read\n" in out
-    assert "2 filings found, 1 read, 1 without a readable text. 1 worth reading, 1 unsure, 0 noise." in err
+    assert "2 filings found, 2 read (1 of them without a readable text). 1 worth reading, 1 unsure, 0 noise." in err
 
 
 @pytest.mark.parametrize("output", ["text", "json", "jsonl"])

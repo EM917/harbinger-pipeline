@@ -47,11 +47,13 @@ def test_a_new_business_contract_is_worth_reading_next_to_anything(signings, why
 ])
 def test_a_business_contract_that_nobody_signs_now_is_unsure(signings):
     assert choose_pile("commercial_tag", SUPPLY + LOAN, signings) == (
-        "unsure", "Names a contract, but no sentence says that the company signed it now: Supply Agreement")
+        "unsure", "Names a contract, but the rules found no sentence under Item 1.01 that says the company signed it now: "
+                  "Supply Agreement")
 
 
 @pytest.mark.parametrize("signings, why", [
     ([signed("Co-Promotion Agreement")], "Signed a contract, but the rules do not know its name: Co-Promotion Agreement"),
+    ([signed("letter of intent", status="letter_of_intent")], "Letter of intent or similar: letter of intent"),
     ([signed("Co-Promotion Agreement", status="earlier")], "No contract name that the rules know"),
     ([], "No contract name that the rules know"),
 ])
@@ -139,6 +141,11 @@ def test_an_old_business_contract_is_shown_if_there_is_no_new_one():
     (f"{SIGNED} Its License Agreement is unchanged.", "License Agreement"),
     (f"{MENTIONED} It has a Credit Agreement.", "a loan or notes (Credit Agreement)"),  # the reason has the Supply Agreement
     (BORROWED, "a loan or notes (Credit Agreement)"),
+    (f"{MENTIONED} The Company entered into a Framework Agreement with Sample Air, Inc.",
+     "signed, but the rules do not know the name: Framework Agreement with Sample Air, Inc."),
+    (f"{SIGNED} The Company signed a Framework Agreement and a Pledge Agreement. It has a Credit Agreement.",
+     "a loan or notes (Credit Agreement); signed, but the rules do not know the name: Framework Agreement and a Pledge Agreement"),
+    ("Item 1.01 The Company entered into a Framework Agreement with Sample Air, Inc.", ""),  # the reason has it
 ])
 def test_the_other_names_in_a_filing(text, names):
     assert other_names(filing(text)) == names

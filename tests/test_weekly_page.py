@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+import os
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from harbinger.records import Agreement, SearchResult
 from harbinger.rule_engine import Tag
 from harbinger.sec import EdgarSearchError
 from harbinger.signings import Amount, Name, Signing
-from harbinger.weekly_page import last_full_week, page
+from harbinger.weekly_page import START, last_full_week, page
 
 MADE = date(2026, 12, 24)
 
@@ -80,7 +81,8 @@ def read(*filings: Agreement, **more) -> Page:
 def test_a_reader_sees_who_signed_what_with_whom():
     seen = read(filing(1, SUPPLY))
     assert "ACME 1 INC with Beta Wafers, Ltd. Supply Agreement" in seen.text
-    assert "Money amounts in the text about this contract: $335 million" in seen.text and "RMB 173,000,000" in seen.text
+    assert "First money amounts in the text about this contract: $335 million" in seen.text and "RMB 173,000,000" in seen.text
+    assert "If a contract has several parties, some names can be missing." in seen.text
     assert "".join(seen.inside["blockquote"]) == SUPPLY.sentence
     assert seen.inside["mark"] == ["Beta Wafers, Ltd."]
     assert "ACME \u00b7 filed 17 December 2026" in seen.text
@@ -130,11 +132,26 @@ def test_the_three_piles():
         filing(4, pile="noise", why="Only a property lease"),
         unread=1,
     )
-    assert "4 filings found, 3 read, 1 without a readable text. 1 worth reading, 1 unsure, 2 noise." in seen.text
+    assert "4 filings found, 4 read (1 of them without a readable text). 1 worth reading, 1 unsure, 2 noise." in seen.text
     assert "ACME 2 INC filed 17 December 2026 \u00b7 an amended filing The text could not be read" in seen.text
     folded = " ".join(seen.inside["details"])
     assert "ACME 3 INC" in folded and "Only a loan and a share sale" in folded and "ACME 4 INC" in folded
     assert "ACME 1 INC" not in folded and "ACME 2 INC" not in folded
+
+
+def test_the_folded_noise_says_if_a_contract_with_an_unknown_name_is_in_it():
+    pledge = signing("The Company entered into a Pledge Agreement with Beta Corp.", "Pledge Agreement", "Beta Corp.", tags=())
+    summary = "Loans, share sales, mergers and the like."
+    assert read(filing(1, pile="noise")).inside["summary"] == [summary]
+    assert read(filing(1, pile="noise"), filing(2, pledge, pile="noise")).inside["summary"] == [
+        f"{summary} In 1 of these filings the company also signed a contract whose name the rules do not know."]
+
+
+def test_an_unsure_filing_shows_its_other_contracts():
+    framework = signing("The Company entered into a Framework Agreement with Beta Corp.", "Framework Agreement", "Beta Corp.", tags=())
+    seen = read(filing(1, framework, pile="unsure", why="Names a contract", reason="commercial_tag"))
+    assert ("Names a contract Also in this filing: signed, but the rules do not know the name: Framework Agreement with Beta Corp."
+            in seen.text)
 
 
 def test_every_filing_has_one_link_to_sec_and_the_page_loads_nothing():
@@ -163,6 +180,22 @@ def test_words_from_a_filing_cannot_change_the_page():
     seen = read(*filings)
     assert seen.tags == read(*plain).tags
     assert seen.inside["mark"] == [f"{bad} Ltd."]  # shown as it stands in the filing
+
+
+def test_words_from_a_filing_cannot_turn_the_text_around():
+    turned = signing("The Company signed a \u202eSupply Agreement\u2066 with Beta Corp.", "\u202eSupply Agreement", "Beta Corp.")
+    html = page(result(filing(1, turned)), MADE)
+    assert "Supply Agreement" in html and not {"\u202e", "\u2066"} & set(html)
+
+
+def test_a_very_long_word_can_break():
+    html = page(result(filing(1, SUPPLY)), MADE)  # else it pushes the page sideways on a phone
+    assert "overflow-wrap: anywhere" in html and "nowrap" not in html
+
+
+@pytest.mark.parametrize("made, over", [(date(2026, 12, 18), False), (date(2026, 12, 19), True)])
+def test_the_page_says_if_its_days_are_not_over(made, over):
+    assert ("These days are not over yet, so filings can still be added." in page(result(), made)) is not over
 
 
 def test_a_week_without_filings():
@@ -223,8 +256,24 @@ def test_week_with_the_real_search_and_the_real_rules(sec, tmp_path, monkeypatch
     seen = Page((tmp_path / "new-contracts-2026-08-03.html").read_text(encoding="utf-8"))
     assert "NETLIST INC with Beta Wafers, Ltd. Supply Agreement" in seen.text
     assert "Only a loan or notes" in " ".join(seen.inside["details"])
-    line = "3 filings found, 2 read, 1 without a readable text. 1 worth reading, 1 unsure, 1 noise."
-    assert line in seen.text and line in capsys.readouterr().err
+    line = "3 filings found, 3 read (1 of them without a readable text). 1 worth reading, 1 unsure, 1 noise."
+    err = capsys.readouterr().err
+    assert line in seen.text and line in err and "not over yet" not in err
+
+
+def test_the_last_full_week_goes_by_the_time_in_new_york(searches, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):  # Saturday morning in Asia, Friday evening in New York
+            return datetime(2026, 12, 19, 9, tzinfo=timezone(timedelta(hours=8))).astimezone(tz)
+    monkeypatch.setattr("harbinger.cli.datetime", Clock)
+    assert main(["week"]) == 0
+    assert searches[0][:2] == (date(2026, 12, 7), date(2026, 12, 11))
+
+
+def test_week_says_if_the_days_are_not_over(searches, capsys):
+    assert main(["week", "--from", "2026-12-01", "--to", "9999-12-31"]) == 0
+    assert "These days are not over yet, so filings can still be added." in capsys.readouterr().err
 
 
 def test_week_with_other_days_and_another_file(searches, tmp_path):
@@ -233,16 +282,44 @@ def test_week_with_other_days_and_another_file(searches, tmp_path):
     assert [path.name for path in tmp_path.iterdir()] == ["page.html"]
 
 
-def test_week_replaces_its_own_page_but_no_other_file(searches, tmp_path, capsys):
+@pytest.mark.parametrize("notes", ["<!doctype html><title>My notes</title>", f"A page starts with:\n{START}"])
+def test_week_replaces_its_own_page_but_no_other_file(searches, tmp_path, capsys, notes):
     path = tmp_path / "page.html"
-    path.write_text("<!doctype html><title>My notes</title>")
+    path.write_text(notes)
     assert main(["week", "--out", "page.html"]) == 2
     assert "was not made by harbinger week" in capsys.readouterr().err
-    assert path.read_text() == "<!doctype html><title>My notes</title>"
+    assert path.read_text() == notes
     assert searches == []  # it says so before it reads for minutes
     path.write_text(page(result(), MADE), encoding="utf-8")
     assert main(["week", "--out", "page.html"]) == 0
     assert "Beta Wafers, Ltd." in path.read_text(encoding="utf-8")
+
+
+def test_week_does_not_replace_a_file_that_appears_while_it_reads(tmp_path, monkeypatch, searches):
+    path = tmp_path / "page.html"
+
+    def find_agreements(*days, **options):
+        path.write_text("My notes")
+        return result()
+    monkeypatch.setattr("harbinger.edgar_search.find_agreements", find_agreements)
+    assert main(["week", "--out", "page.html"]) == 2
+    assert path.read_text() == "My notes"
+
+
+@pytest.mark.parametrize("own_page", [False, True])
+def test_week_refuses_a_place_without_permission_before_it_searches(searches, tmp_path, capsys, own_page):
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    if own_page:
+        (folder / "page.html").write_text(page(result(), MADE), encoding="utf-8")
+        (folder / "page.html").chmod(0o444)
+    folder.chmod(0o555)
+    if os.access(folder, os.W_OK):
+        pytest.skip("this user can write everywhere")
+    assert main(["week", "--out", "locked/page.html"]) == 2
+    folder.chmod(0o755)  # so that pytest can clean up
+    assert "cannot be written" in capsys.readouterr().err
+    assert searches == []
 
 
 @pytest.mark.parametrize("arguments, message", [

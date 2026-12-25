@@ -18,11 +18,20 @@ from html import escape
 from pathlib import Path
 
 from harbinger.piles import (
-    NOISE, STATUS_WORDS, UNSURE, WORTH_READING, contract_name, counts, main_signings, other_names, quote)
+    NOISE, STATUS_WORDS, UNSURE, WORTH_READING, contract_name, counts, main_signings, new_unknown, other_names, quote)
 from harbinger.records import Agreement, SearchResult
 from harbinger.signings import SIGNED, Signing
 
-MARK = '<meta name="generator" content="harbinger week">'  # tells our pages from other files
+# Every page starts like this. It tells our pages from other files.
+START = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="harbinger week">
+"""
+NOT_OVER = "These days are not over yet, so filings can still be added."
+# These characters turn the direction of the text behind them around: "$5 million" can look like "noillim 5$".
+DIRECTION_MARKS = dict.fromkeys([*range(0x202a, 0x202f), *range(0x2066, 0x206a)])
 
 STYLE = """
 :root { color-scheme: light dark;
@@ -31,7 +40,7 @@ STYLE = """
   --paper: #151917; --ink: #e6ebe7; --soft: #a0aba6; --line: #36403b; --mark: #22502f; --link: #86d3a6; } }
 * { box-sizing: border-box; }
 body { margin: 0 auto; max-width: 64rem; padding: 1.5rem 1.1rem 4rem; background: var(--paper); color: var(--ink);
-  font: 1rem/1.45 system-ui, sans-serif; overflow-wrap: break-word; }
+  font: 1rem/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
 h1 { font-size: 1.7rem; line-height: 1.15; margin: 0 0 .5rem; text-wrap: balance; }
 h2 { font-size: 1.3rem; margin: 2.5rem 0 .2rem; padding-top: .7rem; border-top: 3px solid var(--ink); }
 h3 { font-size: 1.1rem; margin: 2.5rem 0 .6rem; }
@@ -51,7 +60,7 @@ footer { margin-top: 2.5rem; padding-top: .7rem; border-top: 3px solid var(--ink
 .glance .soft { display: block; }
 .unnamed { color: var(--soft); }
 .signing { margin-bottom: .8rem; }
-.amount { color: var(--ink); white-space: nowrap; }
+.amount { color: var(--ink); }
 @media (min-width: 48rem) {
   h1 { font-size: 2.2rem; }
   li, .signing { display: grid; grid-template-columns: 5fr 6fr; gap: 0 2rem; }
@@ -68,8 +77,8 @@ def last_full_week(today: date) -> tuple[date, date]:
 
 def is_weekly_page(path: Path) -> bool:
     """Whether this file is a page that this module made."""
-    with path.open("rb") as file:
-        return MARK.encode() in file.read(1000)
+    with path.open(encoding="utf-8", errors="replace") as file:
+        return file.read(len(START)) == START
 
 
 def _day(day: str) -> str:
@@ -120,7 +129,7 @@ def _signing(signing: Signing) -> str:
     return f"""<div class="signing"><div>
 <p>{_with_whom(signing)}</p>
 <p>{_what(signing)}</p>
-{f'<p class="soft">Money amounts in the text about this contract: {amounts}</p>' if amounts else ""}
+{f'<p class="soft">First money amounts in the text about this contract: {amounts}</p>' if amounts else ""}
 </div><blockquote>{_sentence(signing)}</blockquote></div>"""
 
 
@@ -137,8 +146,18 @@ def _card(record: Agreement) -> str:
 
 def _line(record: Agreement) -> str:
     """Any other filing: who, when, and why it stands here."""
+    others = other_names(record) if record.pile == UNSURE else ""  # for noise, the reason says enough
+    also = f'<p class="soft">Also in this filing: {escape(others)}</p>' if others else ""
     return (f'<li><div><a href="{escape(record.url)}" rel="noreferrer">{escape(record.company)}</a> '
-            f'<span class="soft">{_about(record)}</span></div><div>{escape(record.why)}</div></li>')
+            f'<span class="soft">{_about(record)}</span></div><div>{escape(record.why)}{also}</div></li>')
+
+
+def _noise(records: list[Agreement]) -> str:
+    """The folded list. Its first words say if a contract with an unknown name can be in it."""
+    unknown = sum(bool(new_unknown(record.signings)) for record in records)
+    hint = f" In {unknown} of these filings the company also signed a contract whose name the rules do not know." if unknown else ""
+    return (f"<details><summary>Loans, share sales, mergers and the like.{hint}</summary>"
+            f'<ul>{"".join(map(_line, records))}</ul></details>')
 
 
 def page(result: SearchResult, made: date) -> str:
@@ -148,21 +167,17 @@ def page(result: SearchResult, made: date) -> str:
     days = f"{_day(result.start_date)} to {_day(result.end_date)}"
     none = '<p class="soft">None in these days.</p>'
     cards = f"""<ul class="glance">{"".join(map(_glance, worth_reading))}</ul>
+<p class="soft">If a contract has several parties, some names can be missing.</p>
 <h3>What the filings say</h3>
 {"".join(map(_card, worth_reading))}"""
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-{MARK}
-<meta name="viewport" content="width=device-width, initial-scale=1">
+    return (START + f"""<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>New business contracts in SEC filings, {days}</title>
 <style>{STYLE}</style>
 </head>
 <body>
 <h1>New business contracts in SEC filings</h1>
-<p>Filed from {days}.</p>
+<p>Filed from {days}.{f" {NOT_OVER}" if date.fromisoformat(result.end_date) >= made else ""}</p>
 <p class="soft">{counts(result)}</p>
 <h2>Worth reading: {len(worth_reading)}</h2>
 <p class="soft">The company says that it signed a supply, licence, distribution, customer, manufacturing or partnership contract.</p>
@@ -171,8 +186,7 @@ def page(result: SearchResult, made: date) -> str:
 <p class="soft">The rules cannot tell. A business contract can be among them.</p>
 {f'<ul>{"".join(map(_line, unsure))}</ul>' if unsure else none}
 <h2>Noise: {len(noise)}</h2>
-{f'<details><summary>Only loans, share sales, mergers and the like</summary><ul>{"".join(map(_line, noise))}</ul></details>'
- if noise else none}
+{_noise(noise) if noise else none}
 <footer>
 <p>This list covers Item 1.01 only. Contracts that a company announced only in a press release are not here.</p>
 <p>Fixed rules made this list. No person has checked it. Open the filing before you rely on a line.</p>
@@ -180,4 +194,4 @@ def page(result: SearchResult, made: date) -> str:
 </footer>
 </body>
 </html>
-"""
+""").translate(DIRECTION_MARKS)

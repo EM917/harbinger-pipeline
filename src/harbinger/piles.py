@@ -1,7 +1,7 @@
 """
 The three piles, the reason in words, and the order of the list.
 
-    worth_reading   a sentence says that the company signed or changed a business contract, or a letter of intent
+    worth_reading   a sentence says that the company signed or changed a business contract
     unsure          the rules cannot tell, so a person has to open the filing
     noise           only loans, share sales, mergers and the like
 
@@ -59,7 +59,7 @@ def _new_business(signings: Iterable[Signing]) -> list[Signing]:
     return [s for s in signings if s.is_business and s.status != EARLIER]
 
 
-def _new_unknown(signings: Iterable[Signing]) -> list[Signing]:
+def new_unknown(signings: Iterable[Signing]) -> list[Signing]:
     """New contracts whose names the rules do not know."""
     return [s for s in signings if not s.tags and s.status != EARLIER]
 
@@ -73,12 +73,17 @@ def choose_pile(reason: str, tags: Sequence[Tag], signings: Sequence[Signing]) -
 
     if reason == HAS_COMMERCIAL_TAG:
         named = _names(t.phrase for t in tags if t.group == COMMERCIAL)
-        return UNSURE, f"Names a contract, but no sentence says that the company signed it now: {named}"
+        return UNSURE, ("Names a contract, but the rules found no sentence under Item 1.01 that says the company "
+                        f"signed it now: {named}")
 
-    unknown = _names(s.contract for s in _new_unknown(signings))
+    unknown_names = new_unknown(signings)
+    unknown = _names(s.contract for s in unknown_names)
     if reason == NO_TAG:
-        return UNSURE, (f"Signed a contract, but the rules do not know its name: {unknown}" if unknown
-                        else "No contract name that the rules know")
+        if not unknown:
+            return UNSURE, "No contract name that the rules know"
+        if all(s.status == LETTER_OF_INTENT for s in unknown_names):
+            return UNSURE, f"{STATUS_WORDS[LETTER_OF_INTENT]}: {unknown}"
+        return UNSURE, f"Signed a contract, but the rules do not know its name: {unknown}"
 
     # An unknown name does not move the filing to "unsure". This was tried on 169 filings: it moved
     # more than 20, and all but one of them had no business contract, but letters, pledges and changes to loans.
@@ -93,7 +98,7 @@ def main_signings(record: Classification) -> list[Signing]:
         return _new_business(record.signings)
     if record.reason == HAS_COMMERCIAL_TAG:
         return [s for s in record.signings if s.is_business]  # an old story
-    return _new_unknown(record.signings) if record.pile == UNSURE else []
+    return new_unknown(record.signings) if record.pile == UNSURE else []
 
 
 def place(record: Agreement) -> tuple[int, int]:
@@ -116,7 +121,16 @@ def other_names(record: Classification) -> str:
     if record.pile == UNSURE:
         shown.update(COMMERCIAL_TAGS)  # they are in the reason
     names = [(KINDS.get(t.tag), contract_name(t.phrase)) for t in record.tags if t.tag not in shown]
-    return "; ".join(f"{kind} ({name})" if kind else name for kind, name in names)
+    parts = [f"{kind} ({name})" if kind else name for kind, name in names]
+    if record.reason == HAS_COMMERCIAL_TAG and (unknown := new_unknown(record.signings)):  # else the reason has them
+        parts.append("signed, but the rules do not know the name: " + ", ".join(dict.fromkeys(map(_with_names, unknown))))
+    return "; ".join(parts)
+
+
+def _with_names(signing: Signing) -> str:
+    """The contract and the other side: "Settlement Agreement with Sample, Inc."."""
+    names = ", ".join(name.text for name in signing.names)
+    return contract_name(signing.contract) + (f" with {names}" if names else "")
 
 
 def quote(signing: Signing) -> str:
@@ -127,8 +141,8 @@ def quote(signing: Signing) -> str:
 
 
 def counts(result: SearchResult) -> str:
-    """How many filings there are. One without a text is not read, and is in the pile "unsure"."""
+    """How many filings there are. "Read" is filings_read of the JSON output. One without a text is "unsure"."""
     piles = [record.pile for record in result.agreements]
-    unread = f", {result.filings_unread} without a readable text" if result.filings_unread else ""
-    return (f"{result.filings_found} filings found, {result.filings_read - result.filings_unread} read{unread}. "
+    unread = f" ({result.filings_unread} of them without a readable text)" if result.filings_unread else ""
+    return (f"{result.filings_found} filings found, {result.filings_read} read{unread}. "
             f"{piles.count(WORTH_READING)} worth reading, {piles.count(UNSURE)} unsure, {result.noise} noise.")

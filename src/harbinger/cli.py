@@ -44,7 +44,7 @@ def _print_signing(signing: Signing, several: bool) -> None:
     names = ", ".join(n.text for n in signing.names)
     _say(f"  with {names}" if names else "  other side: no name found, open the filing")
     if signing.amounts:
-        _say(f"  Money amounts in the text about this contract: {', '.join(a.text for a in signing.amounts)}")
+        _say(f"  First money amounts in the text about this contract: {', '.join(a.text for a in signing.amounts)}")
     _say(f'  "{quote(signing)}"')
 
 
@@ -93,7 +93,7 @@ def _recent(args: argparse.Namespace) -> None:
 
 
 def _check_page_path(path: Path) -> None:
-    """Refuse a place where the page cannot go. Reading a week takes minutes, so this comes first."""
+    """Refuse a place where the page cannot go."""
     from harbinger.weekly_page import is_weekly_page
 
     if not path.parent.is_dir():
@@ -103,23 +103,28 @@ def _check_page_path(path: Path) -> None:
             raise UsageError(f"{path} was not made by harbinger week, so it stays as it is. Use another name with --out")
     except OSError as e:
         raise UsageError(f"{path} cannot be read: {e.strerror}") from e
+    if not os.access(path if path.exists() else path.parent, os.W_OK):
+        raise UsageError(f"{path} cannot be written: no permission")
 
 
 def _week(args: argparse.Namespace) -> None:
     from harbinger.edgar_search import find_agreements
-    from harbinger.weekly_page import last_full_week, page
+    from harbinger.weekly_page import NOT_OVER, last_full_week, page
 
     if (args.start is None) != (args.end is None):
         raise UsageError("give both --from and --to, or neither of them for the last full week")
     today = datetime.now(NEW_YORK).date()
     start, end = (args.start, args.end) if args.start else last_full_week(today)
     path = args.out or Path(f"new-contracts-{start}.html")
-    _check_page_path(path)
+    _check_page_path(path)  # first, because reading a week takes minutes
     result = find_agreements(start, end, include_noise=True)
+    _check_page_path(path)  # again, because another file can have appeared there in these minutes
     try:
         path.write_text(page(result, today), encoding="utf-8")
     except OSError as e:
         raise UsageError(f"{path} cannot be written: {e.strerror}") from e
+    if end >= today:
+        _note(NOT_OVER)
     _note_counts(result)
     print(path.absolute())
 
