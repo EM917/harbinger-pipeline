@@ -29,6 +29,9 @@ scratch/
 signals/cache/
 signals/edgar_2*.md
 
+# Pages of harbinger week
+/new-contracts-*.html
+
 # Results of your own scans, the market-cap cache and temp DBs.
 # (data/funnel_log.db IS committed: the record of the first twelve scans.)
 data/scans.db

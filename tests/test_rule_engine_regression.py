@@ -1,4 +1,4 @@
-"""The 18 filings that a person labelled in the first week, run through the tagger.
+"""The 18 filings of the first weekly scan, run through the tagger.
 
 The labels and texts are real: the labels come from the committed log
 (data/funnel_log.db, week 2026-W21), the texts from tests/fixtures/week1_bodies/.

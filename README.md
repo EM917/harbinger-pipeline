@@ -19,11 +19,21 @@ Worth reading. Signed: Patent Cross License Agreement
 
 Fixed word patterns do the sorting, no AI model, so the same text always gives the same answer.
 
-AI readers read the {{WEEK_FILINGS}} filings of a week that the rules had not seen. Of the
-{{WEEK_BUSINESS}} in which they found a business contract, Harbinger put
-{{WEEK_BUSINESS_WORTH_READING}} in "worth reading", and {{WEEK_BUSINESS_NAMES_WRONG}} of the names
-that it found in them were wrong. [How it was checked](#how-it-was-checked) has all counts and says
-what has not been tried. [What it does not cover](#what-it-does-not-cover) has the limits.
+This is the top of the page for 14 to 18 December 2026
+([the whole page](examples/new-contracts-2026-12-14.html), to download and open in a browser):
+
+![A list of 13 contracts: the company, the other side if a name was found, and the contract](examples/new-contracts-2026-12-14.png)
+
+The rules had not seen this week before. AI readers read its 209 filings in full, and no person has
+confirmed their notes:
+
+- They found a business contract in 24 filings. Harbinger put 8 of them in "worth reading", 12 in
+  "unsure" and hid 4 as noise.
+- Of the 11 filings in "worth reading", 3 have no new business contract, among them the two by Hyundai.
+- No name that it gave for the other side in those 24 filings was wrong, but it missed two out of three.
+
+[How it was checked](#how-it-was-checked) has all counts, and
+[What it does not cover](#what-it-does-not-cover) has the limits.
 
 ## Start
 
@@ -160,28 +170,44 @@ whom, and which money amounts belong to it. No person has confirmed their notes.
 how far Harbinger agrees with AI readers, and not how often it is right.
 
 - **Development part:** 169 filings from May to August 2026, from the industries of the
-  [weekly scan](#the-weekly-scan). Two AI readers read each one, and differences were settled from the
-  text. The rules were written and changed with these filings, so the counts show how well the rules
-  fit them, and not how well they do on new ones.
-- **Unseen week:** {{WEEK_FILINGS}} filings from 14 to 18 December 2026, from all industries. The
-  rules were frozen as version `{{WEEK_RULES_VERSION}}` before anyone read these filings.
+  [weekly scan](#the-weekly-scan). The rules were written and changed with these filings, so the counts
+  show how well the rules fit them, and not how well they do on new ones.
+- **Second part:** 77 more filings from the same weeks. They were left out while the rules were written,
+  and then helped to choose between two versions.
+- **Unseen week:** 209 filings from 14 to 18 December 2026, from all industries. The rules were frozen
+  as version `agreement_tags_v3+signings_v1`, and their answers stored, before anyone read these
+  filings. Version `signings_v2` corrects two small errors that were found later in the examples of
+  this README. Its counts are the same in all three parts.
 
-| | Development part | Unseen week |
-|---|---|---|
-| Filings read in full | 169 | {{WEEK_FILINGS}} |
-| **With a business contract** | 16 | {{WEEK_BUSINESS}} |
-| in worth reading / unsure / noise | 13 / 2 / 1 | {{WEEK_BUSINESS_WORTH_READING}} / {{WEEK_BUSINESS_UNSURE}} / {{WEEK_BUSINESS_NOISE}} |
-| names: right / wrong / missed | 16 / 0 / 7 | {{WEEK_BUSINESS_NAMES_RIGHT}} / {{WEEK_BUSINESS_NAMES_WRONG}} / {{WEEK_BUSINESS_NAMES_MISSED}} |
-| money amounts: right / wrong / missed | 13 / 3 / 3 | {{WEEK_AMOUNTS_RIGHT}} / {{WEEK_AMOUNTS_WRONG}} / {{WEEK_AMOUNTS_MISSED}} |
-| **Without one** | 153 | {{WEEK_OTHER}} |
-| in worth reading / unsure / noise | 1 / 17 / 135 | {{WEEK_OTHER_WORTH_READING}} / {{WEEK_OTHER_UNSURE}} / {{WEEK_OTHER_NOISE}} |
-| names: right / wrong / missed | 120 / 0 / 130 | {{WEEK_OTHER_NAMES_RIGHT}} / {{WEEK_OTHER_NAMES_WRONG}} / {{WEEK_OTHER_NAMES_MISSED}} |
+Two AI readers read each filing, and a third one settled the differences from the text.
+
+| | Development part | Second part | Unseen week |
+|---|---|---|---|
+| Filings read in full | 169 | 77 | 209 |
+| **With a business contract** | 16 | 4 | 24 |
+| in worth reading / unsure / noise | 13 / 2 / 1 | 3 / 1 / 0 | 8 / 12 / 4 |
+| names: right / wrong / missed | 16 / 0 / 7 | 2 / 0 / 2 | 14 / 0 / 28 |
+| money amounts: right / wrong / missed | 13 / 3 / 3 | 0 / 1 / 2 | 10 / 9 / 23 |
+| **Without one** | 153 | 73 | 185 |
+| in worth reading / unsure / noise | 1 / 17 / 135 | 0 / 6 / 67 | 3 / 33 / 149 |
+| names: right / wrong / missed | 100 / 0 / 150 | 46 / 0 / 77 | 103 / 6 / 237 |
 
 - **Piles:** a filing with a business contract belongs in worth reading, any other one in noise.
 - **Names:** the other side of every contract in the filing, also of a loan. Right is a name that the
   readers noted too, wrong is one that they did not, and missed is one that only they have. A part of
   a name is wrong.
-- **Money amounts:** the same, for the up to three amounts that Harbinger copies for each contract.
+- **Money amounts:** the same, for the up to three amounts that Harbinger copies for each contract. The
+  readers noted at most three for a whole filing, so another amount from the text counts as wrong.
+
+What went wrong in the unseen week:
+
+- **Hidden as noise (4):** contracts in which a fund or a real estate trust hires its manager. They stand
+  next to a loan, a share sale or a lease, and the rules do not know their names.
+- **Wrongly in worth reading (3):** two filings about bonds backed by car loans, because their contract
+  has "Distribution" in its name, and one old licence of a company that the filer was buying.
+- **Wrong names (6), all in filings without a business contract:** three are the filer's own companies,
+  and three are the other side of an older merger agreement.
+- The readers could not decide about one filing. It counts as one without a business contract.
 
 `scripts/measure_signings.py` prints these counts. The full texts and the readers' notes are not in
 the repository.
@@ -375,6 +401,7 @@ config/sic_filters.yaml
 data/funnel_schema.sql the tables, with comments
 data/funnel_log.db     the log of the earlier scans
 data/eval/             label sheet for the tags
+examples/              the page of one week
 tests/
 ```
 
