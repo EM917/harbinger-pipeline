@@ -52,7 +52,8 @@ def _connect() -> None:
 
 
 def _short(text: str) -> str:
-    return " ".join(text.split())[:300]
+    text = " ".join(text.split())
+    return text if len(text) <= 300 else text[:300] + " ..."
 
 
 class _Final(EdgarSearchError):

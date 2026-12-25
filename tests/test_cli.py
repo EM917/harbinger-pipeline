@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -173,6 +174,22 @@ def test_ctrl_c_stops_with_one_line(sec, capsys):
     sec.answer = interrupt
     assert main(WEEK) == 130
     assert capsys.readouterr() == ("", "harbinger: stopped\n")
+
+
+def test_after_ctrl_c_a_loop_in_a_shell_ends_too():
+    """A shell goes on with the next command of a loop, unless this one was ended by the signal."""
+    code = ("import harbinger.cli as cli\n"
+            "cli.main = lambda: 130\n"
+            "cli.command()")
+    assert subprocess.run([sys.executable, "-c", code]).returncode == -signal.SIGINT
+
+
+@pytest.mark.parametrize("day", ["2026-13-07", "7.12.2026", "yesterday"])
+def test_a_wrong_date_says_what_a_date_looks_like(day, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        main(["week", "--from", day, "--to", "2026-12-11"])
+    assert stopped.value.code == 2
+    assert f"'{day}' is not a date like 2026-12-07" in capsys.readouterr().err
 
 
 def test_an_unread_filing_is_announced(filings, capsys):

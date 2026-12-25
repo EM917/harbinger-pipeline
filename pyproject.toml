@@ -20,7 +20,7 @@ scripts = ["beautifulsoup4", "lxml", "pyyaml", "requests", "yfinance"]
 test = ["harbinger-pipeline[scripts]", "pytest"]
 
 [project.scripts]
-harbinger = "harbinger.cli:main"
+harbinger = "harbinger.cli:command"
 
 [project.urls]
 Repository = "https://github.com/EM917/harbinger-pipeline"

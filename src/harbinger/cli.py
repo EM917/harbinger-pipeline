@@ -11,6 +11,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
@@ -139,7 +140,7 @@ def _classify(args: argparse.Namespace) -> None:
             # In a web page, "Supply Agreement" can be "Supply&#160;<b>Agreement</b>".
             record = classify(html_text(text) if HTML_TAG.search(text) else text)
         except UnicodeDecodeError as e:
-            raise UsageError(f"{args.filing} is not a UTF-8 text file") from e
+            raise UsageError(f"{args.filing} is not a UTF-8 text file. Save the filing as plain text or as an HTML page") from e
         except OSError as e:
             raise UsageError(f"{args.filing} cannot be read: {e.strerror}") from e
     elif ACCESSION.fullmatch(args.filing):
@@ -163,7 +164,18 @@ def _export(args: argparse.Namespace) -> None:
 def _mcp(args: argparse.Namespace) -> None:
     from harbinger.mcp_server import server
 
+    if sys.stdin.isatty():
+        _note("This server waits for an AI tool and does nothing else here. README.md says how to add it to one. "
+              "To stop it, press Ctrl-C")
+    signal.signal(signal.SIGINT, signal.SIG_DFL)  # otherwise Ctrl-C waits for the next line on stdin
     server.run("stdio")
+
+
+def _day(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a date like 2026-12-07 (year-month-day)") from None
 
 
 def _at_least(minimum: int):
@@ -182,8 +194,8 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
 
     recent = commands.add_parser("recent", help="list new contracts from a date range (uses the network)")
-    recent.add_argument("--from", dest="start", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD")
-    recent.add_argument("--to", dest="end", type=date.fromisoformat, metavar="YYYY-MM-DD", help="default: today")
+    recent.add_argument("--from", dest="start", type=_day, required=True, metavar="YYYY-MM-DD")
+    recent.add_argument("--to", dest="end", type=_day, metavar="YYYY-MM-DD", help="default: today")
     company = recent.add_mutually_exclusive_group()
     company.add_argument("--ticker", help="only this company")
     company.add_argument("--cik", help="only this company, by SEC number")
@@ -194,9 +206,9 @@ def _parser() -> argparse.ArgumentParser:
     recent.set_defaults(run=_recent)
 
     week = commands.add_parser("week", help="write a page with the new contracts of one week (uses the network)")
-    week.add_argument("--from", dest="start", type=date.fromisoformat, metavar="YYYY-MM-DD",
+    week.add_argument("--from", dest="start", type=_day, metavar="YYYY-MM-DD",
                       help="first day. Default: Monday of the last full week")
-    week.add_argument("--to", dest="end", type=date.fromisoformat, metavar="YYYY-MM-DD", help="last day. Default: its Friday")
+    week.add_argument("--to", dest="end", type=_day, metavar="YYYY-MM-DD", help="last day. Default: its Friday")
     week.add_argument("--out", type=Path, metavar="FILE", help="default: new-contracts-FIRST-DAY.html in this folder")
     week.set_defaults(run=_week)
 
@@ -233,3 +245,12 @@ def main(argv: list[str] | None = None) -> int:
     except BrokenPipeError:  # the reader stopped early, as in "harbinger export ... | head -1"
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0
+
+
+def command() -> None:
+    """What the harbinger command runs. After Ctrl-C it ends by that signal, so that a loop in a shell ends too."""
+    status = main()
+    if status == 130:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        signal.raise_signal(signal.SIGINT)
+    sys.exit(status)
