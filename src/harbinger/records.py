@@ -18,7 +18,7 @@ SCHEMA_VERSION = 2
 
 # The version of the rules in every record. The first part is for the tags. The second part goes up
 # when signings.py or piles.py gives another answer for the same text.
-RULES = f"{TRIAGE_METHOD}+signings_v2"
+RULES = f"{TRIAGE_METHOD}+signings_v3"
 
 # text_scope: how much of the filing the tags were read from.
 FULL_TEXT = "full_text"

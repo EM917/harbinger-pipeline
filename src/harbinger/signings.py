@@ -111,7 +111,8 @@ _NAME = (
 _SHORT = rf"(?:(?:[Tt]he\s)?{_WORD}(?:\s{_WORD}){{0,8}}|[Tt]he\sparties\b|[Ww]e\b|us\b)"
 # A group: "the lenders party thereto", "its wholly owned subsidiary", "through its subsidiary".
 _GROUP = r"(?:(?:through\s)?(?:[Tt]he|[Cc]ertain|[Ii]ts|[Oo]ur|other)\s)"
-_UP_TO_NEXT = rf"(?:[^,;()]|,\s{_LEGAL_FORM})*?(?=[,;()]|\spursuant\b|{_AND}(?:{_WORD}|{_GROUP})|$)"
+# Up to the next party. The comma in "a subsidiary of Sample, Inc." belongs to the name.
+_UP_TO_NEXT = rf"(?:[^,;()]|,\s{_LEGAL_FORM})*?(?!,\s{_LEGAL_FORM})(?=[,;()]|\spursuant\b|{_AND}(?:{_WORD}|{_GROUP})|$)"
 # What the filing says about a party: ', a Delaware corporation and a subsidiary of X ("Sample"), as agent'.
 _ABOUT = (
     rf"(?:\s*{_BRACKET}|,?\s(?:and\s)?(?:an?|the(?!\s(?:Company|Registrant)\b)|each|as|solely|its|our|"
@@ -120,7 +121,7 @@ _ABOUT = (
 # sentence tells something else about the name: "with A, and B agreed to help", "with Sample Inc. shareholders". A dash
 # and a word with a capital letter are not clear either: "Sample Fund, L.P. - Series 5", "Sample Corp Trust".
 _SMALL = r"(?:(?:and|along|dated|effective|for|in|is|on|pursuant|to|under|whereby|which|with|[a-z]+ing)\b)"
-_IT_ENDS = rf"(?!['\u2019\w]|(?<!\))\.\.|\s?[-\u2010-\u2015]|(?<!\.)\s[A-Z0-9]|,?\s(?!{_SMALL}|{_GROUP})[a-z])"
+_IT_ENDS = rf"(?!['\u2019\w]|(?<!\))\.\.|\s?[-\u2010-\u2015]|\s[A-Z0-9]|,?\s(?!{_SMALL}|{_GROUP})[a-z])"
 _PARTY = re.compile(
     rf"\s*(?:(?P<name>{_NAME})|(?P<short>{_SHORT})|(?P<group>{_GROUP}{_UP_TO_NEXT}))(?P<about>{_ABOUT}){_IT_ENDS}")
 _SEPARATOR = re.compile(_AND)
@@ -143,14 +144,18 @@ def _parties(text: str, start: int, end: int) -> tuple[list[re.Match[str]], int]
 _QUOTED = re.compile("[\"\u201c]\\s?([^\"\u201c\u201d]+?),?\\s?[\"\u201d]")  # the short name in (the "Company")
 _SUBSIDIARY = re.compile(  # "our wholly owned subsidiary", "a subsidiary of X", "a company wholly owned by X"
     r"\b(?:[Oo]ur|[Tt]he\s(?:Company|Registrant)['\u2019]s)\s[^,;()]*\bsubsidiar"
-    r"|\b(?:subsidiar(?:y|ies)|affiliate|owned)\s(?:of|by)\s(?:our\b|(?P<parent>[^,;()\n]+?)(?=\.\s|\.?$|[,;()\n]))")
+    r"|\b(?:subsidiar(?:y|ies)|affiliate|owned)\s(?:of|by)\s(?P<parent>[^,;()\n]+?)(?=\.\s|\.?$|[,;()\n])")
 # Names that are often on the company's side. They are left out, but they do not prove that the company signed.
 _MAYBE_OWN = re.compile(
     r"(?i)\bmerger\s?(?:sub|co)\b|\bacquisition\ssub\b|\boperating\spartnership\b|\b(?:borrower|guarantor)s?\b|"
-    r"\bsubsidiary\b(?!\sof\b)")
+    r"\bsubsidiary\b(?!\sof\b)|\b(?:subsidiar(?:y|ies)|affiliate|owned)\s(?:of|by)\sour\b")
 _SEVERAL = re.compile(r"\b(?:each|borrowers|guarantors|subsidiaries)\b")
-# 'Opco LLC ("Opco"), a subsidiary of X' and "Opco LLC is a subsidiary of X", anywhere in the text.
-_DESCRIBED = re.compile(rf"\b(?P<name>{_NAME})(?P<about>(?:\s(?:is|was)\s{_UP_TO_NEXT})?+{_ABOUT})")
+# 'Opco LLC ("Opco"), a subsidiary of X', 'Opco LLC ("Opco") is a subsidiary of X' and "Opco is a subsidiary of X", in any
+# sentence. Not "Sample, Inc. is a customer of our subsidiary".
+_IS_A_SUBSIDIARY = (
+    rf"(?:\s*{_BRACKET})?\s(?:is|was)\s(?:(?!(?:by|for|of|to|with)\s)[\w-]+,?\s){{1,6}}?"
+    rf"(?:subsidiar(?:y|ies)|affiliate|owned(?=\sby))\b(?:\s(?:of|by)\s{_UP_TO_NEXT})?")
+_DESCRIBED = re.compile(rf"\b(?P<name>{_NAME}|{_SHORT}(?=\s(?:is|was)\s))(?P<about>{_IS_A_SUBSIDIARY}|{_ABOUT})")
 _ROLE = re.compile(
     r"(?i)\b(?:(?:(?:administrative|collateral|sales|placement|warrant|transfer|depository)\s)+(?:agent|bank)|agents?|lenders?|"
     r"trustee|underwriters?|investors?|(?:note)?holders?|purchasers?|buyers?|sellers?|landlord|customer|supplier|manufacturer|"
@@ -163,18 +168,24 @@ def _brand(company: str) -> str:
     return " ".join(words[:1] if words and len(words[0]) > 2 else words[:2])
 
 
+def _plain(name: str) -> str:
+    """The name without "the", without the full stop at its end, and on one line."""
+    return re.sub("^[Tt]he ", "", " ".join(name.split()).strip(" ."))
+
+
 class _Filer:
     """The company that filed, with its subsidiaries. If one of them signed, the company did."""
 
     def __init__(self, text: str, company: str) -> None:
         self.brand = _brand(company)
         self.names = {"Company", "Registrant", "parties", "we", "We", "us"}
-        for party in _DESCRIBED.finditer(text):
-            if self.owns(party):
-                self.names.update(name.strip(" .") for name in (party["name"], *_QUOTED.findall(party["about"])))
+        for start, end in _sentences(text, 0, len(text)):
+            for party in _DESCRIBED.finditer(text, start, end):
+                if self.owns(party):
+                    self.names.update(map(_plain, (party["name"], *_QUOTED.findall(party["about"]))))
 
     def _knows(self, name: str) -> bool:
-        return re.sub("^[Tt]he ", "", name.strip(" .")) in self.names or bool(self.brand) and _brand(name) == self.brand
+        return _plain(name) in self.names or bool(self.brand) and _brand(name) == self.brand
 
     def owns(self, party: re.Match[str]) -> bool:
         words, about = party.group(), party["about"]
@@ -201,7 +212,7 @@ def _other_side(text: str, parties: list[re.Match[str]], filer: _Filer) -> tuple
             break
         elif name:
             # Behind words, a name can belong to them: "its lender, A Bank, N.A.", "a joint venture of A LLC and B LLC".
-            if before and _ends_in_words(before) and text[before.end():party.start()].strip() != ", and":
+            if before and _ends_in_words(before) and text[before.end():party.start()].split() != [",", "and"]:
                 break
             role = _ROLE.search(about)
             names.setdefault(name, Name(name, party.start("name"), party.end("name"), role and role.group()))
@@ -254,7 +265,7 @@ def _signers(text: str, start: int, verb: int) -> list[re.Match[str]]:
     start = max([start, *(day.end() for day in _DAY_AHEAD.finditer(text, start, verb))])
     while True:
         parties, stop = _parties(text, start, verb)
-        if parties and not text[stop:verb].strip(" ,"):
+        if parties and not text[stop:verb].strip().strip(","):
             return parties
         if (comma := text.find(", ", stop, verb)) == -1:
             return []
@@ -270,7 +281,7 @@ def _by_verb(text: str, start: int, end: int, filer: _Filer) -> Iterator[_Contra
             continue
         names: tuple[Name, ...] = ()
         if not signed["link"]:  # "the Company and Sample, Inc. entered into a Supply Agreement"
-            if text.endswith(("and ", "& "), start, signers[-1].start()):
+            if text[start:signers[-1].start()].rstrip().endswith(("and", "&")):
                 names = _other_side(text, signers, filer)
         elif _BRACKET_OR_DATE.fullmatch(signed["words"], contract.end()):
             parties, _ = _parties(text, signed.end(), end)

@@ -295,6 +295,88 @@ def test_a_contract_told_by_its_date_needs_the_company_too(parties, found):
     assert [signing.names for signing in signings] == [()] * found
 
 
+def test_a_list_has_to_end_at_the_verb():
+    assert find_signings("The Company, which was in talks, said Sample, Inc. entered into a Supply Agreement with Beta Corp.", FILER) == ()
+
+
+def test_a_line_without_a_full_stop_ends_a_sentence():
+    assert only("Supply of wafers\n" + SUPPLY + "with Sample, Inc.").sentence == SUPPLY + "with Sample, Inc."
+
+
+def test_a_short_first_word_is_not_enough_for_a_brand():
+    assert names(SUPPLY + "with T Sample, Inc. and T Stamp Foundry LLC.", "T Stamp Inc.") == ["T Sample, Inc."]
+
+
+@pytest.mark.parametrize("contract, status", [
+    ("Memorandum of Understanding", "letter_of_intent"), ("Term Sheet", "letter_of_intent"),
+    ("Extension of the Supply Agreement", "changed"), ("Restated Supply Agreement", "changed"),
+    ("Agreement and Plan of Merger", "signed"), ("Purchase Order", "signed"), ("Supply Agreement No. 2", "signed"),
+])
+def test_the_status_and_the_whole_name_of_a_contract(contract, status):
+    signing = only(f"The Company entered into a {contract} with Sample, Inc.")
+    assert (signing.contract, signing.status, [n.text for n in signing.names]) == (contract, status, ["Sample, Inc."])
+
+
+@pytest.mark.parametrize("role", ["administrative agent", "collateral agent", "lender", "Purchaser", "licensee"])
+def test_the_role_is_copied_whole(role):
+    [name] = only(SUPPLY + f"with Sample, Inc., as {role}.").names
+    assert name.role == role
+
+
+@pytest.mark.parametrize("behind", ["pursuant to which it buys wafers", "providing for wafers", "under which it buys wafers"])
+def test_a_small_word_behind_a_name_does_not_hide_it(behind):
+    assert names(SUPPLY + f"with Sample, Inc. {behind}.") == ["Sample, Inc."]
+
+
+@pytest.mark.parametrize("parties, expected", [
+    ("with Morgan Sample & Co. International plc and Beta Corp.", ["Morgan Sample & Co. International plc", "Beta Corp."]),
+    ("with Sample Corp. Holdings LLC.", ["Sample Corp. Holdings LLC"]),
+    ("with Sample Fund, L.P. Series 5.", []),
+])
+def test_a_full_stop_inside_a_name_does_not_end_it(parties, expected):
+    assert names(SUPPLY + parties) == expected
+
+
+@pytest.mark.parametrize("told", [
+    "Sample, Inc. is a chip maker.\nOpco LLC is a subsidiary of the Company.", "Sample, Inc. is a customer of our foundry subsidiary.",
+    "Example Chips, Inc. is a customer of a large foundry (“Sample”).",
+])
+def test_who_only_stands_near_the_company_is_not_its_subsidiary(told):
+    assert names(f"{told}\n{SUPPLY}with Sample, Inc. (“Sample”).") == ["Sample, Inc."]
+    assert find_signings(f"{told}\nSample, Inc. (“Sample”) entered into a Supply Agreement with Third Party, LLC.", FILER) == ()
+
+
+@pytest.mark.parametrize("told", [
+    "Opco LLC (“Opco”) is a subsidiary of the Company.", "Opco LLC is a direct, wholly owned subsidiary of the Company.",
+    "Opco LLC (“Opco”) makes chips. Opco is an indirect subsidiary of the Company.",
+])
+def test_a_subsidiary_described_in_another_sentence_is_left_out(told):
+    assert names(f"{told}\n{SUPPLY}with Opco LLC (“Opco”) and Sample, Inc.") == ["Sample, Inc."]
+
+
+def test_the_word_the_belongs_to_no_name():
+    assert names("The Opco Company is a subsidiary of the Company.\n" + SUPPLY + "with The Opco Company and Sample, Inc.") == ["Sample, Inc."]
+    assert names("Example Chips, Inc. (“The Issuer”) makes chips. The Issuer entered into a Supply Agreement with Sample, Inc.") == ["Sample, Inc."]
+
+
+def test_a_company_of_our_manager_is_not_the_company():
+    assert find_signings("Hawk LLC, a company owned by our chief executive officer, entered into a Supply Agreement with Beta Corp.", FILER) == ()
+
+
+@pytest.mark.parametrize("text", [
+    "The Company\nentered into a Supply Agreement with Sample, Inc.", "Sample, Inc. and\nthe Company entered into a Supply Agreement.",
+    SUPPLY + "by and between\nthe Company and Sample, Inc.", "The\u00a0Company entered into a Supply Agreement with Sample, Inc.",
+])
+def test_a_line_end_is_a_space(text):
+    assert names(text) == ["Sample, Inc."]
+
+
+
+def test_the_legal_form_of_a_parent_belongs_to_its_name():
+    assert names(SUPPLY + "with Sample Foundry LLC, a subsidiary of Sample, Inc., and Beta Corp.") == ["Sample Foundry LLC", "Beta Corp."]
+    assert names("Opco, Inc., a subsidiary of Example Chips, Inc. (the “Company”), and Sample, Inc. entered into a Supply Agreement.", "") == ["Sample, Inc."]
+
+
 # --- Amounts --------------------------------------------------------------------------
 
 def amounts(text: str) -> list[list[str]]:
@@ -341,4 +423,10 @@ def test_long_text_does_not_hang(piece):
     find_signings(SUPPLY + "with " + longest, FILER)
     find_signings(longest + "entered into a Supply Agreement", FILER)
     find_signings(piece * (100_000 // len(piece)), FILER)
+    assert time.process_time() - start < 3
+
+
+def test_a_long_gap_does_not_hang():
+    start = time.process_time()
+    find_signings("Opco LLC is a" + " " * 100_000 + "b", FILER)
     assert time.process_time() - start < 3
