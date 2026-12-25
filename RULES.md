@@ -4,11 +4,15 @@ How Harbinger reads a filing: which types of agreement it names (`src/harbinger/
 who signed which contract (`signings.py`), and the pile that follows from both (`piles.py`).
 All of it is fixed word patterns on the full text of the filing's main document.
 
+A tag is a type of agreement, such as `supply` or `debt`, that the rules found in the text by its name.
+The tags of business contracts are called commercial, and those of loans, share sales, mergers and the
+like are called noise. [The tables](#the-tags) have all of them.
+
 ## The three piles
 
 | The filing has | Pile | `reason` in the JSON output |
 |---|---|---|
-| a sentence under Item 1.01 that says the company signed or changed a contract, and the name of this contract has a commercial tag | worth reading | `commercial_tag` |
+| a sentence under Item 1.01 that says the company entered into, signed or executed a contract or an amendment, and its name has a commercial tag | worth reading | `commercial_tag` |
 | a commercial tag, but no such sentence, or only one that tells an old story | unsure | `commercial_tag` |
 | no tag at all, because the rules cannot say what kind of agreement it is | unsure | `no_tag` |
 | no text that could be read | unsure | `text_unavailable` |
@@ -22,8 +26,9 @@ Understanding". "A letter of intent for a Supply Agreement" is unsure.
 
 If a filing has only noise tags, but a sentence says that the company also signed a contract whose
 name the rules do not know, it stays noise and the reason gives that name. Moving such filings to
-"unsure" was tried on the 169 filings of the [development part](README.md#how-it-was-checked): more
-than 20 moved, and all but one of them had no business contract.
+"unsure" was tried on the 169 filings of the [development part](README.md#how-it-was-checked): about
+30 moved, and all but one of them had no business contract. In the unseen week it would have moved 40.
+Three of these have a business contract, and they are three of the four that noise hides there.
 
 The order inside "worth reading" is signed, changed or renewed, letter of intent. Inside "unsure", a
 commercial name comes first. Of the others, those where SEC's item codes also report the purchase or
@@ -48,18 +53,27 @@ A name is shown only if one sentence gives three proofs:
 3. The name is a complete company name with its legal form, such as Inc. or LLC.
 
 At the first party that cannot be read, the rules stop. Then there is no name, or only the names in
-front of that place, because a wrong name is worse than a missing one. A subsidiary or an affiliate of
-the company is left out if the filing says that it is one, and so is a name that starts like the
-company's. Every name is copied from the filing.
+front of that place, because a wrong name is worse than a missing one. Every name is copied from the
+filing. These are left out, because they are often on the company's side:
+
+- A subsidiary or an affiliate of the company, if the words next to its name say so, as in "Opco LLC, a
+  subsidiary of the Company". If the filing says it only in other words, as in "Opco and other
+  subsidiaries of the Company", it is shown as the other side.
+- A name that starts like the company's. In a file that you give yourself, Harbinger does not know who
+  filed it, so there such a name is shown.
+- A party that the filing calls a borrower, a guarantor, a merger sub or an operating partnership.
 
 Each contract gets a status: `signed`; `changed` for an amendment, a renewal or an extension;
 `letter_of_intent` for that, a memorandum of understanding, a term sheet or a non-binding agreement;
-`earlier` if the sentence tells an old story, such as "as previously disclosed" or a date more than 60
-days before the report.
+`earlier` if the words in front of the contract tell an old story: a date more than 60 days before the
+report, "had entered into", or "as previously disclosed" without a date or with one more than seven
+days before the report. Words behind the contract do not count, and a month without a day, such as "In
+February 2026", counts as the end of that year. So an old contract can look new.
 
 For a contract with a commercial tag, the first money amounts are copied too, at most three. They come
-from the sentence and the text behind it, up to the next signed contract. Prices of a share are left
-out.
+from the text behind the name of the contract, up to the next signed contract. An amount needs
+thousands or a word such as "million". So "$12 per wafer", "$500 per month" and most prices of a share
+are left out.
 
 [README.md](README.md#how-it-was-checked) says how the names and the piles were compared with a
 reading of the filings.
@@ -199,7 +213,7 @@ to acquire 100% of Target GmbH").
 ### Wordings that were not seen in a filing
 
 These do not appear word for word in the log or in the 18 full texts that are stored
-here, so they have only been tried on made-up sentences:
+here, so they were tried on made-up sentences:
 supply contract, capacity reservation agreement, off-take agreement, power purchase
 agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas
 sale and purchase agreement, natural gas purchase and sale agreement, licence agreement,
@@ -219,6 +233,10 @@ rights agreement, shareholder rights agreement, at-the-market equity, at-the-mar
 issuance, at-the-market program, at-the-market facility, at-the-market transaction,
 stock exchange agreement, sponsor support agreement, founder shares, sublease,
 separation agreement, severance agreement, warrant exercise agreement.
+
+Some of them were seen later, in the filings of the
+[example week](examples/new-contracts-2026-12-14.html), such as "Power Purchase Agreement".
+
 KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing agreement.
 
 ### Names that look alike
@@ -324,7 +342,8 @@ text at all. So this shows where the tags differ, and not which ones are right.
 - **A tag is only a mention.** A loan filing that names an old licence agreement gets the tag
   `license`. Without a sentence that says the company signed it, the filing is unsure, not noise.
 - **Not every signature is found.** The rules miss "Sample, Inc. entered into a Supply Agreement with
-  the Company" and "a Supply Agreement was signed". A filing with only such a sentence is unsure.
+  the Company", "a Supply Agreement was signed" and "the Company amended its Supply Agreement with
+  Sample, Inc.", also with renewed, extended or adopted. A filing with only such a sentence is unsure.
 - **Not every name is found.** A person, a short name such as "GLV", a name without a legal form and a
   name in another sentence are left out.
 - **An amount can belong to something else** that stands in the text behind the contract.

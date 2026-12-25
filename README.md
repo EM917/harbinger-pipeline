@@ -24,6 +24,9 @@ This is the top of the page for 14 to 18 December 2026
 
 ![A list of 13 contracts: the company, the other side if a name was found, and the contract](examples/new-contracts-2026-12-14.png)
 
+The page was made from texts that an earlier version downloaded on 24 December 2026, with the code that
+`harbinger week` uses. The command itself has not been run against EDGAR yet.
+
 The rules had not seen this week before. AI readers read its 209 filings in full, and no person has
 confirmed their notes:
 
@@ -41,7 +44,9 @@ If you do not want to install anything, see [Other ways to do this](#other-ways-
 
 You need Python 3.11 or newer. `python3 --version` shows yours. With an older one, such as Apple's
 3.9, `pip install` stops with an error. Get a newer one from
-[python.org](https://www.python.org/downloads/).
+[python.org](https://www.python.org/downloads/) and open a new terminal window. If you already made
+`.venv` with the old one, run `python3 -m venv --clear .venv` in the folder first. Without `--clear`,
+the old Python stays in it.
 
 ```
 git clone https://github.com/EM917/harbinger-pipeline
@@ -124,7 +129,8 @@ This leaves out the noise, and `--all` shows it. `--limit 20` reads only the new
 says how to go on with `--skip`. A filing that arrives in between can be missing from the later parts:
 start again without `--skip` to see it.
 
-One filing, by its accession number, or a file that you saved as text or as a web page:
+One filing, by its accession number, or a file that you saved as text or as a web page. SEC gives every
+filing such a number, and it is in the filing's web address:
 
 ```
 harbinger classify 0001829126-26-005453
@@ -138,7 +144,7 @@ and sorts it into one of three piles:
 
 | Pile | When |
 |---|---|
-| worth reading | a sentence under Item 1.01 says that the company signed or changed a supply, licensing, distribution, customer, manufacturing or partnership contract |
+| worth reading | a sentence under Item 1.01 says that the company entered into, signed or executed a supply, licensing, distribution, customer, manufacturing or partnership contract, or an amendment to one |
 | unsure | the filing names such a contract, but the rules found no sentence that says the company signed it now; or it has no contract name that the rules know; or its text could not be read |
 | noise | the only names that the rules know in it are those of loans, share sales, mergers, leases, employment contracts and similar |
 
@@ -172,12 +178,14 @@ how far Harbinger agrees with AI readers, and not how often it is right.
 - **Development part:** 169 filings from May to August 2026, from the industries of the
   [weekly scan](#the-weekly-scan). The rules were written and changed with these filings, so the counts
   show how well the rules fit them, and not how well they do on new ones.
-- **Second part:** 77 more filings from the same weeks. They were left out while the rules were written,
-  and then helped to choose between two versions.
+- **Second part:** 77 more filings from the same weeks. They were left out while the rules for the
+  names and the piles were written, and then helped to choose between two versions. The rules for the
+  tags are older and were written with these filings too, so only the unseen week is a fair test.
 - **Unseen week:** 209 filings from 14 to 18 December 2026, from all industries. The rules were frozen
   as version `agreement_tags_v3+signings_v1`, and their answers stored, before anyone read these
-  filings. Version `signings_v2` corrects two small errors that were found later in the examples of
-  this README. Its counts are the same in all three parts.
+  filings. The table has the counts of that version. `signings_v3` corrects slips in the code that a
+  review found later, partly in the same filings. In the unseen week it finds one more right name (104,
+  so 236 missed), and the other counts are the same.
 
 Two AI readers read each filing, and a third one settled the differences from the text.
 
@@ -193,18 +201,24 @@ Two AI readers read each filing, and a third one settled the differences from th
 | names: right / wrong / missed | 100 / 0 / 150 | 46 / 0 / 77 | 103 / 6 / 237 |
 
 - **Piles:** a filing with a business contract belongs in worth reading, any other one in noise.
-- **Names:** the other side of every contract in the filing, also of a loan. Right is a name that the
-  readers noted too, wrong is one that they did not, and missed is one that only they have. A part of
-  a name is wrong.
+- **Names:** the other side of every contract that the filing reports as new or changed under Item 1.01,
+  also of a loan. Right is a name that the readers noted too, wrong is one that they did not, and missed
+  is one that only they have. A part of a name is wrong, and so is the right name of an old contract.
 - **Money amounts:** the same, for the up to three amounts that Harbinger copies for each contract. The
-  readers noted at most three for a whole filing, so another amount from the text counts as wrong.
+  words have to be the same: "$10,000" against "$10,000 per month" counts as one wrong and one missed.
+  The readers noted at most three for a whole filing, so another amount from the text counts as wrong.
+- **Hard cases:** the readers called 10 of the 24 filings of the unseen week borderline, for example the
+  renewal of a contract with a fund's own manager. In one of the 24, the business contract is under
+  another item, where Harbinger does not look for signatures.
 
 What went wrong in the unseen week:
 
-- **Hidden as noise (4):** contracts in which a fund or a real estate trust hires its manager. They stand
-  next to a loan, a share sale or a lease, and the rules do not know their names.
+- **Hidden as noise (4):** contracts between a fund or a real estate trust and the company that manages
+  it. One is new, and three change or renew an old one. They stand next to a loan, a share sale or a
+  lease, and the rules do not know their names.
 - **Wrongly in worth reading (3):** two filings about bonds backed by car loans, because their contract
-  has "Distribution" in its name, and one old licence of a company that the filer was buying.
+  has "Distribution" in its name, and one licence from February 2026 that came to the filer with a
+  company it had just merged with. The filing gives no day for it, so the rules took it for new.
 - **Wrong names (6), all in filings without a business contract:** three are the filer's own companies,
   and three are the other side of an older merger agreement.
 - The readers could not decide about one filing. It counts as one without a business contract.
@@ -254,7 +268,8 @@ company or a contract is. Nothing here is investment advice.
 
 ## JSON for programs
 
-`recent --format json` prints one object with the counts and the filings, `--format jsonl` one filing
+`recent --format json` prints one object with the counts (`filings_found`, `filings_read`,
+`filings_unread`, `noise`), `next_skip` and the filings (`agreements`), `--format jsonl` one filing
 per line. For example, several companies in one file:
 
 ```
@@ -272,7 +287,7 @@ Each filing has these fields, also in the tools for AI:
 | `schema_version` | `2`. It goes up if a field is removed, renamed or gets another meaning, and not for a new field |
 | `pile`, `why` | `worth_reading`, `unsure` or `noise`, and the reason in words |
 | `reason` | which names the rules found: `commercial_tag`, `no_tag` (none that they know), `noise_only` or `text_unavailable` |
-| `signings` | the contracts that a sentence says were signed: `contract`, `tags`, `status` (`signed`, `changed`, `letter_of_intent` or `earlier`), `names`, `amounts`, and the `sentence` with its `start` and `end`. Empty `names` mean that no name was found |
+| `signings` | the contracts that a sentence says were signed: `contract`, `tags`, `status` (`signed`, `changed`, `letter_of_intent` or `earlier`), `names`, `amounts`, and the `sentence` with its `start` and `end`. Each name and amount has `text`, `start` and `end`; a name also has `role`, which is what the filing calls that company, such as "administrative agent", or `null`. Empty `names` mean that no name was found |
 | `tags` | every type of agreement that the text names, signed or not: `tag`, `group` (`commercial` or `noise`), `phrase`, `start`, `end` |
 | `rules` | version of the rules |
 | `accession`, `url` | the filing's number and its page on EDGAR |

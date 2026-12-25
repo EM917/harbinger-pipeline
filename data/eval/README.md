@@ -1,6 +1,7 @@
 # Checking the tags by hand
 
-No person has confirmed the tags yet. This folder is how to do it.
+No person has confirmed the tags yet. This folder has a list of filings for doing that, and this page
+says how.
 
 It is about the tags only: which types of agreement a filing names. The piles and the names of the
 other side were compared with the notes of AI readers. The counts are in the
