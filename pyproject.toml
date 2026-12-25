@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "harbinger-pipeline"
 version = "0.1.0"
-description = "See which companies just signed a supply, licensing, customer or partnership contract, from SEC 8-K filings."
+description = "Find new supply, licensing, customer and partnership contracts in SEC 8-K filings, and who signed them."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

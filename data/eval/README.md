@@ -1,6 +1,10 @@
-# Checking how good the tags are
+# Checking the tags by hand
 
-Nobody has measured the accuracy of the tags yet. This folder is how to do it.
+No person has confirmed the tags yet. This folder is how to do it.
+
+It is about the tags only: which types of agreement a filing names. The piles and the names of the
+other side were compared with the notes of AI readers. The counts are in the
+[README](../../README.md#how-it-was-checked), and the notes are not in this repository.
 
 `item_101_labels.csv` lists 258 of the 260 filings in the committed log. The other
 two have no stored text. The `suggested_tags` column was written by the tagger
