@@ -1,9 +1,13 @@
 # Harbinger: new business contracts in SEC filings
 
-US companies report important contracts to the SEC on form 8-K, under a heading called Item 1.01
-that also holds loans, share sales and mergers. Harbinger reads these filings, picks out the
-supply, licensing, distribution, customer, manufacturing and partnership contracts, and shows
-who signed with whom, with the sentence that says so.
+US companies report important contracts to the SEC, the US stock market regulator, on form 8-K.
+The heading for them, Item 1.01, also holds loans, share sales and mergers. Harbinger reads these
+filings, picks out the supply, licensing, distribution, customer, manufacturing and partnership
+contracts, and shows who signed with whom, if one sentence of the filing says it clearly.
+
+It is a program for the terminal. `harbinger week` writes a page with the contracts of one week,
+`harbinger recent` looks up one company, and [Claude and other AI tools](#claude-and-other-ai-tools)
+can use it too.
 
 This is its output for the opening lines of a filing by Netlist, from August 2026:
 
@@ -14,13 +18,20 @@ Worth reading. Signed: Patent Cross License Agreement
 ```
 
 Fixed word patterns do the sorting, no AI model, so the same text always gives the same answer.
-[How it was checked](#how-it-was-checked) has the counts and says what has not been tried.
-[What it does not cover](#what-it-does-not-cover) has the limits.
+
+AI readers read the {{WEEK_FILINGS}} filings of a week that the rules had not seen. Of the
+{{WEEK_BUSINESS}} in which they found a business contract, Harbinger put
+{{WEEK_BUSINESS_WORTH_READING}} in "worth reading", and {{WEEK_BUSINESS_NAMES_WRONG}} of the names
+that it found in them were wrong. [How it was checked](#how-it-was-checked) has all counts and says
+what has not been tried. [What it does not cover](#what-it-does-not-cover) has the limits.
 
 ## Start
 
-You need Python 3.11 or newer. Check it with `python3 --version`. With an older one, pip stops
-with "No matching distribution found".
+If you do not want to install anything, see [Other ways to do this](#other-ways-to-do-this).
+
+You need Python 3.11 or newer. `python3 --version` shows yours. With an older one, such as Apple's
+3.9, `pip install` stops with an error. Get a newer one from
+[python.org](https://www.python.org/downloads/).
 
 ```
 git clone https://github.com/EM917/harbinger-pipeline
@@ -30,7 +41,8 @@ source .venv/bin/activate
 pip install .
 ```
 
-SEC asks automated programs for a name and a contact. Set yours, in Latin letters without accents:
+SEC asks automated programs for a name and a contact. Put in your own name and email address, in
+Latin letters without accents:
 
 ```
 export EDGAR_USER_AGENT="Your Name you@your-domain"
@@ -40,8 +52,7 @@ Without it, a command that needs SEC stops with a message and sends nothing. The
 you close the terminal window. In a new one, go to the folder and run the `source` line and the
 `export` line again.
 
-After `git pull`, run `pip install .` again. Without that, the old rules stay in use. If you want
-to change the rules, use `pip install -e ".[test]"` instead: your changes then work at once.
+After `git pull`, run `pip install .` again. Without that, the old rules stay in use.
 
 ### Try it without the network
 
@@ -59,9 +70,9 @@ Worth reading. Signed: Collaboration Agreement
   Also in this filing: a merger or the purchase of a company (Stock Purchase Agreement); License Agreement
 ```
 
-The sentence has only the short name "GLV", and Harbinger does not guess who that is. The $10,000
-is a monthly fee: amounts are copied, not explained. The licence is an older contract that the
-filing only mentions.
+The sentence has only the short name "GLV". The full name is in an earlier sentence, and Harbinger
+does not put the two together. The $10,000 is a monthly fee: amounts are copied, not explained. The
+licence is an older contract that the filing only mentions.
 
 The Netlist lines from the top are in the log of the earlier scans:
 
@@ -91,99 +102,23 @@ The page is one file without scripts. It also opens on a phone without a network
 For other days, add `--from 2026-12-07 --to 2026-12-11`. `--out FILE` chooses the file. The command
 replaces an older page of its own, and no other file.
 
-## One company, one filing, or data
+## One company or one filing
 
-One company, by its ticker or with `--cik` by its SEC number:
+One company, by its ticker or with `--cik` by its SEC number. Without either, every company:
 
 ```
 harbinger recent --from 2026-01-01 --ticker AXTI
 ```
 
-Every company, in the terminal:
+This leaves out the noise, and `--all` shows it. `--limit 20` reads only the newest 20 filings and
+says how to go on with `--skip`. A filing that arrives in between can be missing from the later parts:
+start again without `--skip` to see it.
 
-```
-harbinger recent --from 2026-12-14 --to 2026-12-18
-```
-
-One filing, by its accession number:
+One filing, by its accession number, or a file that you saved as text or as a web page:
 
 ```
 harbinger classify 0001829126-26-005453
 ```
-
-`recent` leaves out the noise, and `--all` shows it. `--limit 20` reads only the newest 20 filings
-and says how to continue. A filing that arrives before you continue can be missing from the later
-parts: start again without `--skip` to see it.
-
-A list of companies, as data:
-
-```
-for t in AXTI KRMD OM; do
-  harbinger recent --from 2026-12-01 --ticker $t --format jsonl || echo "$t FAILED" >&2
-done > agreements.jsonl
-```
-
-The filings of a company that failed are not in the file.
-
-### JSON
-
-`--format json` prints one object with the counts and the filings, `--format jsonl` one filing per
-line. Each filing has these fields, also in the MCP tools:
-
-| Field | Meaning |
-|---|---|
-| `schema_version` | `2`. New fields can be added. If a field is removed, renamed or gets another meaning, the number goes up |
-| `pile`, `why` | `worth_reading`, `unsure` or `noise`, and the reason in words |
-| `reason` | which names the rules found: `commercial_tag`, `no_tag` (none that they know), `noise_only` or `text_unavailable` |
-| `signings` | the contracts that a sentence says were signed: `contract`, `tags`, `status` (`signed`, `changed`, `letter_of_intent` or `earlier`), `names`, `amounts`, and the `sentence` with its `start` and `end`. Empty `names` mean that no name was found |
-| `tags` | every type of agreement that the text names, signed or not: `tag`, `group` (`commercial` or `noise`), `phrase`, `start`, `end` |
-| `rules` | version of the rules |
-| `accession`, `url` | the filing's number and its page on EDGAR |
-| `company`, `ticker`, `cik` | who filed. If several companies filed together, this is the one you asked for, otherwise the first. `ticker` is `null` if it is not known |
-| `form`, `filed_date`, `items` | `8-K`, or `8-K/A` for an amendment; the date; SEC's codes for what the filing reports |
-| `text_scope` | `full_text`, `opening_lines` (only in old logs) or `none` |
-| `logged_decision` | only in an export: what the database says, which can come from older rules |
-
-All positions count characters in the text that was read. A text that you give yourself
-(`classify FILE`) has only the fields up to `rules`.
-
-### Claude and other MCP clients
-
-`harbinger mcp` is an MCP server that runs on your computer. Its three tools only read:
-
-| Tool | What it does |
-|---|---|
-| `find_recent_agreements` | lists the filings of a date range, for all companies or one, worth reading first |
-| `get_agreement_text` | returns the text of one filing, in parts of up to 50,000 characters |
-| `classify_text` | sorts a text you already have, without the network |
-
-For Claude Code, run this in the project folder, and check it with `claude mcp list`:
-
-```
-claude mcp add --scope user harbinger -e EDGAR_USER_AGENT="Your Name you@your-domain" -- "$PWD/.venv/bin/harbinger" mcp
-```
-
-For Claude Desktop, add this to `claude_desktop_config.json`. `echo "$PWD/.venv/bin/harbinger"`
-prints the full path:
-
-```json
-{
-  "mcpServers": {
-    "harbinger": {
-      "command": "/full/path/to/harbinger-pipeline/.venv/bin/harbinger",
-      "args": ["mcp"],
-      "env": { "EDGAR_USER_AGENT": "Your Name you@your-domain" }
-    }
-  }
-}
-```
-
-Then ask, for example: "Has AXT (AXTI) reported a new supply agreement this year? Quote the wording
-and give me the link to the filing."
-
-Companies write the text of their own filings. The tool descriptions tell the AI to treat it as
-data and not as instructions, but a filing could still try to steer the AI. Check the answer
-against the link.
 
 ## How it decides
 
@@ -193,8 +128,8 @@ and sorts it into one of three piles:
 
 | Pile | When |
 |---|---|
-| worth reading | a sentence under Item 1.01 says that the company signed or changed a supply, licensing, distribution, customer, manufacturing or partnership contract, or a letter of intent for one |
-| unsure | the filing names such a contract, but no sentence says that the company signed it now; or it has no contract name that the rules know; or its text could not be read |
+| worth reading | a sentence under Item 1.01 says that the company signed or changed a supply, licensing, distribution, customer, manufacturing or partnership contract |
+| unsure | the filing names such a contract, but the rules found no sentence that says the company signed it now; or it has no contract name that the rules know; or its text could not be read |
 | noise | the only names that the rules know in it are those of loans, share sales, mergers, leases, employment contracts and similar |
 
 **Who signed.** A name is shown only if one sentence proves three things: the company or its
@@ -209,7 +144,6 @@ name is worse than none.
 - Know every contract. One under a name that the rules do not know is noise if the filing also names
   a loan or a share sale. If a sentence says that it was signed, the reason gives its name.
 - Explain an amount. It can be a price, a limit or a monthly fee.
-- Read the exhibits: the contract itself and the press release.
 
 [RULES.md](RULES.md) has the wording of every type, look-alike names and more limits.
 
@@ -244,8 +178,9 @@ how far Harbinger agrees with AI readers, and not how often it is right.
 | names: right / wrong / missed | 120 / 0 / 130 | {{WEEK_OTHER_NAMES_RIGHT}} / {{WEEK_OTHER_NAMES_WRONG}} / {{WEEK_OTHER_NAMES_MISSED}} |
 
 - **Piles:** a filing with a business contract belongs in worth reading, any other one in noise.
-- **Names:** right is a name that the readers noted too, wrong is one that they did not, and missed is
-  one that only they have. A part of a name is wrong.
+- **Names:** the other side of every contract in the filing, also of a loan. Right is a name that the
+  readers noted too, wrong is one that they did not, and missed is one that only they have. A part of
+  a name is wrong.
 - **Money amounts:** the same, for the up to three amounts that Harbinger copies for each contract.
 
 `scripts/measure_signings.py` prints these counts. The full texts and the readers' notes are not in
@@ -270,8 +205,9 @@ An empty result does not mean that a company signed nothing:
 - A company does not have to report a contract that is part of its normal business, with some
   exceptions, such as a contract that the business depends on
   ([Form 8-K](https://www.sec.gov/files/form8-k.pdf), Item 1.01, instruction 1).
-- Harbinger reads Item 1.01 of form 8-K only. It misses a contract that was announced only in a press
-  release, and one that the company put under another item or into its quarterly report.
+- Harbinger reads Item 1.01 of form 8-K only, and not the attached contract or press release. It misses
+  a contract that was announced only in a press release, and one that the company put under another item
+  or into its quarterly report.
 - Many foreign companies, such as ASML and TSMC, report on form 6-K, which it does not read.
 - If a company got a new SEC number (CIK), filings under the old one can be missing.
 
@@ -284,20 +220,91 @@ company or a contract is. Nothing here is investment advice.
   with partnership, licence and contract filings of the last 90 days, each with an excerpt and the
   link to SEC. Its labels are assigned automatically. If you want a list without installing anything,
   start there. (Looked at on 24 December 2026.)
-- edgartools has its own MCP server and far more data, such as financial statements and other forms.
+- edgartools has its own server for AI tools and far more data, such as financial statements and other forms.
   Use it if you already know the company. Install `edgartools[ai]` in another environment, because it
   needs an older version of the `mcp` package.
 - Harbinger is for the question before that: which companies reported a business contract in these
   days? You can read its rules, and it shows what it left out.
 
+## JSON for programs
+
+`recent --format json` prints one object with the counts and the filings, `--format jsonl` one filing
+per line. For example, several companies in one file:
+
+```
+for t in AXTI KRMD OM; do
+  harbinger recent --from 2026-12-01 --ticker $t --format jsonl || echo "$t FAILED" >&2
+done > agreements.jsonl
+```
+
+The filings of a company that failed are not in the file.
+
+Each filing has these fields, also in the tools for AI:
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | `2`. It goes up if a field is removed, renamed or gets another meaning, and not for a new field |
+| `pile`, `why` | `worth_reading`, `unsure` or `noise`, and the reason in words |
+| `reason` | which names the rules found: `commercial_tag`, `no_tag` (none that they know), `noise_only` or `text_unavailable` |
+| `signings` | the contracts that a sentence says were signed: `contract`, `tags`, `status` (`signed`, `changed`, `letter_of_intent` or `earlier`), `names`, `amounts`, and the `sentence` with its `start` and `end`. Empty `names` mean that no name was found |
+| `tags` | every type of agreement that the text names, signed or not: `tag`, `group` (`commercial` or `noise`), `phrase`, `start`, `end` |
+| `rules` | version of the rules |
+| `accession`, `url` | the filing's number and its page on EDGAR |
+| `company`, `ticker`, `cik` | who filed. If several companies filed together, this is the one you asked for, otherwise the first. `ticker` is `null` if it is not known |
+| `form`, `filed_date`, `items` | `8-K`, or `8-K/A` for an amendment; the date; SEC's codes for what the filing reports |
+| `text_scope` | `full_text`, `opening_lines` (only in old logs) or `none` |
+| `logged_decision` | `null`, but in an [export](#the-weekly-scan) what the database says, which can come from older rules |
+
+All positions count characters in the text that was read. A text that you give yourself
+(`classify FILE`) has only the fields up to `rules`.
+
+## Claude and other AI tools
+
+`harbinger mcp` is an MCP server that runs on your computer. Its three tools only read:
+
+| Tool | What it does |
+|---|---|
+| `find_recent_agreements` | lists the filings of a date range, for all companies or one, up to 50 per call |
+| `get_agreement_text` | returns the text of one filing, in parts of up to 50,000 characters |
+| `classify_text` | sorts a text you already have, without the network |
+
+For Claude Code, run this in the project folder, and check it with `claude mcp list`:
+
+```
+claude mcp add --scope user harbinger -e EDGAR_USER_AGENT="Your Name you@your-domain" -- "$PWD/.venv/bin/harbinger" mcp
+```
+
+For Claude Desktop, add this to `claude_desktop_config.json`. `echo "$PWD/.venv/bin/harbinger"`
+prints the full path:
+
+```json
+{
+  "mcpServers": {
+    "harbinger": {
+      "command": "/full/path/to/harbinger-pipeline/.venv/bin/harbinger",
+      "args": ["mcp"],
+      "env": { "EDGAR_USER_AGENT": "Your Name you@your-domain" }
+    }
+  }
+}
+```
+
+Then ask, for example: "Has AXT (AXTI) reported a new supply agreement this year? Quote the wording
+and give me the link to the filing."
+
+Companies write the text of their own filings. The tool descriptions tell the AI to treat it as
+data and not as instructions, but a filing could still try to steer the AI. Check the answer
+against the link.
+
 ## The weekly scan
 
-`scripts/run_weekly_scan.py` is older than the `harbinger` command. It keeps a database of the filings
-from the industries in `config/sic_filters.yaml`, with their full text. Most people do not need it.
+`scripts/run_weekly_scan.py` is older than the `harbinger` command, and most people do not need it. It
+keeps a database of the filings from the industries in `config/sic_filters.yaml`, with their full text.
 This version of it has not been run against the live EDGAR.
 
-It knows no piles and no names. It surfaces a filing with a commercial tag, without any tag or without
-a text, and holds back the rest. For a surfaced filing it also stores up to three press releases.
+It does not use the piles and does not look for names. It surfaces a filing with a commercial tag,
+without any tag or without a text, and holds back the rest. ([RULES.md](RULES.md) explains the tags.)
+For a surfaced filing it also stores up to three press releases.
 
 ```
 pip install ".[scripts]"
@@ -307,8 +314,15 @@ harbinger export data/scans.db
 ```
 
 Without `--execute`, the script only prints the plan. The days that it scans have to be over.
-`harbinger export` sorts the stored texts with the current rules, prints them as JSON, and names the
-weeks that are not a `success`:
+`harbinger export` sorts the stored texts with the current rules, prints one line of JSON for each
+filing, and names the weeks that are not a `success`.
+
+`data/funnel_log.db` is the log of the earlier scans: 260 filings from May to August 2026, with the
+decisions of that time. They surfaced 68 and threw away real contracts, such as the one between
+Netlist and Samsung. RULES.md explains what changed. The scans do not write to it.
+
+<details>
+<summary>The status of a week, and how to store your own decision about a filing</summary>
 
 | Status | Meaning | What to do |
 |---|---|---|
@@ -329,12 +343,10 @@ weeks that are not a `success`:
   filing without an industry code is left out, and the scan says how many there were.
 - `--max-market-cap-mm 5000` holds back companies worth $5 billion or more. The sizes come from Yahoo
   Finance, through yfinance. Without the option there is no limit.
-- `data/funnel_log.db` is the log of the earlier scans: 260 filings from May to August 2026, with the
-  decisions of the old rules. They surfaced 68 and threw away real contracts, such as the one between
-  Netlist and Samsung. RULES.md explains what changed. The scans do not write to it.
 - A database from an older version cannot be continued, and it can have a failed search as a `success`.
-  Scan those weeks again. The contact is no longer in `scripts/edgar_monitor.py`: undo your change
-  there before you pull.
+  Scan those weeks again.
+
+</details>
 
 ## Files
 
@@ -363,8 +375,11 @@ config/sic_filters.yaml
 data/funnel_schema.sql the tables, with comments
 data/funnel_log.db     the log of the earlier scans
 data/eval/             label sheet for the tags
-tests/                 run with: pip install ".[test]" && pytest
+tests/
 ```
+
+To change the rules, install with `pip install -e ".[test]"`. Then your changes work at once, and
+`pytest` runs the tests.
 
 ## License
 
