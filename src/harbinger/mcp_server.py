@@ -128,7 +128,8 @@ def get_agreement_text(
     f"{UNTRUSTED} {ABOUT_PILES}"
 ))
 def classify_text(
-    text: Annotated[str, Field(description="Plain text. The cover page helps: it says which company filed.")],
+    text: Annotated[str, Field(description=(
+        "Plain text, with the cover page if you have it: the date of the report tells a new contract from an old one."))],
 ) -> Classification:
     with _explained():
         return classify(text)

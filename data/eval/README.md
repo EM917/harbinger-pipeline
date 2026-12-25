@@ -56,8 +56,9 @@ such rows, it prints no score.
 
 - The person sees the machine's suggestion while labelling. That can pull labels
   towards the suggestion. Say so if you publish a score.
-- The rules were written while looking at these same filings. A fair test needs
-  filings from other weeks. Scan those weeks, then make a second sheet:
+- The rules were written while looking at these same filings, and at those of 14 to
+  18 December 2026. A fair test needs filings from other weeks. Scan those weeks, then
+  make a second sheet:
 
   ```
   python scripts/eval_tags.py build --db data/scans.db --labels data/eval/new_weeks.csv

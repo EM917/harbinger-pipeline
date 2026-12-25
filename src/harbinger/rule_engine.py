@@ -90,6 +90,7 @@ _COMPANY_SUFFIX = (
     rf"(?!{_WORD_GOES_ON})"
 )
 _QUOTE = "[\"\u201c\u201d]"
+_NEAR = ".{0,400}?"
 
 
 def _compile(patterns: list[str], end: str = "") -> re.Pattern[str]:
@@ -102,20 +103,29 @@ def _phrases(*phrases: str) -> list[str]:
     return [f"(?i:{p.replace(' ', _GAP)}s?)" for p in phrases]
 
 
-def _agreements(*kinds: str) -> list[str]:
+# In front of the last word of a joined name: "Construction and Term Loan Agreement" is a loan.
+_NO_LOAN = "(?i:" + "".join(rf"(?<!{word}\s)" for word in (
+    "loan", "credit", r"loan\sfacility", r"credit\sfacility", "financing", "security", "merger", "trust")) + ")"
+
+
+def _agreements(*kinds: str, end: str = "") -> list[str]:
     """Agreement names: "Supply Agreement", and joined names with up to seven more words, such
     as "Supply, License and Release Agreement" or "supply and quality agreement"."""
     joined = rf"(?:\s*[,/]\s*(?:{_AND}\s+)?|\s+{_AND}\s+)"
     # A full stop only in "U.S.", "U.K." and "E.U.": "L.P." and "S.p.A." end a company name.
-    word = rf"(?!{_COMPANY_SUFFIX}|{_NOT_IN_NAME})[^\W_](?:{_WORD_GOES_ON}|['\u2019]|(?<=[UE])\.[SKU]\.)*+"
+    word = rf"(?!{_COMPANY_SUFFIX}|{_NOT_IN_NAME}|(?i:agreement))[^\W_](?:{_WORD_GOES_ON}|['\u2019]|(?<=[UE])\.[SKU]\.)*+"
     more = rf"{joined}(?:{word}(?:{joined}|\s+)){{1,7}}?"
-    return [f"(?i:{kind.replace(' ', _GAP)})(?:{_GAP}|{more})(?i:agreement)s?" for kind in kinds]
+    return [f"(?i:{kind.replace(' ', _GAP)})(?:{_GAP}|{more}{end})(?i:agreement)s?" for kind in kinds]
+
+
+def _unless(kind: str, *near: str) -> str:
+    """The agreement name, but not with one of these words close behind it."""
+    return rf"{kind}(?!{_GAP}agreements?{_NEAR}\b(?:{'|'.join(near)})\b)"
 
 
 # Some names are used for share sales and company purchases, and for commercial
 # contracts too: a "Subscription Agreement" sells shares or software. Such a name is
 # noise only with one of these words close behind it, or a word like "Stock" in front.
-_NEAR = ".{0,400}?"
 _IN_NAME = "(?:shares?|stock|equity|securities|assets?|notes?|debt|warrants?)"
 _SHARES_OR_COMPANY = "|".join((
     # "Shares" as a noun. In "each party shares its data" it is a verb.
@@ -156,23 +166,32 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
         *_phrases("cross licen[cs]e"),
     ]),
     "distribution": (COMMERCIAL, [
-        *_agreements("distribution", "distributor(?:ship)?", "reseller"),
+        # With a bank it is a sale of shares or notes over time.
+        *_agreements(_unless("distribution", "sales agents?", "aggregate (?:offering|gross sales) price", "medium term notes"),
+                     "distributor(?:ship)?", "reseller"),
     ]),
     "collaboration": (COMMERCIAL, [
-        *_agreements("collaboration", "partnership", "strategic", "joint venture",
-                     "(?:(?:joint|master|co) )?development",
-                     f"development {_AND} commerciali[sz]ation"),
+        *_agreements("collaboration", "strategic", "joint venture", f"development {_AND} commerciali[sz]ation",
+                     "(?:co )?commerciali[sz]ation", "co promotion", "sponsored research", "clinical trial",
+                     # The rules of a partnership with its own investors are no deal with a partner.
+                     _unless("partnership", "(?:general|limited) partners?", "operating partnership",
+                             "(?:preferred|common|partnership|OP|LTIP|series [a-z]) units")),
+        # Not the support of a city or a state, and not a consultant.
+        *_agreements(r"(?<!(?:economic|business)\s)(?<!(?:community|increment)\s)(?:(?:joint|master|co) )?development",
+                     end=_NO_LOAN),
         *_phrases("strategic (?:collaboration|cooperation|partnership|alliance|commercial relationship)"),
     ]),
     "customer_services": (COMMERCIAL, [
         *_agreements("master services?", "services?", "customer", "commercial", "purchasing",
                      "(?:product|equipment) sales", "(?:master|software|SaaS) subscription", "hosting", "co location",
-                     "infrastructure", "staking", "operations? (?:and|&) maintenance",
-                     "construction", "EPC",
-                     "property management", "investment management", "(?:investment|sub|investment sub) advisory"),
+                     "staking", "EPC", "O&M", "energy storage", "procurement",
+                     "(?:gathering|processing|transportation|terminall?ing|throughput)",
+                     "operat(?:ions?|ing) (?:and|&) maintenance", "property management", "(?:investment|sub|investment sub) advisory"),
+        *_agreements("construction", "infrastructure", "investment management", end=_NO_LOAN),
         *_phrases("statements? of work", "data cent(?:er|re) lease",
                   # A fund or a real estate trust hires its manager. With a bank it is advice on a share sale.
-                  rf"(?<!financial\s)advisory agreement(?={_NEAR}\b(?:operating partnership|investment advis[eo]r|net asset value))"),
+                  r"(?<!financial\s)(?<!strategic\s)(?<!markets\s)(?<!\sand\s)advisory agreement"
+                  rf"(?={_NEAR}\b(?:(?<!units\s(?:of|in)\s(?:the|its)\s)operating partnership|investment advis[eo]r|net asset value))"),
     ]),
     "manufacturing": (COMMERCIAL, [
         *_agreements("manufacturing(?: services)?"),
@@ -260,10 +279,12 @@ def _lookalike(full_name: str, short_name: str) -> re.Pattern[str]:
 # name that filings often define for them: 'Equity Distribution Agreement (the
 # "Distribution Agreement")' is a share sale, not a distribution deal.
 _LOOKALIKES = {
-    "distribution": _lookalike("(?:(?:equity|separation and) distribution|distribution and termination) agreement",
+    "distribution": _lookalike("(?:(?:equity|separation and) distribution|distribution and termination|termination and distribution) agreement",
                                "distribution agreement"),
     "customer_services": _lookalike(
-        "(?:transition(?:al)? services?|(?:employment|executive|director['\u2019s]*) service) agreement",
+        # The lender gets the rights from the last ones if the loan is not paid back.
+        "(?:transition(?:al)? services?|(?:employment|executive|director['\u2019s]*) service|"
+        "(?:assignment|subordination) of (?:the )?(?:property management|construction|EPC|investment advisory)) agreement",
         "services? agreement"),
     "collaboration": _lookalike("limited partnership agreement", "partnership agreement"),
     "warrant_exchange": _lookalike("(?:share|stock) exchange agreement", "exchange agreement"),

@@ -144,7 +144,7 @@ and sorts it into one of three piles:
 
 | Pile | When |
 |---|---|
-| worth reading | a sentence under Item 1.01 says that the company entered into, signed or executed a supply, licensing, distribution, customer, manufacturing or partnership contract, or an amendment to one |
+| worth reading | a sentence under Item 1.01 says that the company signed or changed a supply, licensing, distribution, customer, service, manufacturing or partnership contract. The contract of a fund with its own manager counts too |
 | unsure | the filing names such a contract, but the rules found no sentence that says the company signed it now; or it has no contract name that the rules know; or its text could not be read |
 | noise | the only names that the rules know in it are those of loans, share sales, mergers, leases, employment contracts and similar |
 

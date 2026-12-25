@@ -86,7 +86,7 @@ def choose_pile(reason: str, tags: Sequence[Tag], signings: Sequence[Signing]) -
         return UNSURE, f"Signed a contract, but the rules do not know its name: {unknown}"
 
     # An unknown name does not move the filing to "unsure". This was tried on 169 filings: it moved
-    # more than 20, and all but one of them had no business contract, but letters, pledges and changes to loans.
+    # about 30, and all but one of them had no business contract, but letters, pledges and changes to loans.
     *first, last = [KINDS[t.tag] for t in tags]
     why = f"Only {', '.join(first)} and {last}" if first else f"Only {last}"
     return NOISE, f"{why}. Also signed, but the rules do not know the name: {unknown}" if unknown else why

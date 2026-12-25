@@ -52,9 +52,9 @@ def test_a_business_contract_that_nobody_signs_now_is_unsure(signings):
 
 
 @pytest.mark.parametrize("signings, why", [
-    ([signed("Co-Promotion Agreement")], "Signed a contract, but the rules do not know its name: Co-Promotion Agreement"),
+    ([signed("Tolling Agreement")], "Signed a contract, but the rules do not know its name: Tolling Agreement"),
     ([signed("letter of intent", status="letter_of_intent")], "Letter of intent or similar: letter of intent"),
-    ([signed("Co-Promotion Agreement", status="earlier")], "No contract name that the rules know"),
+    ([signed("Tolling Agreement", status="earlier")], "No contract name that the rules know"),
     ([], "No contract name that the rules know"),
 ])
 def test_a_filing_without_a_known_name_is_unsure(signings, why):
@@ -123,7 +123,7 @@ def test_a_filing_without_a_text_is_unsure():
 
 @pytest.mark.parametrize("text, contracts", [
     (f"{SIGNED} The Company entered into a Credit Agreement.", ["Supply Agreement"]),
-    ("Item 1.01 The Company entered into a Co-Promotion Agreement.", ["Co-Promotion Agreement"]),
+    ("Item 1.01 The Company entered into a Tolling Agreement.", ["Tolling Agreement"]),
     (f"{MENTIONED} The Company entered into a Pledge Agreement.", []),
     (f"{BORROWED} The Company entered into a Pledge Agreement.", []),
 ])

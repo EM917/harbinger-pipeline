@@ -93,6 +93,9 @@ def _sentences(text: str, start: int, end: int) -> Iterator[tuple[int, int]]:
 
 
 # --- 2. A list of parties: "the Company, A, a Delaware corporation, and B" -----------
+#
+# *+, ++ and ?+ match like *, + and ?, but never give anything back to make the rest fit. Without them, "with Sample, Inc.
+# shareholders" would give the name "Sample, Inc": the pattern would drop the full stop until the words behind it fit.
 
 _LEGAL_FORM = (
     r"(?:(?:Inc|INC|Corp|CORP|Co|CO|Ltd|LTD|L\.L\.C|L\.P|N\.A|S\.A|N\.V|B\.V|S\.p\.A|S\.r\.l|S\.R\.O|K\.K|Pte|Pty|Sdn|Bhd)"
@@ -114,9 +117,11 @@ _SHORT = rf"(?:(?:[Tt]he\s)?{_WORD}(?:\s{_WORD}){{0,8}}|[Tt]he\sparties\b|[Ww]e\
 _GROUP = r"(?:(?:through\s)?(?:[Tt]he|[Cc]ertain|[Ii]ts|[Oo]ur|other)\s)"
 # Up to the next party. The comma in "a subsidiary of Sample, Inc." belongs to the name.
 _UP_TO_NEXT = rf"(?:[^,;()]|,\s{_LEGAL_FORM})*?(?!,\s{_LEGAL_FORM})(?=[,;()]|\spursuant\b|{_AND}(?:{_WORD}|{_GROUP})|$)"
+_LIST_NUMBER = r"\((?:[ivx]+|[a-z]|\d)\)"
 # What the filing says about a party: ', a Delaware corporation and a subsidiary of X ("Sample"), as agent'.
 _ABOUT = (
-    rf"(?:,?\s*{_BRACKET}|,?\s(?:and\s)?(?:an?|the(?!\s(?:Company|Registrant)\b)|each|as|solely|its|our|"
+    rf"(?:(?:,(?!\s*{_LIST_NUMBER}))?\s*{_BRACKET}|"  # not ", (ii) a License Agreement"
+    r",?\s(?:and\s)?(?:an?|the(?!\s(?:Company|Registrant)\b)|each|as|solely|its|our|"
     rf"wholly[\s-]owned|direct|indirect|organized|incorporated)\s{_UP_TO_NEXT})*+")
 # Behind it only these small words can follow. Any other word, such as "agreed", "shareholders" or "'s", says that the
 # sentence tells something else about the name: "with A, and B agreed to help", "with Sample Inc. shareholders". A dash
@@ -126,6 +131,7 @@ _IT_ENDS = rf"(?!['\u2019\w]|(?<!\))\.\.|\s?[-\u2010-\u2015]|\s[A-Z0-9]|,?\s(?!{
 _PARTY = re.compile(
     rf"\s*(?:(?P<name>{_NAME})|(?P<short>{_SHORT})|(?P<group>{_GROUP}{_UP_TO_NEXT}))(?P<about>{_ABOUT}){_IT_ENDS}")
 _SEPARATOR = re.compile(_AND)
+_DOES_SOMETHING = re.compile(rf"(?:{_NAME}|{_SHORT})\s(?:(?:also|each|\w+ly)\s)?(?:[a-z]+ed|sent|are|have|will)\b")
 
 
 def _parties(text: str, start: int, end: int) -> tuple[list[re.Match[str]], int]:
@@ -137,6 +143,10 @@ def _parties(text: str, start: int, end: int) -> tuple[list[re.Match[str]], int]
         if not (separator := _SEPARATOR.match(text, start, end)):
             break
         start = separator.end()
+    # "With A, and B and C agreed": B belongs to the next sentence too.
+    if len(parties) > 1 and _DOES_SOMETHING.match(text, start, end):
+        while len(parties) > 1 and "," not in text[parties[-1].end():start]:
+            start = parties.pop().start()
     return parties, start
 
 
@@ -158,9 +168,9 @@ _IS_A_SUBSIDIARY = (
     rf"(?:subsidiar(?:y|ies)|affiliate|owned(?=\sby))\b(?:\s(?:of|by)\s{_UP_TO_NEXT})?")
 _DESCRIBED = re.compile(rf"\b(?P<name>{_NAME}|{_SHORT}(?=\s(?:is|was)\s))(?P<about>{_IS_A_SUBSIDIARY}|{_ABOUT})")
 # "Opco and certain other subsidiaries of the Company"
+_OTHER_SUBSIDIARIES = r"\bother\s(?:[\w-]+\s){0,3}subsidiaries\sof\sthe\s(?:Company|Registrant)\b(?!['\u2019]s)"
 _AMONG_SUBSIDIARIES = re.compile(
-    rf"\b(?P<name>{_NAME}|{_SHORT})(?:\s*{_BRACKET})?\sand\s(?:(?:certain|some|all)\s(?:of\s)?)?(?:the\s)?other\s"
-    r"(?:[\w-]+\s){0,3}subsidiaries\sof\sthe\s(?:Company|Registrant)\b")
+    rf"\b(?P<name>{_NAME}|{_SHORT})(?:\s*{_BRACKET})?\sand\s(?:(?:certain|some|all)\s(?:of\s)?)?(?:the\s)?{_OTHER_SUBSIDIARIES}")
 _ROLE = re.compile(
     r"(?i)\b(?:(?:(?:administrative|collateral|sales|placement|warrant|transfer|depository)\s)+(?:agent|bank)|agents?|lenders?|"
     r"trustee|underwriters?|investors?|(?:note)?holders?|purchasers?|buyers?|sellers?|landlord|customer|supplier|manufacturer|"
@@ -184,14 +194,20 @@ class _Filer:
     def __init__(self, text: str, company: str) -> None:
         self.brand = _brand(company)
         self.names = {"Company", "Registrant", "parties", "we", "We", "us"}
+        self.maybe: set[str] = set()  # left out, but no proof that the company signed
         for start, end in _sentences(text, 0, len(text)):
             for party in _DESCRIBED.finditer(text, start, end):
                 if self.owns(party):
                     self.names.update(map(_plain, (party["name"], *_QUOTED.findall(party["about"]))))
-            self.names.update(_plain(party["name"]) for party in _AMONG_SUBSIDIARIES.finditer(text, start, end))
+            if re.search(_OTHER_SUBSIDIARIES, text[start:end]):  # first the quick question
+                self.maybe.update(_plain(party["name"]) for party in _AMONG_SUBSIDIARIES.finditer(text, start, end))
 
     def _knows(self, name: str) -> bool:
         return _plain(name) in self.names or bool(self.brand) and _brand(name) == self.brand
+
+    def may_own(self, party: re.Match[str]) -> bool:
+        called = [party.group().removesuffix(party["about"]), *_QUOTED.findall(party["about"])]
+        return bool(_MAYBE_OWN.search(party.group())) or not self.maybe.isdisjoint(map(_plain, called))
 
     def owns(self, party: re.Match[str]) -> bool:
         words, about = party.group(), party["about"]
@@ -211,7 +227,7 @@ def _other_side(text: str, parties: list[re.Match[str]], filer: _Filer) -> tuple
     names: dict[str, Name] = {}
     for before, party in zip([None, *parties], parties):
         name, about = party["name"], party["about"]
-        if filer.owns(party) or name and _MAYBE_OWN.search(party.group()):
+        if filer.owns(party) or name and filer.may_own(party):
             if _SEVERAL.search(about):  # "A LLC and B LLC, each a subsidiary of the Company"
                 names.clear()
         elif party["short"]:
@@ -237,15 +253,18 @@ _AMENDMENT_TO = rf"(?i:amendment)(?:\sNo\.\s?\d+)?(?:,?\s*{_BRACKET})?\sto\b"
 # Agreement. The same goes for "to", but not in 'Amendment No. 1 (the "Amendment") to the Supply Agreement'.
 _NEW_THOUGHT = (
     r"\b(?:between|among|with|which|that(?!\scertain)|under|for|by|to|in|its|their|our|and(?=,)|and\s(?!restated)[a-z]+ed|"
-    r"[a-z]+ing\s(?:an?|the|that|certain))\b")
+    r"[a-z]+ing\s(?:an?|the|that|certain)|entered\sinto|(?:signed|executed)\s(?:an?|the|its|our))\b")
 _CONTRACT_WORD = (
     r"(?i:\b(?:agreement|contract|amendment|lease|licen[cs]e|facility|note|letter of intent|memorandum of understanding|"
     r"term sheet|statement of work|purchase order|plan of (?:merger|reorganization)(?: and reorganization)?)s?)(?:\sNo\.\s?\d+)?")
 # "signed on June 1" and "entered into by the parties" name no contract. "Amended its Supply Agreement" is a signature too.
-_AMENDED = r"(?:amended(?:\sand\s(?:restated|extended))?|renewed|extended|adopted)\s(?:its|our|the)\s"
+# So is "extended the term of its Supply Agreement".
+_AMENDED = (
+    r"(?:amended(?:\sand\s(?:restated|extended))?|renewed|extended|adopted)\s(?:its|our|the)\s"
+    rf"(?:(?:(?!{_CONTRACT_WORD})[a-z-]+\s){{1,4}}of\s(?:its|our|the)\s)?")
 _SIGNED = re.compile(
     r"\b(?:(?:has|have|had|each|also|\w+ly)\s)*"
-    rf"(?:(?:entered into|signed|executed)\s(?!(?:and|as|at|by|in|of|on|or)\s)|{_AMENDED})"
+    rf"(?:(?:entered into|signed|executed)\s(?!(?:and|as|at|by|in|of|on|or)\s)|(?P<change>{_AMENDED}))"
     rf"(?P<words>(?:{_AMENDMENT_TO}|{_BRACKET}|(?!{_NEW_THOUGHT})[^()])++){_LINK}?")
 _CONTRACT = re.compile(rf"(?:{_BRACKET}|[^()])*{_CONTRACT_WORD}")  # the words up to the last contract word
 _BRACKET_OR_DATE = re.compile(rf"(?:,?\s*{_BRACKET}|{_DATED})*[\s,]*")  # nothing else between the contract and "with"
@@ -253,11 +272,15 @@ _DAY_AHEAD = re.compile(rf"{_DATE},?\s")
 # "An agreement (the “Supply Agreement”)": the name is in the bracket.
 _NO_NAME = re.compile(r"(?i)(?:(?:definitive|written|new)\s)?agreement")
 _NAME_BEHIND = re.compile("\\s*\\((?:the|this)\\s[\"\u201c](?P<words>[^\"\u201c\u201d()]+?\\sAgreement),?[\"\u201d]")
-_ARTICLE = re.compile(r"(?i)^(?:an?|the|that|those)\s(?:certain\s)?")
+# "An agreement (the “Services Agreement”) to serve as Chief Financial Officer": such a name says less than the sentence.
+_SHARES_OR_A_JOB = re.compile(r"(?i)\b(?:shares|(?:common|preferred) stock|sales agents?|serve as|officer|director)\b")
+_ARTICLE = re.compile(rf"(?i)^(?:{_LIST_NUMBER}\s)?(?:(?:an?|the|that|those)\s(?:certain\s)?)?")
 # "The information about the Supply Agreement, dated June 1, 2026, between the Company and X": no word says "signed".
 _DATED_CONTRACT = re.compile(
     r"\b(?P<words>(?:[A-Z][\w&'\u2019-]*,?\s(?:(?:and|of|to|for|&)\s)?){1,12}?Agreement)"
     rf"(?:\s*{_BRACKET})?(?P<date>{_DATED})(?:\s*{_BRACKET})?,?\s{_LINK}")
+# "Amended the Supply Agreement with Sample, Inc. in 2019 and 2021", right behind the contract or its parties.
+_DAY_BEHIND = re.compile(rf"\s(?:in|on)\s(?:(?:,\s|\s?and\s)*(?:(?:{'|'.join(_MONTHS)})\s)?(?:\d{{1,2}},\s?)?(?:19|20)\d\d\b)+")
 NEWS_FOR_DAYS = 7  # a company has four business days to report a contract
 
 
@@ -268,6 +291,7 @@ class _Contract(NamedTuple):
     end: int
     names: tuple[Name, ...]
     before: str   # the words in front of it, which can say when it was signed
+    changed: bool = False  # "amended its Supply Agreement"
 
 
 def _signers(text: str, start: int, verb: int) -> list[re.Match[str]]:
@@ -284,26 +308,30 @@ def _signers(text: str, start: int, verb: int) -> list[re.Match[str]]:
 
 
 def _by_verb(text: str, start: int, end: int, filer: _Filer) -> Iterator[_Contract]:
-    """Contracts that the company "entered into", "signed" or "executed"."""
+    """Contracts that the company "entered into", "signed" or "executed", or that it changed: "amended its Supply Agreement"."""
     for signed in _SIGNED.finditer(text, start, end):
         signers = _signers(text, start, signed.start())
         contract = _CONTRACT.match(signed["words"])
         if not contract or not any(map(filer.owns, signers)):
             continue
         names: tuple[Name, ...] = ()
+        stop = signed.start("words") + contract.end()
         if not signed["link"]:  # "the Company and Sample, Inc. entered into a Supply Agreement"
             if text[start:signers[-1].start()].rstrip().endswith(("and", "&")):
                 names = _other_side(text, signers, filer)
         elif _BRACKET_OR_DATE.fullmatch(signed["words"], contract.end()):
-            parties, _ = _parties(text, signed.end(), end)
+            parties, stop = _parties(text, signed.end(), end)
             # In "an Assignment of the License Agreement between A and B", A and B signed the old contract.
             if signed["link"] == "with" or any(map(filer.owns, parties)):
                 names = _other_side(text, parties, filer)
         first = signed.start("words")
         title, title_starts, title_ends = _ARTICLE.sub("", contract.group()), first, first + contract.end()
-        if _NO_NAME.fullmatch(title) and (behind := _NAME_BEHIND.match(text, title_ends, end)):
+        behind = _NO_NAME.fullmatch(title) and _NAME_BEHIND.match(text, title_ends, end)
+        if behind and not _SHARES_OR_A_JOB.search(text, first, end):
             title, title_starts, title_ends = behind["words"], behind.start("words"), behind.end("words")
-        yield _Contract(title, title_starts, title_ends, names, text[start:first])
+        day = _DAY_BEHIND.match(text, stop, end)
+        yield _Contract(title, title_starts, title_ends, names, (day.group() + " " if day else "") + text[start:first],
+                        changed=bool(signed["change"]))
 
 
 def _by_date(text: str, start: int, end: int, filer: _Filer, reported: date | None) -> Iterator[_Contract]:
@@ -321,8 +349,8 @@ def _by_date(text: str, start: int, end: int, filer: _Filer, reported: date | No
 _REPORTED = re.compile(rf"(?i:date of (?:report|earliest event))[\s\S]{{0,150}}?(?P<date>{_DATE})")
 _DAY_OR_YEAR = re.compile(rf"(?:({'|'.join(_MONTHS)})\s(?:(\d{{1,2}}),\s?)?)?\b((?:19|20)\d\d)\b")
 _TOLD_BEFORE = re.compile(
-    r"(?i)\bas (?:previously|further|disclosed|reported|announced)\b|\bhad\s(?:also\s)?(?:entered|signed|executed)\b")
-_CHANGED_BY_VERB = re.compile(rf"\b{_AMENDED}$")
+    r"(?i)\bas (?:previously|further|disclosed|reported|announced)\b|"
+    r"\b(?:had|previously)\s(?:(?:also|\w+ly)\s)?(?:entered|signed|executed|amended|renewed|extended|adopted)\b")
 OLD_AFTER_DAYS = 60
 _INTENT = re.compile(r"(?i)\bletters? of intent\b|\bmemorandum of understanding\b|\bterm sheet\b|\bnon-?binding\b")
 _CHANGE = re.compile(r"(?i)\b(?:amendments?|amended|amending|restated|renewals?|renewed|extensions?|extended)\b")
@@ -340,16 +368,16 @@ def _dates(text: str) -> list[date]:
     return found
 
 
-def _status(contract: str, before: str, reported: date | None) -> str:
+def _status(contract: _Contract, reported: date | None) -> str:
     # Of two dates, the later one: "On June 1, 2026, to end the case that started on March 3, 2024, the Company".
-    signed_on = max(_dates(before), default=None)
-    told_before = bool(_TOLD_BEFORE.search(before))
+    signed_on = max(_dates(contract.before), default=None)
+    told_before = bool(_TOLD_BEFORE.search(contract.before))
     limit = NEWS_FOR_DAYS if told_before else OLD_AFTER_DAYS
     if (reported - signed_on).days > limit if reported and signed_on else told_before:
         return EARLIER
-    if _INTENT.search(contract):
+    if _INTENT.search(contract.title):
         return LETTER_OF_INTENT
-    return CHANGED if _CHANGE.search(contract) or _CHANGED_BY_VERB.search(before) else SIGNED
+    return CHANGED if contract.changed or _CHANGE.search(contract.title) else SIGNED
 
 
 # --- 6. What it is, and how much ------------------------------------------------------
@@ -393,7 +421,9 @@ def find_signings(text: str, company: str = "") -> tuple[Signing, ...]:
         contracts: list[tuple[_Contract, int, int]] = []
         for start, end in _sentences(text, item_start, item_end):
             # "The description of the Supply Agreement, dated ..." often repeats a contract.
-            found = [*_by_verb(text, start, end, filer)] or [
+            # "The parties extended the term of the Supply Agreement" tells more about the amendment in front of it.
+            found = [c for c in _by_verb(text, start, end, filer) if c.names or not c.changed
+                     or not any(title.endswith(c.title) for title in titles)] or [
                 c for c in _by_date(text, start, end, filer, reported) if c.title not in titles]
             contracts += [(c, start, end) for c in found]
             titles.update(c.title for c in found)
@@ -402,6 +432,6 @@ def find_signings(text: str, company: str = "") -> tuple[Signing, ...]:
         for (c, start, end), stop in zip(contracts, stops):
             tags = _tags(text, c, item_end, in_filing)
             amounts = _amounts(text, c.start, stop) if any(tag in COMMERCIAL_TAGS for tag in tags) else ()
-            result.append(Signing(c.title, tags, _status(c.title, c.before, reported), c.names, amounts, text[start:end],
+            result.append(Signing(c.title, tags, _status(c, reported), c.names, amounts, text[start:end],
                                   start, end))
     return tuple(result)

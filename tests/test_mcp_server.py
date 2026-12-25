@@ -167,7 +167,7 @@ def test_the_list_can_be_continued_and_can_show_noise(sec):
 
 
 def test_the_list_holds_what_its_description_says(sec):
-    unknown = "The Company entered into a Co-Promotion Agreement."
+    unknown = "The Company entered into a Tolling Agreement."
     for number, body in [(1, BODY), (2, f"Item 1.01 {unknown}"), (3, f"Item 1.01 {unknown} It has a Credit Agreement."),
                          (4, "unread")]:
         sec.add_filing(f"0000000001-26-00000{number}", body)
