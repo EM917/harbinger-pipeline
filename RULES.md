@@ -8,7 +8,7 @@ All of it is fixed word patterns on the full text of the filing's main document.
 
 | The filing has | Pile | `reason` in the JSON output |
 |---|---|---|
-| a sentence under Item 1.01 that says the company signed or changed a contract with a commercial tag, or a letter of intent for one | worth reading | `commercial_tag` |
+| a sentence under Item 1.01 that says the company signed or changed a contract, and the name of this contract has a commercial tag | worth reading | `commercial_tag` |
 | a commercial tag, but no such sentence, or only one that tells an old story | unsure | `commercial_tag` |
 | no tag at all, because the rules cannot say what kind of agreement it is | unsure | `no_tag` |
 | no text that could be read | unsure | `text_unavailable` |
@@ -17,38 +17,49 @@ All of it is fixed word patterns on the full text of the filing's main document.
 A noise tag never cancels a commercial tag. A supply agreement stays visible even if the filing also
 mentions a loan or sells some shares.
 
+A letter of intent needs the tag in its own name too, as in "Strategic Partnership Memorandum of
+Understanding". "A letter of intent for a Supply Agreement" is unsure.
+
 If a filing has only noise tags, but a sentence says that the company also signed a contract whose
 name the rules do not know, it stays noise and the reason gives that name. Moving such filings to
-"unsure" was tried on the development part: it moved more than 20 of 169, and all but one of them had
-no business contract.
+"unsure" was tried on the 169 filings of the [development part](README.md#how-it-was-checked): more
+than 20 moved, and all but one of them had no business contract.
 
 The order inside "worth reading" is signed, changed or renewed, letter of intent. Inside "unsure", a
-commercial name comes first. Filings where SEC's item codes also report a purchase, a debt, a share
-sale, a change of shareholders' rights or a new owner (2.01, 2.03, 3.02, 3.03, 5.01) come last. The
-codes never choose the pile. Among equals, the newest filing comes first.
+commercial name comes first. Of the others, those where SEC's item codes also report the purchase or
+sale of a business, a debt, a share sale, a change of shareholders' rights or a new owner (2.01, 2.03,
+3.02, 3.03, 5.01) come last. The codes never choose the pile. Among equals, the newest filing comes
+first.
 
-The weekly scan script does not use the piles. It surfaces a filing for every reason in the table but
-`noise_only`, and holds that one back.
+The weekly scan script does not use the piles. It holds back a filing with the reason `noise_only` and
+surfaces the others, unless you set a [market-cap limit](#market-cap-limit).
 
 ## Who signed
 
-A name is shown only if one sentence under Item 1.01 gives three proofs:
+The rules read the text under Item 1.01, or all of it if there is no such heading. A signature is
+"entered into", "signed" or "executed". It can also be a date within seven days of the report, as in
+"the Supply Agreement, dated June 1, 2026, between the Company and Sample Wafers, Inc."
+
+A name is shown only if one sentence gives three proofs:
 
 1. The company or its subsidiary signed, and not somebody else that the filing tells about.
-2. The words for this contract stand right in front of the other side.
+2. The other side signed this contract. "A Supply Agreement with X" and "the Company and X entered into
+   a Supply Agreement" prove it. "A Supply Agreement under its licence with X" does not.
 3. The name is a complete company name with its legal form, such as Inc. or LLC.
 
 At the first party that cannot be read, the rules stop. Then there is no name, or only the names in
 front of that place, because a wrong name is worse than a missing one. A subsidiary or an affiliate of
-the company is left out if the filing says that it is one. Every name is copied from the filing.
+the company is left out if the filing says that it is one, and so is a name that starts like the
+company's. Every name is copied from the filing.
 
 Each contract gets a status: `signed`; `changed` for an amendment, a renewal or an extension;
 `letter_of_intent` for that, a memorandum of understanding, a term sheet or a non-binding agreement;
-`earlier` if the sentence tells an old story, for example "as previously disclosed" or with a date
-long before the report.
+`earlier` if the sentence tells an old story, such as "as previously disclosed" or a date more than 60
+days before the report.
 
 For a contract with a commercial tag, the first money amounts are copied too, at most three. They come
-from the sentence and the text behind it, up to the next contract. Prices of a share are left out.
+from the sentence and the text behind it, up to the next signed contract. Prices of a share are left
+out.
 
 [README.md](README.md#how-it-was-checked) says how the names and the piles were compared with a
 reading of the filings.
@@ -312,8 +323,8 @@ text at all. So this shows where the tags differ, and not which ones are right.
 
 - **A tag is only a mention.** A loan filing that names an old licence agreement gets the tag
   `license`. Without a sentence that says the company signed it, the filing is unsure, not noise.
-- **Not every signature is found.** "Sample, Inc. entered into a Supply Agreement with the Company" is
-  one. Then the contract is missing from the list of signings, and the filing is unsure.
+- **Not every signature is found.** The rules miss "Sample, Inc. entered into a Supply Agreement with
+  the Company" and "a Supply Agreement was signed". A filing with only such a sentence is unsure.
 - **Not every name is found.** A person, a short name such as "GLV", a name without a legal form and a
   name in another sentence are left out.
 - **An amount can belong to something else** that stands in the text behind the contract.
