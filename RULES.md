@@ -1,36 +1,57 @@
 # The rules
 
-This page explains how `src/harbinger/rule_engine.py` reads a filing and why it
-surfaces some filings and holds others back.
+How Harbinger reads a filing: which types of agreement it names (`src/harbinger/rule_engine.py`),
+who signed which contract (`signings.py`), and the pile that follows from both (`piles.py`).
+All of it is fixed word patterns on the full text of the filing's main document.
 
-## What it reads
+## The three piles
 
-US public companies file a form 8-K when something important happens. The form
-has numbered items. **Item 1.01 means "we just signed an important contract
-outside our normal business".** Some supply deals and licences are filed there. So
-are bank loans, share sales and mergers, and this project's log has far more of
-those.
-
-The engine reads the full text of the filing. It uses fixed word patterns. There
-is no AI model in it, so the same text always gives the same answer.
-
-## The decision
-
-1. Look for the wording of each agreement type below. A filing gets **every** tag
-   that matches, with the exact phrase and its position in the text.
-2. Decide:
-
-| The filing has | Decision | Reason stored |
+| The filing has | Pile | `reason` in the JSON output |
 |---|---|---|
-| at least one commercial tag | surfaced | `commercial_tag` |
-| no tag at all | surfaced, because the rules cannot say what kind of agreement it is | `no_tag` |
-| only noise tags | held back | `noise_only` |
+| a sentence under Item 1.01 that says the company signed or changed a contract with a commercial tag, or a letter of intent for one | worth reading | `commercial_tag` |
+| a commercial tag, but no such sentence, or only one that tells an old story | unsure | `commercial_tag` |
+| no tag at all, because the rules cannot say what kind of agreement it is | unsure | `no_tag` |
+| no text that could be read | unsure | `text_unavailable` |
+| only noise tags | noise | `noise_only` |
 
-A noise tag never cancels a commercial tag. A supply agreement stays visible even
-if the filing also mentions a loan or sells some shares.
+A noise tag never cancels a commercial tag. A supply agreement stays visible even if the filing also
+mentions a loan or sells some shares.
 
-A filing whose text could not be fetched is surfaced too. You can check what was held
-back: `harbinger recent --all` shows it, and the weekly scan stores it with its tags.
+If a filing has only noise tags, but a sentence says that the company also signed a contract whose
+name the rules do not know, it stays noise and the reason gives that name. Moving such filings to
+"unsure" was tried on the development part: it moved more than 20 of 169, and all but one of them had
+no business contract.
+
+The order inside "worth reading" is signed, changed or renewed, letter of intent. Inside "unsure", a
+commercial name comes first. Filings where SEC's item codes also report a purchase, a debt, a share
+sale, a change of shareholders' rights or a new owner (2.01, 2.03, 3.02, 3.03, 5.01) come last. The
+codes never choose the pile. Among equals, the newest filing comes first.
+
+The weekly scan script does not use the piles. It surfaces a filing for every reason in the table but
+`noise_only`, and holds that one back.
+
+## Who signed
+
+A name is shown only if one sentence under Item 1.01 gives three proofs:
+
+1. The company or its subsidiary signed, and not somebody else that the filing tells about.
+2. The words for this contract stand right in front of the other side.
+3. The name is a complete company name with its legal form, such as Inc. or LLC.
+
+At the first party that cannot be read, the rules stop. Then there is no name, or only the names in
+front of that place, because a wrong name is worse than a missing one. A subsidiary or an affiliate of
+the company is left out if the filing says that it is one. Every name is copied from the filing.
+
+Each contract gets a status: `signed`; `changed` for an amendment, a renewal or an extension;
+`letter_of_intent` for that, a memorandum of understanding, a term sheet or a non-binding agreement;
+`earlier` if the sentence tells an old story, for example "as previously disclosed" or with a date
+long before the report.
+
+For a contract with a commercial tag, the first money amounts are copied too, at most three. They come
+from the sentence and the text behind it, up to the next contract. Prices of a share are left out.
+
+[README.md](README.md#how-it-was-checked) says how the names and the piles were compared with a
+reading of the filings.
 
 ## The tags
 
@@ -158,8 +179,8 @@ The list for the first three rows of the table:
 For the first three rows, a word directly in front of the name is a sign too, as in "Securities
 Exchange Agreement": share, stock, equity, securities, asset, note, debt or warrant.
 
-Without a sign the name gets no tag. If the filing has no other tag, it is surfaced as
-`no_tag`. That is right for "a Railcar Purchase and Sale Agreement". It also happens to a
+Without a sign the name gets no tag. If the filing has no other tag, it is unsure, with the
+reason `no_tag`. That is right for "a Railcar Purchase and Sale Agreement". It also happens to a
 share sale or a company purchase if the sign stands further in front ("sold 5,000 shares
 under a Subscription Agreement"), or if the text uses other words ("an Acquisition Agreement
 to acquire 100% of Target GmbH").
@@ -227,7 +248,7 @@ distribution agreement with Acme", "Master Services Agreement". So does "the Ser
 Agreement" if the name in quotes is "Service Agreement". Three limits:
 
 - A heading that only says "Distribution Agreement" counts too. So a share sale filing
-  with such a heading is surfaced.
+  with such a heading is unsure, not noise.
 - If a filing writes "the Distribution Agreement" for the share sale and also for a second
   contract, the second one is only found where it is named in another way.
 - A real contract is missed if one sentence names it right after the look-alike in other
@@ -251,27 +272,26 @@ That dropped real deals:
 
 - **Netlist and Samsung** (`0001104659-26-090641`): a patent cross-licence and a
   supply agreement, rejected as "financing" because the filing also has a share
-  purchase. The stored excerpt is now tagged `license` and surfaced. It names only the
-  licence. Netlist's
+  purchase. The stored excerpt is now tagged `license`, and the filing is worth reading. The
+  excerpt names only the licence. Netlist's
   [press release](https://www.prnewswire.com/news-releases/netlist-announces-strategic-alliance-with-samsung-for-advanced-memory-technology-302843325.html)
-  names the supply agreement too. The full text of the filing is not in this repository,
-  because SEC refused a download without a contact. The test for all three tags uses a
-  synthetic text with the same shape.
+  names the supply agreement too. The full text of the filing is not in this repository.
+  The test for all three tags uses a synthetic text with the same shape.
 - **Nexalin** (`0001829126-26-005453`): see the next table.
 
-### The 18 filings labelled by hand
+### The 18 filings of the first week
 
-All 18 were rejected in the first week. `tests/test_rule_engine_regression.py`
-runs their full texts through the current rules.
+The log marks their labels as manual, and all 18 were rejected.
+`tests/test_rule_engine_regression.py` runs their full texts through the current rules.
 
 | Old label | Filings | Now |
 |---|---|---|
-| `debt_marker` | ATHR, BDX, BNZI, CRWV, RDNW, SABR, SITM | `debt`, held back |
-| `financing_marker` | CODX, EXYN, ICHR, IPWR, MOBX, QTI, RPID | `equity_financing`, held back |
-| `financing_marker` | **NXL** | **changed: surfaced**, with `collaboration`, `license` and `merger_acquisition` |
-| `ma_marker` | SKIL | `merger_acquisition`, held back |
-| `ip_acquisition_marker` | RMXI | `merger_acquisition`, held back; this tag now includes the purchase of intellectual property |
-| `spac_marker` | NVTS | `spac`, held back |
+| `debt_marker` | ATHR, BDX, BNZI, CRWV, RDNW, SABR, SITM | `debt`, noise |
+| `financing_marker` | CODX, EXYN, ICHR, IPWR, MOBX, QTI, RPID | `equity_financing`, noise |
+| `financing_marker` | **NXL** | **changed: worth reading**, with `collaboration`, `license` and `merger_acquisition` |
+| `ma_marker` | SKIL | `merger_acquisition`, noise |
+| `ip_acquisition_marker` | RMXI | `merger_acquisition`, noise; this tag now includes the purchase of intellectual property |
+| `spac_marker` | NVTS | `spac`, noise |
 
 NXL changed because the filing announces a new Collaboration Agreement next to a
 Stock Purchase Agreement. The purchase buys another company, so it is tagged as an
@@ -281,7 +301,7 @@ noise tag. For example, BNZI has `debt` and `equity_financing`.
 ### The other 242 filings in the log
 
 Only their opening lines are stored, up to about 300 characters, and two have no
-text at all. So this shows where the rules differ. It does not measure accuracy.
+text at all. So this shows where the tags differ, and not which ones are right.
 
 | In the old version | Commercial tag | Noise tags only | No tag, or no text |
 |---|---|---|---|
@@ -290,47 +310,46 @@ text at all. So this shows where the rules differ. It does not measure accuracy.
 
 ## Known limits
 
-- **No result does not mean no contract.** A company does not have to file a contract that is
-  part of its normal business, with some exceptions, such as a contract that the business
-  depends on ([Form 8-K](https://www.sec.gov/files/form8-k.pdf), Item 1.01, instruction 1).
-  Many foreign companies report on form 6-K, which is not read.
-- **A mention counts the same as a signature.** A loan filing that names an old
-  licence agreement is surfaced with a `license` tag. Read the phrase in its place
-  before you rely on it.
-- **A commercial deal under a name the rules do not know can be held back** if the
-  filing also has noise wording. "An agreement to supply wafers", "a manufacturing
-  contract" or "a Master Purchase Agreement" next to a loan is held back. Without noise
-  wording it is surfaced as `no_tag`.
+- **A tag is only a mention.** A loan filing that names an old licence agreement gets the tag
+  `license`. Without a sentence that says the company signed it, the filing is unsure, not noise.
+- **Not every signature is found.** "Sample, Inc. entered into a Supply Agreement with the Company" is
+  one. Then the contract is missing from the list of signings, and the filing is unsure.
+- **Not every name is found.** A person, a short name such as "GLV", a name without a legal form and a
+  name in another sentence are left out.
+- **An amount can belong to something else** that stands in the text behind the contract.
+- **A commercial contract under a name the rules do not know can be noise** if the filing also has
+  noise wording: "an agreement to supply wafers", "a manufacturing contract" or "a Master Purchase
+  Agreement" next to a loan. Without noise wording the filing is unsure.
 - **Some joined names are not found**, and then the same happens: a part in brackets or
   quotes ("License (Non-Exclusive) Agreement"), a word with a full stop other than U.S., U.K.
   and E.U. ("License and Version 2.0 Support Agreement"), a dash with spaces around it
   ("License – Technology Transfer Agreement"), more than seven more words, a name without a
   joining word ("Supply Framework Agreement"), a name that ends in a look-alike ("Joint Venture
   and Limited Partnership Agreement"), and in small letters a loan or similar with a
-  word in front of it. "A supply and equipment lease agreement" is held back as a lease, also
-  without other noise wording.
+  word in front of it. "A supply and equipment lease agreement" is noise, also without other
+  noise wording.
 - **Running text can look like a joined name.** A loan filing that says "cash management
-  services and swap agreements" is tagged `customer_services` and surfaced. So is one in all
-  capitals: "PROVIDES SERVICES AND ENTERED INTO A CREDIT AGREEMENT".
+  services and swap agreements" is tagged `customer_services` and is unsure, not noise. So is one in
+  all capitals: "PROVIDES SERVICES AND ENTERED INTO A CREDIT AGREEMENT".
 - **A sign can belong to something else.** "A Technology Exchange Agreement", followed by
   a sentence about newly issued shares, is tagged `warrant_exchange`.
 - **A noise name can be part of a commercial name.** The rules know Renewable Energy and
   Carbon Credit Agreements. An "Emission Credit Agreement" is still tagged `debt`.
 - **A company name can look like a contract.** "Example Supply and Logistics Loan
-  Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc.
+  Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc. If the company
+  signed it, the filing is in worth reading.
 - **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
-  sells shares for the company is tagged `distribution`. An "Agreement of Limited Partnership
-  (the "Partnership Agreement")" is tagged `collaboration`.
+  sells shares for the company is tagged `distribution` and is in worth reading. An "Agreement of
+  Limited Partnership (the "Partnership Agreement")" is tagged `collaboration`.
 - **The filer can be the landlord or the lessor.** "An Equipment Lease Agreement" is tagged
-  `lease` and held back, also if the company rents out its trucks to a customer. A filing that
-  names a data center gets no `lease` tag, but next to a loan or a share sale it is still held back,
+  `lease` and is noise, also if the company rents out its trucks to a customer. A filing that
+  names a data center gets no `lease` tag, but next to a loan or a share sale it is still noise,
   unless it says "data center lease" or has another commercial name.
 - **Tags follow contract names, not substance.** Backblaze's Master Strategic
   Agreement with CoreWeave is tagged `collaboration`, although it may be closer to
   a customer contract.
-- **Only the filing itself is tagged.** The weekly scan also stores press releases
-  (Exhibit 99) for the reader. The contract itself (Exhibit 10) is not read.
-- **Accuracy has not been measured.** `data/eval/README.md` explains how to do it.
+- **Only the filing's main document is read.** The contract itself (Exhibit 10) and the press release
+  (Exhibit 99) are not. The weekly scan stores press releases for the reader.
 - The wording was written from Item 1.01 filings in a few technology and
-  medical-device industries (`config/sic_filters.yaml`). Other items and industries
-  were not looked at.
+  medical-device industries (`config/sic_filters.yaml`). Contracts of other industries can have
+  names that the rules do not know.
