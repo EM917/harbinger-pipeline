@@ -79,6 +79,22 @@ def test_the_company_or_its_subsidiary_signed(signer):
     assert names(f"{signer} entered into a Supply Agreement with Sample, Inc.") == ["Sample, Inc."]
 
 
+def test_a_comma_in_front_of_the_short_name():
+    assert names("Example Chips, Inc., (the “Company”) entered into a Supply Agreement with Sample, Inc., (“Sample”) and Beta Corp.") == [
+        "Sample, Inc.", "Beta Corp."]
+
+
+def test_the_name_of_the_contract_can_be_in_the_bracket():
+    text = "The Company entered into an agreement (the “Chip Supply Agreement”) with Sample, Inc. for $5 million."
+    signing = only(text)
+    assert (signing.contract, signing.tags) == ("Chip Supply Agreement", ("supply",))
+    assert ([name.text for name in signing.names], [amount.text for amount in signing.amounts]) == (["Sample, Inc."], ["$5 million"])
+    # Such a short name says no more than "agreement".
+    assert only("The Company entered into an agreement (the “Agreement”) with Sample, Inc.").contract == "agreement"
+    # A contract with a name of its own keeps it.
+    assert only("The Company entered into a Loan Agreement (the “Supply Agreement”) with Sample, Inc.").contract == "Loan Agreement"
+
+
 # --- Where a list stops ------------------------------------------------------------
 
 @pytest.mark.parametrize("parties, expected", [
@@ -253,11 +269,14 @@ def test_the_text_around_a_title_says_what_it_is():
     # An old story: more than 60 days ago, or told before.
     ("On March 3, 2019, the Company entered into a Supply Agreement with Sample, Inc.", "earlier"),
     ("In March 2019, the Company entered into a Supply Agreement with Sample, Inc.", "earlier"),
+    ("In February 2026, the Company entered into a Supply Agreement with Sample, Inc.", "earlier"),
     ("During fiscal 2019, the Company entered into a Supply Agreement with Sample, Inc.", "earlier"),
     ("As previously disclosed, on May 1, 2026, the Company entered into a Supply Agreement with Sample, Inc.", "earlier"),
     ("As disclosed in a press release, the Company entered into a Supply Agreement with Sample, Inc.", "earlier"),
     ("The Company had entered into a Supply Agreement with Sample, Inc.", "earlier"),
     # These look old, but the contract is new.
+    ("In June 2026, the Company entered into a Supply Agreement with Sample, Inc.", "signed"),
+    ("In February 2028, the Company entered into a Supply Agreement with Sample, Inc.", "signed"),  # a leap year
     ("As previously announced, on June 1, 2026, the Company entered into a Supply Agreement with Sample, Inc.", "signed"),
     ("In connection with the previously announced sale, the Company entered into a Supply Agreement with Sample, Inc.", "signed"),
     ("On June 1, 2026, to end the case that started on March 3, 2024, the Company entered into a Supply Agreement with "
@@ -267,6 +286,27 @@ def test_the_text_around_a_title_says_what_it_is():
 def test_status(sentence, status):
     signing = only(COVER + sentence)
     assert (signing.status, [name.text for name in signing.names]) == (status, ["Sample, Inc."])
+
+
+@pytest.mark.parametrize("verb", ["amended", "amended and restated", "amended and extended", "renewed", "has extended", "adopted"])
+@pytest.mark.parametrize("whose", ["its", "the"])
+def test_a_change_without_an_amendment(verb, whose):
+    signing = only(COVER + f"On June 1, 2026, the Company {verb} {whose} Supply Agreement with Sample, Inc.")
+    assert (signing.contract, signing.status, [name.text for name in signing.names]) == ("Supply Agreement", "changed", ["Sample, Inc."])
+
+
+@pytest.mark.parametrize("sentence", [
+    "Sample, Inc. amended its Supply Agreement with Beta Corp.",
+    "The amended Supply Agreement with Sample, Inc. is long.",
+    "The Company amended its bylaws. The Supply Agreement with Sample, Inc. is long.",
+    "The Company extended the date under its Supply Agreement with Sample, Inc.",
+])
+def test_no_change_of_a_contract_of_the_company(sentence):
+    assert find_signings(COVER + sentence, FILER) == ()
+
+
+def test_an_old_change_is_an_old_story():
+    assert only(COVER + "On March 3, 2026, the Company amended its Supply Agreement with Sample, Inc.").status == "earlier"
 
 
 def test_without_a_cover_page_an_old_date_proves_nothing():
@@ -352,6 +392,14 @@ def test_who_only_stands_near_the_company_is_not_its_subsidiary(told):
 ])
 def test_a_subsidiary_described_in_another_sentence_is_left_out(told):
     assert names(f"{told}\n{SUPPLY}with Opco LLC (“Opco”) and Sample, Inc.") == ["Sample, Inc."]
+
+
+@pytest.mark.parametrize("told", [
+    "The loan can be borrowed by Opco and certain other Canadian subsidiaries of the Company.",
+    "It is guaranteed by Opco LLC (“Opco”) and the other subsidiaries of the Company.",
+])
+def test_a_company_among_the_subsidiaries_is_left_out(told):
+    assert names(f"{SUPPLY}with Opco LLC (“Opco”) and Sample, Inc.\n{told}") == ["Sample, Inc."]
 
 
 def test_the_word_the_belongs_to_no_name():

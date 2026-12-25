@@ -758,6 +758,27 @@ def test_a_noise_name_that_is_glued_to_the_next_word_counts(text, phrase):
     assert phrases(text) == {"debt": phrase}
 
 
+# ---- names that look like a service contract or a distribution contract ----
+
+@pytest.mark.parametrize("text", [
+    "a Financial Advisory Agreement with Sample Securities LLC, the operating partnership of a bank",
+    "an Advisory Agreement with Sample Securities LLC to assist on a financing",
+    "an Investment Management Trust Agreement with Sample Trust Company",
+    "an Omnibus Distribution and Termination Agreement with Sample Bank, N.A., as indenture trustee",
+    "a Voting and Support Agreement with certain stockholders",
+])
+def test_these_names_are_no_business_contract(text):
+    assert not {tag.tag for tag in find_tags(f"The Company entered into {text}.")} & set(COMMERCIAL_TAGS)
+
+
+@pytest.mark.parametrize("sign", [
+    "among the Company, its Operating Partnership and Sample LLC", "with Sample LLC as investment advisor",
+    "with Sample LLC, which gets 1% of the net asset value",
+])
+def test_an_advisory_agreement_of_a_fund_is_a_service_contract(sign):
+    assert phrases(f"The Company entered into an Advisory Agreement {sign}.") == {"customer_services": "Advisory Agreement"}
+
+
 # ---- time ----
 
 @pytest.mark.parametrize("start, repeated", [

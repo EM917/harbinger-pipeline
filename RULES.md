@@ -42,7 +42,8 @@ surfaces the others, unless you set a [market-cap limit](#market-cap-limit).
 ## Who signed
 
 The rules read the text under Item 1.01, or all of it if there is no such heading. A signature is
-"entered into", "signed" or "executed". It can also be a date within seven days of the report, as in
+"entered into", "signed" or "executed", and also "amended", "renewed", "extended" or "adopted" in front
+of "its", "our" or "the" contract. It can also be a date within seven days of the report, as in
 "the Supply Agreement, dated June 1, 2026, between the Company and Sample Wafers, Inc."
 
 A name is shown only if one sentence gives three proofs:
@@ -57,8 +58,8 @@ front of that place, because a wrong name is worse than a missing one. Every nam
 filing. These are left out, because they are often on the company's side:
 
 - A subsidiary or an affiliate of the company, if the words next to its name say so, as in "Opco LLC, a
-  subsidiary of the Company". If the filing says it only in other words, as in "Opco and other
-  subsidiaries of the Company", it is shown as the other side.
+  subsidiary of the Company" or "Opco and certain other subsidiaries of the Company". If the filing
+  says it only in other words, it is shown as the other side.
 - A name that starts like the company's. In a file that you give yourself, Harbinger does not know who
   filed it, so there such a name is shown.
 - A party that the filing calls a borrower, a guarantor, a merger sub or an operating partnership.
@@ -67,8 +68,8 @@ Each contract gets a status: `signed`; `changed` for an amendment, a renewal or 
 `letter_of_intent` for that, a memorandum of understanding, a term sheet or a non-binding agreement;
 `earlier` if the words in front of the contract tell an old story: a date more than 60 days before the
 report, "had entered into", or "as previously disclosed" without a date or with one more than seven
-days before the report. Words behind the contract do not count, and a month without a day, such as "In
-February 2026", counts as the end of that year. So an old contract can look new.
+days before the report. A month without a day, such as "In February 2026", counts as its last day, and
+a year as its end. Words behind the contract do not count, so an old contract can look new.
 
 For a contract with a commercial tag, the first money amounts are copied too, at most three. They come
 from the text behind the name of the contract, up to the next signed contract. An amount needs
@@ -143,8 +144,8 @@ If one of these comes before "agreement", it is not a joined name:
 | `supply` | supply agreement, supplier agreement, supply contract, capacity reservation agreement, off-take agreement, power purchase agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas sale and purchase agreement, natural gas purchase and sale agreement | AXTI `0001437749-26-020978` |
 | `license` | license agreement, licence agreement, licensing agreement, patent license agreement, cross-license agreement, sublicense agreement, cross-license, media rights agreement, naming rights agreement, marketing rights agreement | VPRB `0001213900-26-080635` |
 | `distribution` | distribution agreement, distributor agreement, distributorship agreement, reseller agreement | WST `0000105770-26-000093` |
-| `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, joint development agreement, master development agreement, co-development agreement, development and commercialization agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
-| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, hosting agreement, co-location agreement, data center lease, data centre lease, statement of work, statements of work | OM `0001193125-26-274135` |
+| `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, development agreement, joint development agreement, master development agreement, co-development agreement, development and commercialization agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
+| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, hosting agreement, co-location agreement, infrastructure agreement, staking agreement, operation and maintenance agreement, construction agreement, EPC agreement, property management agreement, investment management agreement, investment advisory agreement, investment sub-advisory agreement, sub-advisory agreement, data center lease, data centre lease, statement of work, statements of work | OM `0001193125-26-274135` |
 | `manufacturing` | manufacturing agreement, manufacturing services agreement | KRMD `0001161697-26-000139` |
 
 ### Noise
@@ -163,7 +164,8 @@ If one of these comes before "agreement", it is not a joined name:
 
 Some names are used for share sales and company purchases, and for commercial contracts
 too. A "Subscription Agreement" can sell shares or software. Such a name is noise only if
-a sign follows within 400 characters.
+a sign follows within 400 characters. An "Advisory Agreement" works the other way round: it is a
+service contract only if a sign says that a fund or a real estate trust hires its manager.
 
 | Name | Tag | Sign |
 |---|---|---|
@@ -173,6 +175,7 @@ a sign follows within 400 characters.
 | sales agreement | `equity_financing` | "registration statement" |
 | equity purchase agreement | `equity_financing` | "investor"; without it the tag is `merger_acquisition` |
 | offer letter | `employment` | "employment" or "salary" |
+| advisory agreement | `customer_services` | "operating partnership", "investment advisor" (or "adviser") or "net asset value"; never behind "financial" |
 
 An underwriting agreement works the other way round. It is `equity_financing` unless
 "insurance" stands directly in front, or a word such as insurance, insure or reinsurer follows
@@ -217,21 +220,24 @@ here, so they were tried on made-up sentences:
 supply contract, capacity reservation agreement, off-take agreement, power purchase
 agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas
 sale and purchase agreement, natural gas purchase and sale agreement, licence agreement,
-licensing agreement, sublicense agreement, media rights agreement, naming rights
-agreement, marketing rights agreement, distributor agreement, reseller agreement,
-partnership agreement, joint venture agreement, joint development agreement, master
-development agreement, co-development agreement, development and commercialization
-agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial
-relationship, master service agreement, customer agreement, commercial agreement,
-product sales agreement, equipment sales agreement, master subscription agreement,
-software subscription agreement, SaaS subscription agreement, hosting agreement,
-co-location agreement, data center lease, data centre lease, statements of work,
-manufacturing agreement, manufacturing services agreement, loan and guaranty agreement,
-loan and guarantee agreement, credit and security agreement, credit and guarantee
-agreement, lines of credit, senior secured note, senior unsecured note, stockholder
-rights agreement, shareholder rights agreement, at-the-market equity, at-the-market
-issuance, at-the-market program, at-the-market facility, at-the-market transaction,
-stock exchange agreement, sponsor support agreement, founder shares, sublease,
+licensing agreement, sublicense agreement, media rights agreement, naming rights agreement,
+marketing rights agreement, distributor agreement, reseller agreement, partnership
+agreement, joint venture agreement, development agreement, joint development agreement,
+master development agreement, co-development agreement, development and commercialization
+agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic
+alliance, strategic commercial relationship, master service agreement, customer agreement,
+commercial agreement, product sales agreement, equipment sales agreement, master
+subscription agreement, software subscription agreement, SaaS subscription agreement,
+hosting agreement, co-location agreement, infrastructure agreement, staking agreement,
+operation and maintenance agreement, construction agreement, EPC agreement, property
+management agreement, investment management agreement, investment advisory agreement,
+investment sub-advisory agreement, sub-advisory agreement, data center lease, data centre
+lease, statements of work, manufacturing agreement, manufacturing services agreement, loan
+and guaranty agreement, loan and guarantee agreement, credit and security agreement, credit
+and guarantee agreement, lines of credit, senior secured note, senior unsecured note,
+stockholder rights agreement, shareholder rights agreement, at-the-market equity,
+at-the-market issuance, at-the-market program, at-the-market facility, at-the-market
+transaction, stock exchange agreement, sponsor support agreement, founder shares, sublease,
 separation agreement, severance agreement, warrant exercise agreement.
 
 Some of them were seen later, in the filings of the
@@ -342,8 +348,8 @@ text at all. So this shows where the tags differ, and not which ones are right.
 - **A tag is only a mention.** A loan filing that names an old licence agreement gets the tag
   `license`. Without a sentence that says the company signed it, the filing is unsure, not noise.
 - **Not every signature is found.** The rules miss "Sample, Inc. entered into a Supply Agreement with
-  the Company", "a Supply Agreement was signed" and "the Company amended its Supply Agreement with
-  Sample, Inc.", also with renewed, extended or adopted. A filing with only such a sentence is unsure.
+  the Company", "a Supply Agreement was signed" and "the Board approved the renewal of the Supply
+  Agreement with Sample, Inc." A filing with only such a sentence is unsure.
 - **Not every name is found.** A person, a short name such as "GLV", a name without a legal form and a
   name in another sentence are left out.
 - **An amount can belong to something else** that stands in the text behind the contract.

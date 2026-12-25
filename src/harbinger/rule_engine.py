@@ -25,7 +25,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-TRIAGE_METHOD = "agreement_tags_v3"
+TRIAGE_METHOD = "agreement_tags_v4"
 
 COMMERCIAL = "commercial"
 NOISE = "noise"
@@ -160,14 +160,19 @@ _TAGS: dict[str, tuple[str, list[str]]] = {
     ]),
     "collaboration": (COMMERCIAL, [
         *_agreements("collaboration", "partnership", "strategic", "joint venture",
-                     "(?:joint|master) development", "co development",
+                     "(?:(?:joint|master|co) )?development",
                      f"development {_AND} commerciali[sz]ation"),
         *_phrases("strategic (?:collaboration|cooperation|partnership|alliance|commercial relationship)"),
     ]),
     "customer_services": (COMMERCIAL, [
         *_agreements("master services?", "services?", "customer", "commercial", "purchasing",
-                     "(?:product|equipment) sales", "(?:master|software|SaaS) subscription", "hosting", "co location"),
-        *_phrases("statements? of work", "data cent(?:er|re) lease"),
+                     "(?:product|equipment) sales", "(?:master|software|SaaS) subscription", "hosting", "co location",
+                     "infrastructure", "staking", "operations? (?:and|&) maintenance",
+                     "construction", "EPC",
+                     "property management", "investment management", "(?:investment|sub|investment sub) advisory"),
+        *_phrases("statements? of work", "data cent(?:er|re) lease",
+                  # A fund or a real estate trust hires its manager. With a bank it is advice on a share sale.
+                  rf"(?<!financial\s)advisory agreement(?={_NEAR}\b(?:operating partnership|investment advis[eo]r|net asset value))"),
     ]),
     "manufacturing": (COMMERCIAL, [
         *_agreements("manufacturing(?: services)?"),
@@ -255,7 +260,8 @@ def _lookalike(full_name: str, short_name: str) -> re.Pattern[str]:
 # name that filings often define for them: 'Equity Distribution Agreement (the
 # "Distribution Agreement")' is a share sale, not a distribution deal.
 _LOOKALIKES = {
-    "distribution": _lookalike("(?:equity|separation and) distribution agreement", "distribution agreement"),
+    "distribution": _lookalike("(?:(?:equity|separation and) distribution|distribution and termination) agreement",
+                               "distribution agreement"),
     "customer_services": _lookalike(
         "(?:transition(?:al)? services?|(?:employment|executive|director['\u2019s]*) service) agreement",
         "services? agreement"),
