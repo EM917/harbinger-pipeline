@@ -93,13 +93,19 @@ def test_a_subsidiary_of_the_company_is_not_the_other_side(sec):
         assert [name.text for signing in record.signings for name in signing.names] == ["Sample Wafers, Inc."]
 
 
-def test_worth_reading_comes_first_and_the_newest_first_in_each_pile(sec):
+def test_worth_reading_comes_first_and_the_newest_first_among_equals(sec):
     names = ["Credit Agreement", "Supply Agreement", "Settlement Agreement"]
     for n, day in enumerate([4, 5, 6, 7, 4, 5]):
         sec.add_filing(accession(n), HEADER + f"the Company entered into a {names[n % 3]}.", filed=f"2026-08-0{day}")
     result = find_agreements(*WEEK, include_noise=True)
     assert [(a.pile, a.filed_date[-1]) for a in result.agreements] == [
         ("worth_reading", "5"), ("worth_reading", "4"), ("unsure", "6"), ("unsure", "5"), ("noise", "7"), ("noise", "4")]
+
+
+def test_a_new_contract_stands_in_front_of_a_newer_change(sec):
+    sec.add_filing(accession(0), HEADER + "the Company entered into a Supply Agreement.", filed="2026-08-03")
+    sec.add_filing(accession(1), HEADER + "the Company entered into an amendment to the Supply Agreement.", filed="2026-08-07")
+    assert [a.filed_date for a in find_agreements(*WEEK).agreements] == ["2026-08-03", "2026-08-07"]
 
 
 def test_every_page_is_read_and_a_filing_is_listed_once(sec):

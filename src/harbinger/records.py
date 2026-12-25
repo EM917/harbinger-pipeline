@@ -72,7 +72,7 @@ class SearchResult:
     filings_unread: int            # of those, how many had no readable text (they are in the pile "unsure")
     noise: int                     # of those, how many are in the pile "noise"
     next_skip: int | None          # pass this as skip to continue; None: nothing is left
-    agreements: tuple[Agreement, ...]  # worth reading, unsure, noise. The newest first inside each
+    agreements: tuple[Agreement, ...]  # worth reading, unsure, noise. piles.place() has the order inside each
 
 
 @dataclass(frozen=True)

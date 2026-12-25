@@ -332,7 +332,8 @@ def find_agreements(
     include_noise: bool = False, limit: int | None = None, skip: int = 0,
 ) -> SearchResult:
     """Item 1.01 filings from a date range, read and classified. The list starts with those that are
-    worth reading, then come the unsure ones, the newest first in each pile.
+    worth reading, then come the unsure ones. piles.place() has the order inside a pile. Among equals,
+    the newest comes first.
 
     limit is the number of filings to read. skip leaves out that many of the newest.
     """

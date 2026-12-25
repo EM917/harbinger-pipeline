@@ -78,23 +78,24 @@ def test_stdio_round_trip_with_nothing_but_protocol_on_stdout():
         assert ABOUT_PILES in descriptions[name]
     for sentence in (
         "Fixed word patterns choose the pile, and no person has checked the result.",
-        "worth_reading: a sentence says that the company signed or changed a business contract, or a letter of intent.",
+        "worth_reading: a sentence says that the company signed or changed a business contract.",
         "unsure: the rules cannot tell, or the text could not be read.",
         "noise: the only names that the rules know in it are those of loans, share sales, mergers, leases, employment "
         "contracts and similar. It can still be a business contract, for example under a name that the rules do not know, "
         "or a lease of equipment to a customer.",
-        "names is the other side: empty means that no name was found, so read the text.",
-        "amounts stand near the contract and need not be its price.",
+        "why gives the reason and repeats contract names from the filing.",
+        "names is the other side: some or all can be missing, so read the text.",
+        "amounts, only for a business contract, stand near it and need not be its price.",
         "tags are the types of agreement that the text names, signed or not, each at its first mention.",
     ):
         assert sentence in ABOUT_PILES
     for sentence in (
-        "first worth_reading, then unsure, the newest first in each.",
+        "first worth_reading, then unsure. Every call sorts and counts only the filings it read: later calls can have "
+        "worth_reading ones too.",
         "Read an unsure filing before you call it a business contract. If its reason is text_unavailable, give the user "
         "the link.",
         "If filings_found is not 0, do this before you say that a company reported no contract: start again with "
         "include_noise, go on until next_skip is null, and read the unsure and noise filings.",
-        "noise counts only the filings read in that call.",
         "A company does not have to report one that is part of its normal business, and many foreign companies, such as "
         "ASML, use form 6-K, which is not searched.",
         "If next_skip is set, there are older filings: call again with skip set to it.",

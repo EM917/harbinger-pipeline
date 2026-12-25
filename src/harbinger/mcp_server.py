@@ -27,15 +27,15 @@ UNTRUSTED = (
 )
 ABOUT_PILES = (
     "Fixed word patterns choose the pile, and no person has checked the result. "
-    "worth_reading: a sentence says that the company signed or changed a business contract, or a letter of intent. "
+    "worth_reading: a sentence says that the company signed or changed a business contract. "
     "unsure: the rules cannot tell, or the text could not be read. "
     "noise: the only names that the rules know in it are those of loans, share sales, mergers, leases, employment "
     "contracts and similar. It can still be a business contract, for example under a name that the rules do not know, "
     "or a lease of equipment to a customer. "
-    "why gives the reason in words. signings are the contracts that a sentence says were signed; status earlier means "
-    "an old one. names is the other side: empty means that no name was found, so read the text. amounts stand near "
-    "the contract and need not be its price. tags are the types of agreement that the text names, signed or not, each "
-    "at its first mention."
+    "why gives the reason and repeats contract names from the filing. signings are the contracts that a sentence says "
+    "were signed; status earlier means an old one. names is the other side: some or all can be missing, so read the "
+    "text. amounts, only for a business contract, stand near it and need not be its price. tags are the types of "
+    "agreement that the text names, signed or not, each at its first mention."
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 
@@ -79,15 +79,16 @@ def _explained() -> Iterator[None]:
 
 @server.tool(annotations=READ_ONLY, description=(
     "List recent 8-K filings under Item 1.01, sorted by how likely they report a supply, licensing, distribution, "
-    "collaboration, customer or manufacturing contract: first worth_reading, then unsure, the newest first in each. "
+    "collaboration, customer or manufacturing contract: first worth_reading, then unsure. Every call sorts and counts "
+    "only the filings it read: later calls can have worth_reading ones too. "
     f"{UNTRUSTED} {ABOUT_PILES} "
     "Read an unsure filing before you call it a business contract. If its reason is text_unavailable, give the user "
     "the link. If filings_found is not 0, do this before you say that a company reported no contract: start again "
     "with include_noise, go on until next_skip is null, and read the unsure and noise filings. No result does not "
     "prove that there is no contract. A company does not have to report one that is part of its normal business, and "
-    "many foreign companies, such as ASML, use form 6-K, which is not searched. noise counts only the filings read in "
-    "that call. If next_skip is set, there are older filings: call again with skip set to it. A filing that arrives "
-    "between two calls can be missing from the later parts: start again without skip to see it."
+    "many foreign companies, such as ASML, use form 6-K, which is not searched. If next_skip is set, there are older "
+    "filings: call again with skip set to it. A filing that arrives between two calls can be missing from the later "
+    "parts: start again without skip to see it."
 ))
 def find_recent_agreements(
     start_date: Annotated[date, Field(description="First filing date, YYYY-MM-DD.")],
