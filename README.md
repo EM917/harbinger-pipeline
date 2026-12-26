@@ -19,21 +19,20 @@ Worth reading. Signed: Patent Cross License Agreement
 
 Fixed word patterns do the sorting, no AI model, so the same text always gives the same answer.
 
-This is the top of the page for 14 to 18 December 2026
-([the whole page](examples/new-contracts-2026-12-14.html), to download and open in a browser):
+This is the top of the page that `harbinger week` made for 7 to 11 December 2026
+([the whole page](examples/new-contracts-2026-12-07.html), to download and open in a browser):
 
-![A list of 13 contracts: the company, the other side if a name was found, and the contract](examples/new-contracts-2026-12-14.png)
+![A list of contracts: the company, the other side if a name was found, and the contract](examples/new-contracts-2026-12-07.png)
 
-The page was made from texts that an earlier version downloaded on 24 December 2026, with the code that
-`harbinger week` uses. The command itself has not been run against EDGAR yet.
-
-The rules had not seen this week before. AI readers read its 209 filings in full, and no person has
+The rules had not seen this week before. AI readers read its 172 filings in full, and no person has
 confirmed their notes:
 
-- They found a business contract in 24 filings. Harbinger put 8 of them in "worth reading", 12 in
-  "unsure" and hid 4 as noise.
-- Of the 11 filings in "worth reading", 3 have no new business contract, among them the two by Hyundai.
-- No name that it gave for the other side in those 24 filings was wrong, but it missed two out of three.
+- They found a business contract in 16 filings. Harbinger put 8 of them in "worth reading", 7 in
+  "unsure" and hid 1 as noise.
+- Of the 10 filings in "worth reading", 2 have no business contract: the first two on the page. Their
+  service contracts only serve a sale of shares.
+- No name that it gave for the other side in those 16 filings was wrong, but it missed two out of three.
+  This counts every contract in them, also a loan or a share sale.
 
 [How it was checked](#how-it-was-checked) has all counts, and
 [What it does not cover](#what-it-does-not-cover) has the limits.
@@ -104,7 +103,8 @@ harbinger week
 
 This reads every Item 1.01 filing of the last full week, Monday to Friday, and writes one page into
 the current folder, such as `new-contracts-2026-12-14.html`. Open it in a browser. Each filing is a
-download: an earlier version needed a little over 7 minutes for 209 filings. The page has:
+download. On 25 December 2026, reading 172 filings took about 40 seconds. The day before, an earlier
+version needed a little over 7 minutes for 209, so the time varies. The page has:
 
 - how many filings were found and read, and how many are in each pile
 - **Worth reading:** a list of who signed with whom, then for each filing the contract, the other
@@ -175,30 +175,32 @@ AI readers read filings in full and noted for each one whether it reports a busi
 whom, and which money amounts belong to it. No person has confirmed their notes. So these counts say
 how far Harbinger agrees with AI readers, and not how often it is right.
 
-- **Development part:** 169 filings from May to August 2026, from the industries of the
-  [weekly scan](#the-weekly-scan). The rules were written and changed with these filings, so the counts
-  show how well the rules fit them, and not how well they do on new ones.
-- **Second part:** 77 more filings from the same weeks. They were left out while the rules for the
-  names and the piles were written, and then helped to choose between two versions. The rules for the
-  tags are older and were written with these filings too, so only the unseen week is a fair test.
-- **Unseen week:** 209 filings from 14 to 18 December 2026, from all industries. The rules were frozen
-  as version `agreement_tags_v3+signings_v1`, and their answers stored, before anyone read these
-  filings. The table has the counts of that version. `signings_v3` corrects slips in the code that a
-  review found later, partly in the same filings. In the unseen week it finds one more right name (104,
-  so 236 missed), and the other counts are the same.
+- **Second unseen week:** 172 filings from 7 to 11 December 2026, from all industries. The rules were
+  frozen as version `agreement_tags_v4+signings_v4`, and their answers stored, before anyone read these
+  filings. Harbinger still has these rules, so this is the column to go by.
+- **First unseen week:** 209 filings from 14 to 18 December 2026, from all industries, tested in the same
+  way with version `agreement_tags_v3+signings_v1`. The table has the counts of that version. The rules
+  were then changed with these filings, so the week is no longer a test. Today's rules put 16 of its 24
+  business contracts in worth reading, 8 in unsure and none in noise.
+- **Older filings:** 246 filings from May to August 2026, from the industries of the
+  [weekly scan](#the-weekly-scan). The rules were written with 169 of them. The other 77 were left out at
+  first, and later helped to choose between versions. So the counts show how well today's rules fit these
+  filings, and not how well they do on new ones.
 
-Two AI readers read each filing, and a third one settled the differences from the text.
+Two AI readers read each filing, and a third one settled the differences from the text. For the second
+unseen week they were the Claude models Sonnet, Haiku and Opus. An Opus model also helped to write the
+rules, so the two can share a mistake.
 
-| | Development part | Second part | Unseen week |
+| | Second unseen week | First unseen week | Older filings |
 |---|---|---|---|
-| Filings read in full | 169 | 77 | 209 |
-| **With a business contract** | 16 | 4 | 24 |
-| in worth reading / unsure / noise | 13 / 2 / 1 | 3 / 1 / 0 | 8 / 12 / 4 |
-| names: right / wrong / missed | 16 / 0 / 7 | 2 / 0 / 2 | 14 / 0 / 28 |
-| money amounts: right / wrong / missed | 13 / 3 / 3 | 0 / 1 / 2 | 10 / 9 / 23 |
-| **Without one** | 153 | 73 | 185 |
-| in worth reading / unsure / noise | 1 / 17 / 135 | 0 / 6 / 67 | 3 / 33 / 149 |
-| names: right / wrong / missed | 100 / 0 / 150 | 46 / 0 / 77 | 103 / 6 / 237 |
+| Filings read in full | 172 | 209 | 246 |
+| **With a business contract** | 16 | 24 | 20 |
+| in worth reading / unsure / noise | 8 / 7 / 1 | 8 / 12 / 4 | 17 / 2 / 1 |
+| names: right / wrong / missed | 9 / 0 / 18 | 14 / 0 / 28 | 19 / 0 / 8 |
+| money amounts: right / wrong / missed | 10 / 4 / 11 | 10 / 9 / 23 | 13 / 5 / 5 |
+| **Without one** | 156 | 185 | 226 |
+| in worth reading / unsure / noise | 2 / 27 / 127 | 3 / 33 / 149 | 1 / 23 / 202 |
+| names: right / wrong / missed | 95 / 7 / 158 | 103 / 6 / 237 | 146 / 0 / 227 |
 
 - **Piles:** a filing with a business contract belongs in worth reading, any other one in noise.
 - **Names:** the other side of every contract that the filing reports as new or changed under Item 1.01,
@@ -207,36 +209,41 @@ Two AI readers read each filing, and a third one settled the differences from th
 - **Money amounts:** the same, for the up to three amounts that Harbinger copies for each contract. The
   words have to be the same: "$10,000" against "$10,000 per month" counts as one wrong and one missed.
   The readers noted at most three for a whole filing, so another amount from the text counts as wrong.
-- **Hard cases:** the readers called 10 of the 24 filings of the unseen week borderline, for example the
-  renewal of a contract with a fund's own manager. In one of the 24, the business contract is under
-  another item, where Harbinger does not look for signatures.
+- **Hard cases:** in 6 of the 172 filings of the second unseen week, the two readers did not agree whether
+  there is a business contract. Four of the 6 count as one, for example the use of a plane that the
+  chair of the board provides. In the first unseen week, the readers called 10 of the 24 borderline.
 
-What went wrong in the unseen week:
+What went wrong in the second unseen week:
 
-- **Hidden as noise (4):** contracts between a fund or a real estate trust and the company that manages
-  it. One is new, and three change or renew an old one. They stand next to a loan, a share sale or a
-  lease, and the rules do not know their names.
-- **Wrongly in worth reading (3):** two filings about bonds backed by car loans, because their contract
-  has "Distribution" in its name, and one licence from February 2026 that came to the filer with a
-  company it had just merged with. The filing gives no day for it, so the rules took it for new.
-- **Wrong names (6), all in filings without a business contract:** three are the filer's own companies,
-  and three are the other side of an older merger agreement.
-- The readers could not decide about one filing. It counts as one without a business contract.
+- **Hidden as noise (1):** a consulting agreement, next to the sale of a real estate business. The rules
+  do not know its name.
+- **Unsure, but a business contract (7):** in three filings the rules do not know the name, such as "Sales
+  and Marketing Agreement". In four they know a name, but found no sentence that says that the company
+  signed it now, for example a licence that is part of a settlement with Tesla.
+- **Wrongly in worth reading (2):** a contract about support for the buyers of preferred shares, and one
+  about the account that holds the buyers' money. Both have "Services Agreement" in their name.
+- **Wrong names (7), all in filings without a business contract:** six stand in contracts that Harbinger
+  itself marks as earlier ones, and one is the company that the filer bought.
+
+The names of contracts that the rules learned after the first unseen week helped with one filing here:
+the version before them put 7 of the 16 in worth reading and 8 in unsure, with all other counts the same.
 
 `scripts/measure_signings.py` prints these counts. The full texts and the readers' notes are not in
 the repository.
 
-**Against the live EDGAR**, on 24 December 2026, with the version before the piles and the names:
+**Against the live EDGAR**, on 25 December 2026, with this version:
 
-- One company (AXTI): the three contracts that were known from the old log were found.
-- The week of 14 to 18 December: 209 filings, all with their text.
-- 258 older filings by accession number: 246 were read and 12 were not, because EDGAR's search kept
-  failing. It answered with HTTP 500 a total of 237 times.
+- `harbinger week` for 7 to 11 December: 172 filings, all with their text. It is the page above.
+- `harbinger recent` for one company (AXTI): the three contracts that were known from the old log were
+  found. `harbinger recent` for the newest 10 filings of one day, and `harbinger classify` for one filing.
+- The MCP server, asked by a small test program: a search that read 5 filings, and the text of one filing.
 
-**Not tried yet:** the new version and `harbinger week` against the live EDGAR; a question from Claude
-through the MCP server (Claude Code connects to it); the Claude Desktop setup; other systems than
-macOS with Python 3.13. The tests run offline, with the stored filings, made-up texts and stand-ins
-for EDGAR.
+On 24 December, an earlier version read 246 of 258 older filings by accession number and not the other
+12, because EDGAR's search kept failing. It answered with HTTP 500 a total of 237 times.
+
+**Not tried yet:** a question from Claude through the MCP server (Claude Code connects to it); the Claude
+Desktop setup; other systems than macOS with Python 3.13. The tests run offline, with the stored filings,
+made-up texts and stand-ins for EDGAR.
 
 ## What it does not cover
 

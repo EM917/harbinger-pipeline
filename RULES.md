@@ -26,9 +26,10 @@ Understanding". "A letter of intent for a Supply Agreement" is unsure.
 
 If a filing has only noise tags, but a sentence says that the company also signed a contract whose
 name the rules do not know, it stays noise and the reason gives that name. Moving such filings to
-"unsure" was tried on the 169 filings of the [development part](README.md#how-it-was-checked): about
-30 moved, and all but one of them had no business contract. With the rules of today it would move 40 of
-the 209 filings of the week of 14 December 2026, and none of these has a business contract.
+"unsure" was tried on 169 of the [older filings](README.md#how-it-was-checked): about 30 moved, and all
+but one of them had no business contract. With the rules of today it would move 40 of the 209 filings of
+the week of 14 December 2026, and none of these has a business contract. Of the 172 filings of the week
+of 7 December, it would move 33, and one of these has a business contract.
 
 The order inside "worth reading" is signed, changed or renewed, letter of intent. Inside "unsure", a
 commercial name comes first. Of the others, those where SEC's item codes also report the purchase or
@@ -267,8 +268,8 @@ facility, at-the-market transaction, stock exchange agreement, sponsor support
 agreement, founder shares, sublease, separation agreement, severance agreement, warrant
 exercise agreement.
 
-Some of them were seen later, in the filings of the
-[example week](examples/new-contracts-2026-12-14.html), such as "Power Purchase Agreement".
+Some of them were seen later, in the filings of [two weeks](README.md#how-it-was-checked) of December
+2026, such as "Power Purchase Agreement".
 
 KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing agreement.
 
