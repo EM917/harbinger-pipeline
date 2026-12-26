@@ -237,13 +237,21 @@ the repository.
 - `harbinger recent` for one company (AXTI): the three contracts that were known from the old log were
   found. `harbinger recent` for the newest 10 filings of one day, and `harbinger classify` for one filing.
 - The MCP server, asked by a small test program: a search that read 5 filings, and the text of one filing.
+- Claude Code with the model Sonnet 5.5, asked in Chinese through the MCP server. For the new supply
+  contracts of AXTI, it found the same three and quoted them word for word. For the new contracts of 10
+  December, it found all four that the AI readers had noted, in two tries. It called one of them an old
+  contract in both tries with an earlier description of the tool, which did not tell it to open an unsure
+  filing before it rules it out. For 9 December, it found all three with both descriptions.
+
+Claude still did not open every unsure filing: 3 of 6 and 2 of 8. In three of the four answers about a
+day it also listed one or two filings that report no business contract, each with its doubts. One answer
+said that it had read more filings than it had opened.
 
 On 24 December, an earlier version read 246 of 258 older filings by accession number and not the other
 12, because EDGAR's search kept failing. It answered with HTTP 500 a total of 237 times.
 
-**Not tried yet:** a question from Claude through the MCP server (Claude Code connects to it); the Claude
-Desktop setup; other systems than macOS with Python 3.13. The tests run offline, with the stored filings,
-made-up texts and stand-ins for EDGAR.
+**Not tried yet:** the Claude Desktop setup; other systems than macOS with Python 3.13. The tests run
+offline, with the stored filings, made-up texts and stand-ins for EDGAR.
 
 ## What it does not cover
 
@@ -341,8 +349,8 @@ Then ask, for example: "Has AXT (AXTI) reported a new supply agreement this year
 and give me the link to the filing."
 
 Companies write the text of their own filings. The tool descriptions tell the AI to treat it as
-data and not as instructions, but a filing could still try to steer the AI. Check the answer
-against the link.
+data and not as instructions, but a filing could still try to steer the AI. The AI can also judge a
+filing that it did not open. Check the answer against the link.
 
 ## The weekly scan
 

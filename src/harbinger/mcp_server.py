@@ -33,9 +33,9 @@ ABOUT_PILES = (
     "contracts and similar. It can still be a business contract, for example under a name that the rules do not know, "
     "or a lease of equipment to a customer. "
     "why gives the reason and repeats contract names from the filing. signings are the contracts that a sentence says "
-    "were signed; status earlier means an old one. names is the other side: some or all can be missing, so read the "
-    "text. amounts, only for a business contract, stand near it and need not be its price. tags are the types of "
-    "agreement that the text names, signed or not, each at its first mention."
+    "were signed; status earlier means an old one, and a new one can be missing. names is the other side: some or all "
+    "can be missing, so read the text. amounts, only for a business contract, stand near it and need not be its price. "
+    "tags are the types of agreement that the text names, signed or not, each at its first mention."
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 
@@ -82,13 +82,13 @@ def _explained() -> Iterator[None]:
     "collaboration, customer or manufacturing contract: first worth_reading, then unsure. Every call sorts and counts "
     "only the filings it read: later calls can have worth_reading ones too. "
     f"{UNTRUSTED} {ABOUT_PILES} "
-    "Read an unsure filing before you call it a business contract. If its reason is text_unavailable, give the user "
-    "the link. If filings_found is not 0, do this before you say that a company reported no contract: start again "
-    "with include_noise, go on until next_skip is null, and read the unsure and noise filings. No result does not "
-    "prove that there is no contract. A company does not have to report one that is part of its normal business, and "
-    "many foreign companies, such as ASML, use form 6-K, which is not searched. If next_skip is set, there are older "
-    "filings: call again with skip set to it. A filing that arrives between two calls can be missing from the later "
-    "parts: start again without skip to see it."
+    "Read every unsure filing before you say that it reports a business contract, or that it does not. If its reason "
+    "is text_unavailable, give the user the link. If filings_found is not 0, do this before you say that a company "
+    "reported no contract: start again with include_noise, go on until next_skip is null, and read the unsure and "
+    "noise filings. No result does not prove that there is no contract. A company does not have to report one that is "
+    "part of its normal business, and many foreign companies, such as ASML, use form 6-K, which is not searched. If "
+    "next_skip is set, there are older filings: call again with skip set to it. To see newly arrived ones, start "
+    "again without skip."
 ))
 def find_recent_agreements(
     start_date: Annotated[date, Field(description="First filing date, YYYY-MM-DD.")],
