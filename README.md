@@ -1,13 +1,23 @@
-# Harbinger: new business contracts in SEC filings
+# Harbinger: see which companies just signed a deal
 
-US companies report important contracts to the SEC, the US stock market regulator, on form 8-K.
-The heading for them, Item 1.01, also holds loans, share sales and mergers. Harbinger reads these
-filings, picks out the supply, licensing, distribution, customer, manufacturing and partnership
-contracts, and shows who signed with whom, if one sentence of the filing says it clearly.
+When a US company signs an important contract outside its normal business, it usually has to tell the
+SEC, the US stock market regulator, within four business days. So the news is public, but it is hard
+to spot. In the week of 7 to 11 December 2026, 172 filings came in under the heading for such
+contracts (form 8-K, Item 1.01). By the count of AI readers, 16 of them reported a business contract.
+Most of the others were about loans and share sales.
 
-It is a program for the terminal. `harbinger week` writes a page with the contracts of one week,
-`harbinger recent` looks up one company, and [Claude and other AI tools](#claude-and-other-ai-tools)
-can use it too.
+Harbinger reads all of them and puts the supply, licensing, distribution, customer, manufacturing and
+partnership contracts that it finds first. With it, you can:
+
+- **See the new deals of a week on one page.** `harbinger week` lists the contracts that it found, with
+  the sentence from the filing and the link to check it.
+- **Follow one company,** such as a competitor, a supplier or a company whose shares you own.
+  `harbinger recent` looks up its new contracts.
+- **Ask in your own words.** [Claude and other AI tools](#claude-and-other-ai-tools) can use it, for a
+  question such as "Has AXT signed a new supply contract this year?"
+
+It is a program for the terminal. It shows who signed with whom only if one sentence of the filing says
+it clearly.
 
 This is its output for the opening lines of a filing by Netlist, from August 2026:
 
