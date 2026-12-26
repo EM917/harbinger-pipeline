@@ -1,152 +1,88 @@
 #!/usr/bin/env python3
 """
-run_weekly_scan.py - Phase 1A Tier 6.3 — end-to-end weekly-scan runner (TASKBOARD B1).
+run_weekly_scan.py - scan one week of 8-K filings and store what each one contains.
 
-Chains the funnel pipeline components into one persistent-record scan:
+For every Item 1.01 filing in the week from a watched industry (SIC code):
 
-    edgar_monitor hit retrieval (EDGAR FTS)                        [network]
-      -> SIC filter (client-side, config/sic_filters.yaml)
-      -> FULL 8-K body fetch per SIC-matched hit                   [network]
-      -> market cap via fetch_market_cap (yfinance-only, cached)   [network]
-      -> rule_engine.classify(full_body, cap_mm)                   [pure]
-      -> EX-99 press-release fetch, CANDIDATES only (TASKBOARD B3) [network]
-      -> INSERT raw_hits + triage_decisions  (data/funnel_log.db)
-      -> UPSERT weekly_scans summary row  (cap-band ACTIVE, not pass-through)
+    1. find it with EDGAR full-text search                       [network]
+    2. fetch the full text of the filing                         [network]
+    3. tag the agreement types and decide (rule_engine.triage)   [no network]
+    4. if surfaced, also fetch its press releases (Exhibit 99),  [network]
+       up to three; one that cannot be fetched is not fetched again
+    5. store the filing, its tags and the decision in SQLite
 
-Why this script exists: after 737d9b5 gitignored the date-stamped digests, a scan
-without a runner leaves NO persistent record (TASKBOARD risk R4). The committed
-funnel log db is the durable record; human-readable digests remain a separate
-edgar_monitor.py artifact if desired.
+What the runner promises:
 
-CLASSIFICATION INPUT (Tier 6.2 P1 lesson): the rule engine classifies from the
-FULL cleaned 8-K body (fetched via edgar_monitor.fetch_filing_index +
-fetch_document_body, exactly like build_week1_fixtures.py) — NEVER from the
-300-char digest excerpt, which hid BNZI's debt substance past the cut and caused
-the Tier 2.6 ma_marker misclassification. raw_hits.body_excerpt stores only a
-display excerpt (extract_item_section, config.excerpt_max_chars); triage
-evidence records the full-body char count actually classified.
+- A run is stored as failed when it starts, and only a run that gets to its end
+  changes that. So an outage, Ctrl-C, a crash or a power cut leaves a failed week,
+  never a missing one and never a week with no filings. Run the same command again:
+  it skips the filings already stored.
+- The number of different hits is compared with the total that EDGAR reports. If
+  hits are still missing after three passes over all pages, the run has failed.
+  A search with more than 1000 hits is read up to there, and the week is partial.
+  An answer with hits from other days belongs to another search and is not used.
+- If SEC refuses a request (HTTP 403 or 429, or its page about an "Undeclared
+  Automated Tool", also after the retries), the run stops as failed and does not ask
+  for the other filings.
+- Any other filing whose text could not be fetched is surfaced, not dropped, and
+  the week is marked partial. The next run fetches it again. A page without any item
+  number ("Item 1.01") is not the filing, so it does not count as its text.
+- A hit without a ticker and CIK cannot go into raw_hits. It is kept with its
+  full search result in meta_unparseable_hits, and the week is marked partial. If the
+  filing is already stored, its stored ticker and CIK are used.
+- The tagger reads the filing itself, never the 300-character excerpt. The text is
+  the same as in the harbinger command. Press releases are stored for the reader and
+  do not change the decision.
+- There is no market-cap limit unless --max-market-cap-mm is given. With a limit,
+  a filing whose market cap is unknown is still surfaced.
 
-EDGAR CACHING BUG: hit retrieval reuses edgar_monitor.fetch_item_hits, which is
-the q="Item N.NN" phrase query + client-side post-filter on _source.items. Do
-NOT "simplify" to the items= URL param — sequential items= queries return the
-first call's cached response (full reproducer in edgar_monitor.py docstring).
+Search uses the phrase "Item 1.01" and then checks each filing's own item list. A
+hit without a usable item list is kept and read. A filing without a SIC code belongs to
+no watched industry and is left out. The end of the scan says how many there were, and
+the log has their accession numbers. They do not make the week partial, because some
+filers never get a code.
+EDGAR's items= parameter returned stale answers in May 2026; the details are in
+edgar_monitor.py.
 
-ITEMS DEFAULT: --items defaults to "1.01" (NOT config.items_to_monitor). The
-weekly funnel triage series is Item 1.01-based: the Week-1 baseline triaged
-1.01 only, and the rule-engine denylist is distilled from 1.01 hits (RULES.md).
-The 5.02 channel is TASKBOARD B4 (calibration pending); running it through a
-1.01-distilled denylist would flood candidate_count. config.items_to_monitor
-governs the edgar_monitor digest, not funnel triage. Override explicitly with
---items when B4 calibration work needs it.
+Only days that have ended (US/Eastern) can be scanned, and one run stays inside one
+week, Monday to Sunday. The status of a week is worked out from all of its runs and
+stored filings:
 
-REJECTION-LABEL RECONCILE (TASKBOARD B1): this runner emits ONLY the 5 content
-markers + 'oversized_marker' + NULL(candidate). The 4 schema labels never
-emitted by code are resolved as follows (rationale in data/funnel_schema.sql):
-  - 'unparseable'         NOT emitted as a triage label (TASKBOARD B6 did NOT
-                          revive it). Two failure modes, neither labeled here:
-                          (a) body-fetch failure -> raw_hits row with
-                          fetch_status='failed' + fetch_error, triaged as a
-                          candidate (is_candidate=1, cap_resolved=0) so a fetch
-                          failure never silently drops a potential candidate
-                          (mirrors the cap_resolved=0 pattern).
-                          (b) FTS metadata-unparseable (no ticker/CIK) -> cannot
-                          enter raw_hits (ticker/cik NOT NULL); since TASKBOARD
-                          B6 persisted to the meta_unparseable_hits side table
-                          via record_unparseable_hit() (accession + full raw
-                          _source recoverable) and counted separately in
-                          weekly_scans.notes as meta_unparseable=N — no longer
-                          silently dropped. See META-UNPARSEABLE PERSISTENCE.
-  - 'missing_market_cap'  NOT emitted — superseded by cap_resolved=0 +
-                          candidate (Tier 6.2 three-branch cap-band).
-  - 'wrong_sic'           NOT emitted — SIC filtering runs client-side BEFORE
-                          storage; non-matching hits are counted in the
-                          raw_count -> sic_match_count funnel delta but never
-                          inserted, so no row exists to carry the label.
-  - 'ambiguous_manual_review'  NOT runner-emitted — reserved vocabulary for
-                          the human judgment layer (manual_override=1 path).
+    failed   a run did not finish, and later complete runs do not cover its days
+    partial  a day from Monday to Friday has no complete run, a search was cut off at
+             1000 hits, the text of a filing is missing, or a hit has no ticker or CIK
+    success  none of these
 
-META-UNPARSEABLE PERSISTENCE (TASKBOARD B6): a SIC-matched hit whose FTS
-metadata cannot be parsed into a (ticker, CIK) pair cannot enter raw_hits
-(ticker/cik NOT NULL). Pre-B6 it was SILENTLY DROPPED — only a
-weekly_scans.notes count survived and the accession was UNRECOVERABLE (recurred
-3x in the B2 backfill: W23/W24/W25 each dropped 1). Now each such hit is
-persisted to the meta_unparseable_hits side table via record_unparseable_hit():
-accession + all available raw metadata (full _source JSON) recoverable,
-idempotent by accession (INSERT OR IGNORE). These rows never enter
-raw_hits/triage_decisions, so sic_match_count / triaged_count / candidate_count
-are unaffected; the count is surfaced separately as meta_unparseable=N.
+A complete run listed every filing of its days. It covers another run only if it
+asked for at least the same items and SIC codes. Several runs can cover a week
+together, so split a week with more than 1000 hits by date; see the last two examples.
 
-SIC_MATCH RECONCILE (TASKBOARD B6): the runner's headline sic_match figure (and
-therefore the commit message) equals weekly_scans.sic_match_count = the db row
-count actually persisted to raw_hits — NOT the per-run pre-parse matched-accession
-count (len(matched_adsh)), which on a single-run scan exceeds the persisted count
-by exactly that run's meta_unparseable. Pre-B6 the two diverged silently: the
-W23/W24/W25 backfill commits each reported the pre-parse count, one higher than
-the db column (W23 30 vs 29, W24 20 vs 19, W25 22 vs 21 — each over by its
-meta_unparseable=1). meta_unparseable=N is always reported separately.
+A partial or finished week is not scanned again without --allow-rescan. Filings
+already stored are skipped, except those without their text: they are fetched again,
+and the text, tags and decision are replaced. A filing that was held back only by a
+market-cap limit is decided again from its stored text, because this run can have
+another limit or none.
 
-WEEKLY_SCANS SEMANTICS (runner v1; the 2026-W21 baseline row predates these):
-  raw_count        pre-SIC unique accessions retrieved from FTS (post item
-                   post-filter + adsh dedupe). Accumulates across --allow-rescan
-                   runs (chunked backfill); per-run breakdown appended to notes.
-                   (W21 baseline row is SIC-filtered pass-through — its digest
-                   source did not preserve the pre-SIC count.)
-  sic_match_count  recomputed from db: raw_hits rows for the scan_week. This is
-                   the commit-message figure (B6); SIC-matched hits that FAILED
-                   metadata parse land in meta_unparseable_hits, not raw_hits, so
-                   they are EXCLUDED here and reported as meta_unparseable=N.
-  parsed_count     recomputed from db: raw_hits rows with fetch_status !=
-                   'failed' (body fetched + cleaned, i.e. classifiable).
-  triaged_count    recomputed from db: triage_decisions joined to the week.
-  cap_match_count  recomputed from db: triaged_count - oversized_marker count.
-                   Cap-band is ACTIVE: an oversized survivor shows up here and
-                   in rejection_distribution['oversized_marker'].
-  candidate_count  recomputed from db: is_candidate=1 rows for the week.
+Some texts can never be fetched, for example when the main document is not HTML. Read
+such a filing on sec.gov and store your decision in triage_decisions, with
+manual_override = 1 and triage_method = 'manual'; README.md has the command. A filing
+with that mark counts as read. A scan does not fetch or change it again, also when its
+text is missing. The week's status is worked out again by the next run, so start one
+with --allow-rescan.
 
-RERUN / CHUNKING: refuses to touch a scan_week that already has a weekly_scans
-row unless --allow-rescan (protects the W21 baseline row; notes are always
-APPENDED, never replaced). raw_hits/triage_decisions inserts are idempotent by
-accession (already-ingested hits are skipped, so overlapping chunks never
-duplicate rows; only raw_count over-counts on an overlapping re-run — see
-notes trail). Wide ranges that trip the FTS pagination cap (1000) are flagged
-in notes as PAGINATION-CAP-HIT; chunk the range with --start-date/--end-date +
---scan-week + --allow-rescan (TASKBOARD B2 backfill pattern).
-
-EXHIBIT-99 CAPTURE (TASKBOARD B3): hits triaged as CANDIDATES — and only those,
-to control request volume — get the filing's Exhibit 99 (press release) text
-fetched into raw_hits.exhibit_99_text. Partnership substance often lives in
-EX-99, not the 8-K body (BLZE: the CoreWeave MSA press release was EX-99.1).
-Locator: the filing index is re-read and every row whose TYPE column starts
-with 'EX-99' is fetched + cleaned via fetch_document_body, capped at
-EXHIBIT_99_MAX_DOCS docs with '[EX-99.N filename]' headers (overflow logged +
-noted in the stored text — no silent cap). Matching is on the index Type
-column, NOT filename patterns: the ALAB-calibrated EXHIBIT_PATTERNS in
-fetch_sec_public_data.py pulled 0 exhibits for BLZE because its EX-99.1 was
-named 'ex991backblazecoreweavepre.htm' (words after the exhibit number defeat
-the filename anchors — TASKBOARD R8 lesson); the Type cell said 'EX-99.1' all
-along. Failure semantics: triage is decided BEFORE the exhibit fetch, so a
-missing EX-99 or a fetch failure can NEVER alter a triage result
-(bias-to-human-review unchanged) — exhibit_99_text stays NULL and the reason is
-recorded in weekly_scans.notes + the run log. Body-fetch-failure candidates
-also get an EX-99 attempt (the index re-read may succeed on retry — human
-review then at least has the press release). NO historical backfill: rows
-ingested pre-B3 keep NULL (their triage rows exist, so rescans skip them before
-the exhibit path runs); the column fills for future scans only. The stored text
-is the FULL cleaned exhibit text, never a truncated excerpt (Tier 6.2 P1
-lesson). B3 STORES the text only — the rule engine still classifies from the
-8-K body alone; feeding EX-99 text to the classifier is a future calibration
-decision, out of B3 scope.
+Exit status: 0 the run got to its end (the week can still be partial), 1 it failed,
+2 the request has to change and nothing was sent, 130 stopped with Ctrl-C. Exit 2 also
+means that the week was already scanned and --allow-rescan is missing, that this version
+of the script did not make the database, or that the database cannot be read or
+written. The database is not changed then.
 
 CLI:
-    python scripts/run_weekly_scan.py --week 2026-W22                     # dry run (plan only)
-    python scripts/run_weekly_scan.py --week 2026-W22 --execute           # live scan (ISO Mon..Sun)
+    python scripts/run_weekly_scan.py --week 2026-W22              # dry run: prints the plan
+    python scripts/run_weekly_scan.py --week 2026-W22 --execute    # needs EDGAR_USER_AGENT
+    python scripts/run_weekly_scan.py --week 2026-W22 --max-market-cap-mm 5000 --execute
     python scripts/run_weekly_scan.py --start-date 2026-05-25 --end-date 2026-05-28 --execute
-    python scripts/run_weekly_scan.py --start-date 2026-05-29 --end-date 2026-05-31 \
-        --scan-week 2026-W22 --allow-rescan --execute                     # chunk 2 of same week
-    python scripts/run_weekly_scan.py --week 2026-W22 --items 1.01,5.02 --execute  # B4 experiments only
-
-Dependencies: requests, pyyaml, beautifulsoup4 (via edgar_monitor); yfinance
-(via fetch_market_cap; degrades to cap_resolved=0 candidates if unavailable).
+    python scripts/run_weekly_scan.py --start-date 2026-05-29 --end-date 2026-05-31 \\
+        --allow-rescan --execute
 """
 
 from __future__ import annotations
@@ -154,11 +90,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import re
 import sqlite3
 import sys
 import time
-from datetime import date, datetime, timezone
+from contextlib import suppress
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -167,42 +105,48 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import requests  # noqa: E402
 from bs4 import BeautifulSoup  # noqa: E402
 
+from harbinger.rule_engine import OVER_MARKET_CAP, TRIAGE_METHOD, triage  # noqa: E402
+from harbinger.sec import EdgarSearchError, MissingContactError, edgar_user_agent  # noqa: E402
+
 from edgar_monitor import (  # noqa: E402
     NY_TZ,
     PAGINATION_MAX_HITS,
     SEC_RATE_LIMIT_SLEEP,
     _http_get_with_retries,
+    _refuse,
     extract_item_section,
     fetch_document_body,
-    fetch_filing_index,
     fetch_item_hits,
+    fetch_main_document,
+    filer,
     filter_by_sic,
     load_config,
-    parse_display_name,
+    one_hit_per_filing,
+    parse_date_range,
+    parse_item_codes,
+    parse_sic_codes,
 )
 from fetch_market_cap import _load_cache, _save_cache, get_market_cap_mm  # noqa: E402
-from rule_engine import classify  # noqa: E402
+from init_funnel_log import DEFAULT_DB_PATH, create_database, is_scan_database  # noqa: E402
 
-DEFAULT_DB = REPO_ROOT / "data" / "funnel_log.db"
 DEFAULT_CACHE = REPO_ROOT / "data" / "market_cap_cache.json"
 DEFAULT_CONFIG = "config/sic_filters.yaml"
+LOG_DIR = REPO_ROOT / "signals" / "cache"
 
-TRIAGE_METHOD = "rule_engine_v1"
-RUNNER_TAG = "run_weekly_scan v1"
+RUNNER_TAG = "run_weekly_scan v2"
 DEFAULT_ITEMS = "1.01"
-BASELINE_WEEK = "2026-W21"  # migrated hand-triage baseline; extra rescan caution
 
-# Exhibit-99 capture (TASKBOARD B3): per-candidate request-volume bound. A
+# Press releases (Exhibit 99): at most this many per filing. A
 # filing rarely carries more than 2-3 EX-99.* docs; overflow is logged and
 # noted inside the stored text (no silent cap).
 EXHIBIT_99_MAX_DOCS = 3
-EX99_NONE_NOTE = "no EX-99 exhibit in filing index"
 
-_WEEK_RE = re.compile(r"^(\d{4})-W(\d{2})$")
+ISO_WEEK = "%G-W%V"  # for strftime, like 2026-W22
+_WEEK_RE = re.compile(r"([0-9]{4})-W([0-9]{2})")
 
 
 # ---------------------------------------------------------------------------
-# Scan-window resolution
+# Checking the request
 # ---------------------------------------------------------------------------
 
 def week_to_range(week: str) -> tuple[str, str]:
@@ -212,7 +156,7 @@ def week_to_range(week: str) -> tuple[str, str]:
     runner standardizes on ISO Mon..Sun going forward. The 2026-05-23/24 gap
     between the two conventions is a weekend (no EDGAR dissemination).
     """
-    m = _WEEK_RE.match(week)
+    m = _WEEK_RE.fullmatch(week)
     if not m:
         raise ValueError(f"invalid week label {week!r} (expected YYYY-WNN, e.g. 2026-W22)")
     y, w = int(m.group(1)), int(m.group(2))
@@ -222,44 +166,28 @@ def week_to_range(week: str) -> tuple[str, str]:
 
 
 def resolve_window(args) -> tuple[str, str, str]:
-    """Returns (scan_week, start_date, end_date). Exits 2 on invalid combos."""
+    """Returns (scan_week, start_date, end_date), all in one ISO week. Exits 2 on invalid combos."""
     if args.week and (args.start_date or args.end_date):
-        print("ERROR: --week and --start-date/--end-date are mutually exclusive", file=sys.stderr)
-        sys.exit(2)
-    if args.week:
-        try:
-            start, end = week_to_range(args.week)
-        except ValueError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            sys.exit(2)
-        return args.week, start, end
-    if not (args.start_date and args.end_date):
-        print("ERROR: provide --week, or --start-date and --end-date together", file=sys.stderr)
-        sys.exit(2)
+        _refuse("--week and --start-date/--end-date are mutually exclusive")
     try:
-        d_start = date.fromisoformat(args.start_date)
-        d_end = date.fromisoformat(args.end_date)
+        if args.week:
+            scan_week = args.week
+            start, end = week_to_range(args.week)
+        elif args.start_date and args.end_date:
+            first, last = parse_date_range(args.start_date, args.end_date)
+            scan_week = first.strftime(ISO_WEEK)
+            if last.strftime(ISO_WEEK) != scan_week:
+                _refuse(f"{first}..{last} is in more than one week. Scan one week (Monday to Sunday) at a time")
+            start, end = first.isoformat(), last.isoformat()
+        else:
+            _refuse("provide --week, or --start-date and --end-date together")
     except ValueError as e:
-        print(f"ERROR: invalid date: {e}", file=sys.stderr)
-        sys.exit(2)
-    if d_start > d_end:
-        print("ERROR: --start-date is after --end-date", file=sys.stderr)
-        sys.exit(2)
-    sy, sw, _ = d_start.isocalendar()
-    ey, ew, _ = d_end.isocalendar()
-    if args.scan_week:
-        if not _WEEK_RE.match(args.scan_week):
-            print(f"ERROR: invalid --scan-week {args.scan_week!r} (expected YYYY-WNN)", file=sys.stderr)
-            sys.exit(2)
-        return args.scan_week, args.start_date, args.end_date
-    if (sy, sw) != (ey, ew):
-        print(
-            "ERROR: date range spans multiple ISO weeks; pass --scan-week to label the "
-            "weekly_scans row explicitly (chunked-backfill pattern)",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    return f"{sy}-W{sw:02d}", args.start_date, args.end_date
+        _refuse(str(e))
+    today = datetime.now(NY_TZ).date().isoformat()
+    if end >= today:
+        _refuse(f"{end} is not over yet (today is {today}, US/Eastern), so filings would be missing. "
+                f"Scan days that have ended")
+    return scan_week, start, end
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +240,7 @@ def recompute_week(conn: sqlite3.Connection, scan_week: str) -> dict:
     for label, _, c in rows:
         if label:
             dist[label] = dist.get(label, 0) + c
-    cap_match = triaged - dist.get("oversized_marker", 0)
+    cap_match = triaged - dist.get(OVER_MARKET_CAP, 0)
     return {
         "sic_match_count": sic_match,
         "parsed_count": parsed,
@@ -323,8 +251,126 @@ def recompute_week(conn: sqlite3.Connection, scan_week: str) -> dict:
     }
 
 
+def _days(start: str, end: str) -> set[str]:
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    return {(first + timedelta(n)).isoformat() for n in range((last - first).days + 1)}
+
+
+def week_status(conn: sqlite3.Connection, scan_week: str) -> tuple[str, list[str]]:
+    """The status of a week and what it lacks, from all of its runs and stored filings.
+
+    A run without an error listed every filing of its days. The days of a failed run,
+    or of one cut off at the 1000-hit cap, stay open until later runs without an error
+    cover them, for at least the same items and SIC codes. Several runs can do that
+    together. So one good run on Thursday cannot hide a failed search on Monday.
+    """
+    runs = [
+        (_days(start, end), set(json.loads(items)), set(json.loads(sics)), status, error)
+        for start, end, items, sics, status, error in conn.execute(
+            "SELECT start_date, end_date, items, sic_codes, run_status, error FROM scan_runs "
+            "WHERE scan_week = ? ORDER BY id",
+            (scan_week,),
+        )
+    ]
+
+    def not_covered(days: set[str], items: set[str], sics: set[str], by: list[tuple]) -> set[str]:
+        return days.difference(*(d for d, it, sc, _, error in by if error is None and it >= items and sc >= sics))
+
+    monday, _ = week_to_range(scan_week)
+    weekdays = _days(monday, (date.fromisoformat(monday) + timedelta(4)).isoformat())
+    failed, cut_off, not_scanned = set(), set(), set()
+    for i, (days, items, sics, status, error) in enumerate(runs):
+        if error is not None:
+            (failed if status == "failed" else cut_off).update(not_covered(days, items, sics, runs[i + 1:]))
+        not_scanned |= not_covered(weekdays, items, sics, runs)
+    unread, = conn.execute(  # a person has read the filings with manual_override
+        "SELECT COUNT(*) FROM raw_hits WHERE scan_week = ? AND body_text IS NULL AND accession_number NOT IN "
+        "(SELECT accession_number FROM triage_decisions WHERE manual_override)", (scan_week,)
+    ).fetchone()
+    unparseable, = conn.execute(
+        "SELECT COUNT(*) FROM meta_unparseable_hits WHERE scan_week = ? "
+        "AND accession_number NOT IN (SELECT accession_number FROM raw_hits)", (scan_week,)
+    ).fetchone()
+    gaps = [f"{text}: {', '.join(sorted(days))}" for text, days in (
+        ("a run did not finish, and no later run with the same items and SIC codes covers", failed),
+        (f"cut off at {PAGINATION_MAX_HITS} hits; scan fewer days at a time, with the same items and SIC codes", cut_off),
+        ("no complete scan with the same items and SIC codes on", not_scanned - failed - cut_off),
+    ) if days]
+    if unread:
+        gaps.append(f"the text of {unread} filings; run the week again with --allow-rescan to fetch it. If that does "
+                    "not help, read them on sec.gov and store your decision before the next run. README.md has the command")
+    if unparseable:
+        gaps.append(f"the ticker or CIK of {unparseable} hits; look them up in meta_unparseable_hits")
+    return "failed" if failed else "partial" if gaps else "success", gaps
+
+
 # ---------------------------------------------------------------------------
-# Meta-unparseable persistence (TASKBOARD B6)
+# Recording a run
+# ---------------------------------------------------------------------------
+
+def refresh_week(
+    conn: sqlite3.Connection, scan_week: str, scan_date: str,
+    note: str | None = None, duration: float | None = None,
+) -> dict:
+    """Work out the week's summary row again. Returns the week's figures."""
+    week = recompute_week(conn, scan_week)
+    week["scan_status"], week["gaps"] = week_status(conn, scan_week)
+    week["raw_count"] = conn.execute(
+        "SELECT COALESCE(SUM(raw_count), 0) FROM scan_runs WHERE scan_week = ?", (scan_week,)
+    ).fetchone()[0]
+    old = conn.execute("SELECT notes FROM weekly_scans WHERE scan_week = ?", (scan_week,)).fetchone()
+    notes = " | ".join(n for n in (old and old[0], note) if n) or None
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO weekly_scans (
+            scan_week, scan_date, raw_count, parsed_count, sic_match_count,
+            cap_match_count, triaged_count, candidate_count,
+            rejection_distribution, scan_status, scan_duration_seconds, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            scan_week, scan_date, week["raw_count"], week["parsed_count"], week["sic_match_count"],
+            week["cap_match_count"], week["triaged_count"], week["candidate_count"],
+            json.dumps(week["rejection_distribution"], sort_keys=True),
+            week["scan_status"], duration, notes,
+        ),
+    )
+    return week
+
+
+def start_run(
+    conn: sqlite3.Connection, scan_week: str, scan_date: str, start_date: str, end_date: str,
+    items: list[str], sic_set: set[str],
+) -> int:
+    """Record a run before its first request, as failed. Only finish_run changes that, so
+    a run that is killed leaves a failed week, not a missing or an old one."""
+    run_id = conn.execute(
+        "INSERT INTO scan_runs (scan_week, scan_date, start_date, end_date, items, sic_codes, "
+        "run_status, error) VALUES (?, ?, ?, ?, ?, ?, 'failed', 'did not finish')",
+        (scan_week, scan_date, start_date, end_date, json.dumps(items), json.dumps(sorted(sic_set))),
+    ).lastrowid
+    refresh_week(conn, scan_week, scan_date)
+    conn.commit()
+    return run_id
+
+
+def finish_run(
+    conn: sqlite3.Connection, run_id: int, run_status: str, note: str, duration: float,
+    raw_count: int | None = None, error: str | None = None,
+) -> dict:
+    """Store how a run ended and refresh its week. Returns the week's figures."""
+    conn.execute(
+        "UPDATE scan_runs SET run_status = ?, raw_count = ?, error = ? WHERE id = ?",
+        (run_status, raw_count, error, run_id),
+    )
+    scan_week, scan_date = conn.execute("SELECT scan_week, scan_date FROM scan_runs WHERE id = ?", (run_id,)).fetchone()
+    week = refresh_week(conn, scan_week, scan_date, note, duration)
+    conn.commit()
+    return week
+
+
+# ---------------------------------------------------------------------------
+# Hits without a ticker or CIK
 # ---------------------------------------------------------------------------
 
 def record_unparseable_hit(
@@ -339,9 +385,8 @@ def record_unparseable_hit(
     """Persist a SIC-matched hit whose FTS metadata could not be parsed into a
     (ticker, CIK) pair — so raw_hits (ticker/cik NOT NULL) cannot hold it.
 
-    Pre-B6 these hits were SILENTLY DROPPED: only a weekly_scans.notes count
-    survived and the accession was unrecoverable (recurred 3x in the B2 backfill,
-    W23/W24/W25). This writes the accession + every available raw field, plus the
+    These hits used to be dropped silently: only a weekly_scans.notes count
+    survived (weeks W23, W24 and W25). This writes the accession + every available raw field, plus the
     full FTS _source as JSON, so the hit is fully recoverable. Idempotent by
     accession (INSERT OR IGNORE): overlapping rescan chunks never duplicate rows.
 
@@ -351,11 +396,9 @@ def record_unparseable_hit(
     Returns True iff a new row was inserted (False = accession already recorded).
     """
     display = (src.get("display_names") or [""])[0]
-    ticker, _company, cik_dn = parse_display_name(display)
-    ciks = src.get("ciks", [])
-    cik = ciks[0] if ciks else cik_dn
+    ticker, _company, cik = filer(src)
     sics = src.get("sics", [])
-    filing_type = src.get("file_type") or (src.get("root_forms") or ["8-K"])[0]
+    filing_type = src.get("form") or (src.get("root_forms") or ["8-K"])[0]
     cur = conn.execute(
         """
         INSERT OR IGNORE INTO meta_unparseable_hits (
@@ -375,21 +418,18 @@ def record_unparseable_hit(
 
 
 # ---------------------------------------------------------------------------
-# Exhibit-99 capture (TASKBOARD B3) — candidates only
+# Press releases (Exhibit 99) — surfaced filings only
 # ---------------------------------------------------------------------------
 
-def extract_exhibit99_entries(index_html: bytes | str) -> list[tuple[str, str]]:
+def index_entries(index_html: bytes | str, type_prefix: str = "EX-99") -> list[tuple[str, str]]:
     """Parse a filing-index HTML page; return [(type, filename)] for every
-    Document Format Files row whose TYPE cell starts with 'EX-99'
+    Document Format Files row whose TYPE cell starts with type_prefix
     (case-insensitive), in table order.
 
-    TYPE-COLUMN MATCHING (TASKBOARD B3 / R8 lesson): the locator matches the
-    index's Type column, NOT filename patterns. fetch_sec_public_data.py's
-    filename-based EXHIBIT_PATTERNS (ALAB-calibrated) pulled 0 exhibits for the
-    BLZE 8-K (accession 0001628280-26-044804, see that case's inputs/fetch.log)
-    because its press release was named 'ex991backblazecoreweavepre.htm' —
-    words after the exhibit number defeat the `...\\.htm$` filename anchors —
-    while the Type cell said 'EX-99.1' all along. Row shape (>=5 cells,
+    The locator matches the index's Type column, not the filename. An earlier
+    filename pattern found no exhibit in the BLZE 8-K (0001628280-26-044804),
+    whose press release is named 'ex991backblazecoreweavepre.htm', although its
+    Type cell says 'EX-99.1'. Row shape (>=5 cells,
     Document=cells[2], Type=cells[3]) and the trailing-' iXBRL' strip mirror
     edgar_monitor.fetch_filing_index.
     """
@@ -400,7 +440,7 @@ def extract_exhibit99_entries(index_html: bytes | str) -> list[tuple[str, str]]:
         if len(cells) < 5:
             continue
         ftype = cells[3].strip()
-        if not ftype.upper().startswith("EX-99"):
+        if not ftype.upper().startswith(type_prefix):
             continue
         fname = re.sub(r"\s*iXBRL\s*$", "", cells[2]).strip()
         if fname:
@@ -410,16 +450,16 @@ def extract_exhibit99_entries(index_html: bytes | str) -> list[tuple[str, str]]:
 
 def fetch_exhibit_99_text(
     cik: str, adsh: str, session: requests.Session, log: logging.Logger,
-) -> tuple[str | None, str]:
-    """Fetch + clean the EX-99.* documents of one filing. Returns (text, note);
-    text is None on no-EX-99 / total failure, with the reason in note.
+) -> tuple[str | None, str | None]:
+    """Fetch the EX-99.* documents of one filing. Returns (text, problem). The problem says
+    what could not be fetched. Without a text and a problem, the filing has no EX-99.
 
-    Called ONLY for hits triaged as candidates (request-volume control,
-    TASKBOARD B3), and only AFTER the triage decision — so no outcome here can
-    alter a triage result. Multiple EX-99 docs are concatenated under
-    '[EX-99.N filename]' headers, capped at EXHIBIT_99_MAX_DOCS (overflow
-    logged + noted in the stored text). Text is FULL cleaned exhibit text
-    (fetch_document_body pipeline), never a truncated excerpt.
+    Called only for surfaced filings and only after the decision, so no outcome
+    here can change it. Multiple EX-99 docs are concatenated under
+    '[EX-99.N filename]' headers, capped at EXHIBIT_99_MAX_DOCS. The stored text
+    names the documents that are missing in it. The full text of each document is
+    stored, never a truncated excerpt. Nothing tells a press release from an error page
+    that SEC sends with HTTP 200 in its place, so such a page would be stored.
     """
     try:
         cik_int = str(int(cik))
@@ -435,11 +475,12 @@ def fetch_exhibit_99_text(
     if r is None:
         return None, "EX-99 index fetch failed"
     try:
-        entries = extract_exhibit99_entries(r.content)
+        entries = index_entries(r.content)
     except Exception as e:
         return None, f"EX-99 index parse failed: {e}"
     if not entries:
-        return None, EX99_NONE_NOTE
+        # Every index lists the 8-K itself. An error page with HTTP 200 does not.
+        return None, None if index_entries(r.content, "8-K") else "EX-99 index fetch failed: the answer is not a filing index"
 
     dropped = entries[EXHIBIT_99_MAX_DOCS:]
     entries = entries[:EXHIBIT_99_MAX_DOCS]
@@ -455,22 +496,18 @@ def fetch_exhibit_99_text(
         time.sleep(SEC_RATE_LIMIT_SLEEP)
         if text is None:
             failures.append(f"{ftype} {fname}: {err}")
-            log.warning(f"  {adsh}: EX-99 doc fetch failed ({ftype} {fname}: {err})")
+            parts.append(f"[{ftype} {fname} could not be fetched: {err}]")
         else:
             parts.append(f"[{ftype} {fname}] {text}")
-    if not parts:
-        return None, f"all {len(entries)} EX-99 fetch(es) failed: {'; '.join(failures)}"
+    problem = f"{len(failures)} of {len(entries)} EX-99 fetches failed: {'; '.join(failures)}" if failures else None
+    if len(failures) == len(entries):
+        return None, problem
     if dropped:
         parts.append(
             f"[{len(dropped)} additional EX-99 doc(s) beyond cap {EXHIBIT_99_MAX_DOCS} "
             f"not fetched: {', '.join(f for _, f in dropped)}]"
         )
-    note = f"fetched {len(parts) - (1 if dropped else 0)}/{len(entries)} EX-99 doc(s)"
-    if failures:
-        note += f"; failed: {'; '.join(failures)}"
-    if dropped:
-        note += f"; {len(dropped)} beyond cap skipped"
-    return "\n\n".join(parts), note
+    return "\n\n".join(parts), problem
 
 
 # ---------------------------------------------------------------------------
@@ -485,30 +522,33 @@ def main() -> int:
         pass
 
     ap = argparse.ArgumentParser(
-        description="Tier 6.3 weekly-scan runner: EDGAR fetch -> rule engine -> funnel_log.db (4 tables)."
+        description="Scan one week of Item 1.01 8-K filings and store the agreement types found in each."
     )
     ap.add_argument("--week", default=None,
                     help="ISO week label YYYY-WNN; scans Monday..Sunday of that week (US/Eastern dates).")
-    ap.add_argument("--start-date", default=None, help="YYYY-MM-DD; pair with --end-date (chunked scans).")
-    ap.add_argument("--end-date", default=None, help="YYYY-MM-DD; pair with --start-date.")
-    ap.add_argument("--scan-week", default=None,
-                    help="Explicit weekly_scans label for --start-date/--end-date runs (required if the "
-                         "range spans multiple ISO weeks). Ignored with --week.")
+    ap.add_argument("--start-date", default=None,
+                    help="YYYY-MM-DD; pair with --end-date to scan a part of one week.")
+    ap.add_argument("--end-date", default=None, help="YYYY-MM-DD, in the same week as --start-date.")
     ap.add_argument("--items", default=DEFAULT_ITEMS,
-                    help=f"Comma-separated 8-K Item codes to triage (default: {DEFAULT_ITEMS}; see docstring "
-                         "for why this does NOT default to config.items_to_monitor).")
+                    help=f"Comma-separated 8-K item codes (default: {DEFAULT_ITEMS}). The tags were written "
+                         "for Item 1.01.")
     ap.add_argument("--sic", default=None,
                     help="Comma-separated SIC codes. Default: config.default_sic_codes.")
     ap.add_argument("--config", default=DEFAULT_CONFIG,
                     help=f"Path to SIC/Item config YAML (default: {DEFAULT_CONFIG}).")
-    ap.add_argument("--db-path", default=str(DEFAULT_DB))
+    ap.add_argument("--db-path", default=str(DEFAULT_DB_PATH),
+                    help=f"SQLite file for the results; created if missing (default: {DEFAULT_DB_PATH}).")
+    ap.add_argument("--max-market-cap-mm", type=float, default=None,
+                    help="Hold back companies at or above this market cap, in millions of dollars. "
+                         "Off by default. Looks caps up with yfinance.")
     ap.add_argument("--cache-path", default=str(DEFAULT_CACHE),
                     help="Market-cap cache JSON (gitignored).")
     ap.add_argument("--refresh-caps", action="store_true",
                     help="Ignore market-cap cache; re-fetch via yfinance.")
     ap.add_argument("--allow-rescan", action="store_true",
                     help="Permit running a scan_week that already has a weekly_scans row "
-                         "(chunked backfill / recovery). Notes append; raw_count accumulates.")
+                         "(chunked backfill / recovery). Fetches the texts that are still missing. "
+                         "Notes append; raw_count accumulates.")
     ap.add_argument("--execute", action="store_true",
                     help="Actually fetch + write db. Default: dry run (print plan, no HTTP, no writes).")
     args = ap.parse_args()
@@ -519,15 +559,19 @@ def main() -> int:
     config_path = config_path_arg if config_path_arg.is_absolute() else REPO_ROOT / config_path_arg
     config = load_config(config_path)
 
-    items = [i.strip() for i in args.items.split(",") if i.strip()]
-    if args.sic:
-        sic_set = {s.strip() for s in args.sic.split(",") if s.strip()}
-    else:
-        sic_set = {str(s) for s in config["default_sic_codes"]}
+    items = parse_item_codes(args.items)
+    sic_set = parse_sic_codes(args.sic, config)
+    if args.max_market_cap_mm is not None and not 0 < args.max_market_cap_mm < math.inf:
+        _refuse("--max-market-cap-mm must be a number above 0")
     excerpt_max_chars = int(config.get("excerpt_max_chars", 300))
 
     db_path = Path(args.db_path).resolve()
-    cache_path = Path(args.cache_path).resolve()
+    try:
+        if db_path.exists() and not is_scan_database(db_path):
+            _refuse(f"{db_path} was not made by this version of the script; nothing was changed. "
+                    "Use --db-path to start a new file")
+    except sqlite3.Error as e:
+        _refuse(f"{db_path} cannot be read: {e}")
     scan_date = datetime.now(NY_TZ).date().isoformat()
 
     def _rel(p: Path) -> str:
@@ -538,136 +582,156 @@ def main() -> int:
 
     # ---- Plan ----
     print("=" * 72)
-    print("Weekly scan runner - plan (Tier 6.3, TASKBOARD B1)")
+    print("Weekly scan - plan")
     print("=" * 72)
     print(f"scan_week:    {scan_week}")
     print(f"Date range:   {start_date} to {end_date} (US/Eastern; scan_date={scan_date})")
-    print(f"Items:        {items}  (funnel triage default is 1.01-only; see docstring)")
+    print(f"Items:        {items}")
     print(f"SIC codes:    {sorted(sic_set)}")
     print(f"DB:           {_rel(db_path)}")
-    print(f"Cap cache:    {_rel(cache_path)} (refresh={args.refresh_caps})")
-    print(f"Triage:       rule_engine.classify() on FULL 8-K body (Tier 6.2 P1 lesson); "
-          f"method={TRIAGE_METHOD!r}")
-    print(f"Query:        edgar_monitor.fetch_item_hits (q=\"Item N.NN\" phrase + _source.items "
-          f"post-filter; items= URL param has an EDGAR caching bug)")
-    print(f"Cap-band:     ACTIVE for survivors (oversized_marker at >= $5B; cap_resolved=0 on fetch miss)")
-    print(f"Unparseable:  metadata-unparseable hits -> meta_unparseable_hits side table (recoverable), "
-          f"reported separately as meta_unparseable=N, NOT in sic_match_count (TASKBOARD B6)")
-    print(f"Exhibit 99:   fetched for CANDIDATE hits only (filing-index Type=EX-99* match, "
-          f"max {EXHIBIT_99_MAX_DOCS} docs) -> raw_hits.exhibit_99_text; no-EX-99/failure keeps NULL + "
-          f"notes record, NEVER alters triage (TASKBOARD B3)")
+    print(f"Tagging:      rule_engine.triage() on the full filing text; method={TRIAGE_METHOD}")
+    if args.max_market_cap_mm is None:
+        print("Market cap:   no limit")
+    else:
+        print(f"Market cap:   hold back companies at or above ${args.max_market_cap_mm:,.0f} million")
+    row = None
     if db_path.exists():
-        conn = sqlite3.connect(str(db_path))
+        conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
         row = conn.execute(
-            "SELECT scan_date, raw_count, candidate_count, sic_match_count FROM weekly_scans WHERE scan_week = ?",
+            "SELECT scan_date, raw_count, candidate_count, sic_match_count, scan_status "
+            "FROM weekly_scans WHERE scan_week = ?",
             (scan_week,),
         ).fetchone()
-        has_unpar_tbl = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta_unparseable_hits'"
-        ).fetchone() is not None
-        unpar_wk = conn.execute(
-            "SELECT COUNT(*) FROM meta_unparseable_hits WHERE scan_week = ?", (scan_week,)
-        ).fetchone()[0] if has_unpar_tbl else None
         conn.close()
         if row:
-            print(f"weekly_scans: row EXISTS for {scan_week} (scan_date={row[0]}, raw={row[1]}, "
-                  f"sic_match={row[3]}, candidates={row[2]}) -> requires --allow-rescan")
+            print(f"weekly_scans: row EXISTS for {scan_week} (status={row[4]}, scan_date={row[0]}, raw={row[1]}, "
+                  f"sic_match={row[3]}, candidates={row[2]})"
+                  + (" -> can be run again" if row[4] == "failed" else " -> requires --allow-rescan"))
         else:
             print(f"weekly_scans: no row for {scan_week} (fresh scan)")
-        if not has_unpar_tbl:
-            print(f"meta_unparseable_hits: MISSING -> run scripts/migrate_b6_meta_unparseable.py before --execute")
-        else:
-            print(f"meta_unparseable_hits: present; {unpar_wk} row(s) already recorded for {scan_week}")
     else:
-        print(f"WARNING: db not found at {_rel(db_path)} (run scripts/init_funnel_log.py + migrations first)")
+        print("weekly_scans: the database does not exist yet; --execute creates it")
     print("=" * 72)
 
     if not args.execute:
         print("\n[dry run] No HTTP calls, no db writes. Re-run with --execute to scan.")
         return 0
 
+    if row and row[4] != "failed" and not args.allow_rescan:
+        _refuse(f"{scan_week} was already scanned (status={row[4]}); pass --allow-rescan to scan it again "
+                "(notes append, raw_count accumulates)")
+
+    try:
+        edgar_user_agent()
+    except MissingContactError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
     # ---- Execute ----
     t0 = time.time()
     run_ts_compact = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
-    log, log_path = setup_logging(REPO_ROOT / "signals" / "cache", run_ts_compact)
+    log, log_path = setup_logging(LOG_DIR, run_ts_compact)
     log.info("==== run_weekly_scan started ====")
     log.info(f"scan_week={scan_week} range={start_date}..{end_date} items={items} sic_n={len(sic_set)}")
 
-    if not db_path.exists():
-        log.error(f"db not found: {db_path} — run scripts/init_funnel_log.py + migrate scripts first")
-        return 1
-    conn = sqlite3.connect(str(db_path))
-    conn.execute("PRAGMA foreign_keys = ON;")
-    tri_cols = {r[1] for r in conn.execute("PRAGMA table_info(triage_decisions)").fetchall()}
-    if "cap_resolved" not in tri_cols:
-        log.error("triage_decisions.cap_resolved missing — run scripts/migrate_tier62_cap_resolved.py first")
+    try:
+        with suppress(FileExistsError):  # an earlier run made it, or one that started at the same moment
+            create_database(db_path)
+            log.info(f"created {db_path}")
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("PRAGMA foreign_keys = ON;")
+        run_id = start_run(conn, scan_week, scan_date, start_date, end_date, items, sic_set)
+    except (sqlite3.Error, OSError) as e:
+        _refuse(f"{db_path} cannot be written: {e}")
+    run_label = f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}]"
+    try:
+        run = scan_and_store(conn, args, scan_week, scan_date, start_date, end_date, items, sic_set,
+                             excerpt_max_chars, log)
+        week = finish_run(conn, run_id, run["status"], f"{run_label} {run['note']}", round(time.time() - t0, 1),
+                          raw_count=run["raw_count"], error=run["error"])
+    except KeyboardInterrupt:
+        code, word, error = 130, "STOPPED", "stopped with Ctrl-C"
+    except EdgarSearchError as e:
+        code, word, error = 1, "FAILED", str(e)
+        log.error(f"SCAN FAILED: {e}")
+    except Exception as e:
+        code, word, error = 1, "FAILED", f"{type(e).__name__}: {e}"
+        log.exception("SCAN FAILED")
+    else:
         conn.close()
-        return 1
-    db_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-    if "meta_unparseable_hits" not in db_tables:
-        log.error("meta_unparseable_hits table missing — run scripts/migrate_b6_meta_unparseable.py first (TASKBOARD B6)")
-        conn.close()
-        return 1
+        log.info("==== run_weekly_scan complete ====")
+        print_summary(scan_week, start_date, end_date, items, run, week)
+        print(f"  database:        {_rel(db_path)}")
+        print(f"  log:             {_rel(log_path)}")
+        return 0
+    conn.rollback()  # a half-stored filing; the finished ones are committed
+    finish_run(conn, run_id, "failed", f"{run_label} {word}: {error}", round(time.time() - t0, 1), error=error)
+    conn.close()
+    print()
+    print(f"{word}: the scan of {scan_week} did not finish. This is not an empty week. "
+          f"Run the same command again to complete it.", file=sys.stderr)
+    return code
 
-    existing_week = conn.execute(
-        "SELECT raw_count, notes FROM weekly_scans WHERE scan_week = ?", (scan_week,)
-    ).fetchone()
-    if existing_week and not args.allow_rescan:
-        log.error(
-            f"weekly_scans already has a row for {scan_week}; re-run with --allow-rescan to upsert "
-            f"(notes append, raw_count accumulates). The {BASELINE_WEEK} baseline row should "
-            f"normally never be rescanned."
-        )
-        conn.close()
-        return 1
 
-    cap_cache = _load_cache(cache_path)
+def scan_and_store(
+    conn: sqlite3.Connection, args: argparse.Namespace, scan_week: str, scan_date: str, start_date: str,
+    end_date: str, items: list[str], sic_set: set[str], excerpt_max_chars: int, log: logging.Logger,
+) -> dict:
+    """Search, then read, tag and store each filing. Returns the figures of this run.
+
+    Raises EdgarSearchError if the search did not finish or SEC refuses to give the
+    filings. The ones stored before that stay, and the next run skips them.
+    """
+    cache_path = Path(args.cache_path).resolve()
+    cap_cache = _load_cache(cache_path) if args.max_market_cap_mm is not None else {}
     session = requests.Session()
 
     # ---- Phase 1: hit retrieval (per item), merge unique accessions ----
-    merged: dict[str, dict] = {}  # adsh -> {"hit": hit, "trigger_item": first queried item that matched}
+    all_hits: list[dict] = []
+    trigger_items: dict[str, str] = {}  # adsh -> first queried item that matched
     cap_hit_any = False
     for item in items:
         log.info(f"---- Querying Item {item} ----")
         hits, cap_hit = fetch_item_hits(item, start_date, end_date, session, log)
         cap_hit_any = cap_hit_any or cap_hit
+        all_hits += hits
         for h in hits:
-            adsh = h.get("_source", {}).get("adsh")
-            if adsh and adsh not in merged:
-                merged[adsh] = {"hit": h, "trigger_item": item}
+            trigger_items.setdefault(h["_source"]["adsh"], item)
         time.sleep(SEC_RATE_LIMIT_SLEEP)
-    raw_count_run = len(merged)
+    filings = one_hit_per_filing(all_hits)
+    raw_count_run = len(filings)
     log.info(f"retrieved {raw_count_run} unique accessions across items={items} (pre-SIC)")
     if cap_hit_any:
         log.warning(
             f"PAGINATION CAP HIT ({PAGINATION_MAX_HITS}): result set truncated — raw_count under-counts; "
-            f"chunk this week via --start-date/--end-date + --scan-week + --allow-rescan"
+            f"scan fewer days at a time with --start-date, --end-date and --allow-rescan"
         )
 
-    # ---- Phase 2: SIC filter (client-side, pre-storage; see 'wrong_sic' reconcile note) ----
-    sic_matched_hits, sic_unmatched_n = filter_by_sic([v["hit"] for v in merged.values()], sic_set)
-    matched_adsh = {h["_source"]["adsh"] for h in sic_matched_hits if h.get("_source", {}).get("adsh")}
-    log.info(f"SIC filter: {len(matched_adsh)} matched, {sic_unmatched_n} filtered out (counted only, not stored)")
+    # ---- Phase 2: SIC filter ----
+    matched, no_sic = filter_by_sic(filings, sic_set, log)
+    log.info(f"SIC filter: {len(matched)} matched, {raw_count_run - len(matched)} filtered out (counted only, not stored), "
+             f"{no_sic} of them because EDGAR gave no SIC code")
 
-    # ---- Phase 3: per-hit body fetch + market cap + classify + insert ----
+    # ---- Phase 3: fetch, tag and store each filing ----
     counters = {
-        "inserted": 0, "triaged": 0, "candidates": 0, "skipped_existing": 0,
-        "meta_unparseable": 0, "unparseable_new": 0, "unparseable_existing": 0,
-        "fetch_failed": 0, "recovered_triage": 0,
+        "inserted": 0, "decided_again": 0, "candidates": 0, "skipped_existing": 0,
+        "meta_unparseable": 0, "unparseable_new": 0, "fetch_failed": 0,
         "exhibit99_fetched": 0, "exhibit99_none": 0, "exhibit99_failed": 0,
     }
     candidate_tickers: list[str] = []
     exhibit99_failures: list[str] = []
 
-    for adsh, entry in merged.items():
-        if adsh not in matched_adsh:
-            continue
-        src = entry["hit"].get("_source", {})
-        trigger_item = entry["trigger_item"]
-        display = (src.get("display_names") or [""])[0]
-        ticker, company, cik_dn = parse_display_name(display)
-        ciks = src.get("ciks", [])
-        cik = ciks[0] if ciks else cik_dn
+    for hit in matched:
+        src = hit["_source"]
+        adsh = src["adsh"]
+        trigger_item = trigger_items[adsh]
+        ticker, company, cik = filer(src)
+        stored = conn.execute(
+            "SELECT ticker, company_name, cik, body_text, rejection_label, manual_override "
+            "FROM raw_hits JOIN triage_decisions USING (accession_number) WHERE accession_number = ?", (adsh,)
+        ).fetchone()
+        if stored and not (ticker and cik):  # an earlier search result had them
+            ticker, company, cik = stored[:3]
         if not ticker or not cik:
             counters["meta_unparseable"] += 1
             reason = f"unparseable FTS metadata: ticker={ticker!r}, cik={cik!r}"
@@ -676,230 +740,168 @@ def main() -> int:
             if newly:
                 counters["unparseable_new"] += 1
                 log.warning(
-                    f"[unparseable] {adsh}: {reason} (display={display!r}) — cannot enter raw_hits "
-                    f"(ticker/cik NOT NULL); persisted to meta_unparseable_hits for recovery (TASKBOARD B6)"
+                    f"[unparseable] {adsh}: {reason} (company={company!r}) — cannot enter raw_hits "
+                    f"(ticker/cik NOT NULL); persisted to meta_unparseable_hits for recovery"
                 )
             else:
-                counters["unparseable_existing"] += 1
                 log.info(f"[unparseable] {adsh}: already recorded in meta_unparseable_hits — skipped")
             continue
 
-        exists_raw = conn.execute(
-            "SELECT 1 FROM raw_hits WHERE accession_number = ?", (adsh,)
-        ).fetchone() is not None
-        exists_tri = conn.execute(
-            "SELECT 1 FROM triage_decisions WHERE accession_number = ?", (adsh,)
-        ).fetchone() is not None
-        if exists_raw and exists_tri:
+        body, label, by_a_person = stored[3:] if stored else (None, None, False)
+        if by_a_person or (body is not None and label != OVER_MARKET_CAP):
             counters["skipped_existing"] += 1
-            log.info(f"[skip] {adsh} ({ticker}): already ingested + triaged")
+            log.info(f"[skip] {adsh} ({ticker}): already stored")
             continue
-        if exists_raw and not exists_tri:
-            counters["recovered_triage"] += 1
-            log.warning(f"[recover] {adsh} ({ticker}): raw_hits row exists without triage — re-classifying")
+        if stored:
+            log.info(f"[again] {adsh} ({ticker}): stored without its text, or held back by a market-cap limit")
 
-        # Full body fetch (classification input; Tier 6.2 P1 lesson)
-        log.info(f"[body] {ticker} {adsh}: fetching filing index + primary 8-K")
-        filename, idx_err = fetch_filing_index(cik, adsh, session, log)
-        time.sleep(SEC_RATE_LIMIT_SLEEP)
-        body: str | None = None
-        body_err: str | None = f"index: {idx_err}" if filename is None else None
-        if filename is not None:
-            body, doc_err = fetch_document_body(cik, adsh, filename, session, log)
-            time.sleep(SEC_RATE_LIMIT_SLEEP)
-            if body is None:
-                body_err = f"doc: {doc_err}"
+        # The tagger reads the full filing, never the search excerpt.
+        body_err = None
+        if body is None:
+            log.info(f"[body] {ticker} {adsh}: fetching filing index + primary 8-K")
+            body, body_err = fetch_main_document(cik, adsh, session, log)
+        if body is None and stored:
+            counters["fetch_failed"] += 1
+            log.warning(f"[{ticker}] {adsh}: body fetch failed again ({body_err}) — still surfaced")
+            continue
 
-        # Market cap (yfinance-only, cached; written into raw_hits at insert)
-        cap_mm = get_market_cap_mm(
-            ticker, cap_cache, refresh=args.refresh_caps,
-            log=lambda m: log.warning(m.removeprefix("WARNING: ")),
-        )
+        cap_mm = None
+        if args.max_market_cap_mm is not None:
+            cap_mm = get_market_cap_mm(
+                ticker, cap_cache, refresh=args.refresh_caps,
+                log=lambda m: log.warning(m.removeprefix("WARNING: ")),
+            )
 
+        tags = ()
         if body is not None:
-            res = classify(body, cap_mm)
+            res = triage(body, cap_mm, args.max_market_cap_mm)
+            tags = res.tags
             excerpt = extract_item_section(body, trigger_item, excerpt_max_chars)
             if excerpt.startswith("["):
                 fetch_status, fetch_error = "partial", f"display-excerpt extraction: {excerpt}"
             else:
                 fetch_status, fetch_error = "success", None
-            is_cand = res.is_candidate
-            rej_label = res.rejection_label
+            is_cand = res.surfaced
+            rej_label = None if res.surfaced else res.reason
             cap_resolved = res.cap_resolved
-            evidence = (
-                f"{res.evidence_prose(TRIAGE_METHOD)} "
-                f"[classified from full body, {len(body)} chars; {RUNNER_TAG} scan {scan_week}]"
+            evidence = f"{res.reason}: " + (
+                "; ".join(f"{t.tag} {t.phrase!r} at {t.start}-{t.end}" for t in tags) or "no known agreement type"
             )
-            for w in res.warnings:
-                log.warning(f"[{ticker}] {w}")
         else:
             counters["fetch_failed"] += 1
             excerpt = f"[body unavailable: {body_err}]"
             fetch_status, fetch_error = "failed", body_err
-            # Bias-to-human-review: never silently drop on a fetch failure. Content
-            # markers precede cap-band, so cap-band is NOT applied to an unread body.
-            is_cand, rej_label, cap_resolved = 1, None, 0
-            evidence = (
-                f"{TRIAGE_METHOD}: body unavailable ({body_err}); bias-to-human-review — surfaced as "
-                f"candidate WITHOUT content-marker evaluation (cap-band skipped: content markers "
-                f"precede it; cap_resolved=0) [{RUNNER_TAG} scan {scan_week}]"
-            )
+            # Nobody has read this filing, so nothing may hold it back.
+            is_cand, rej_label, cap_resolved = True, None, None
+            evidence = f"body_unavailable: {body_err}"
             log.warning(f"[{ticker}] {adsh}: body fetch failed ({body_err}) — surfacing to human review")
 
-        # Exhibit-99 capture (TASKBOARD B3): CANDIDATES only (request-volume
-        # control). Triage (is_cand/rej_label/cap_resolved) is already decided
-        # above, so nothing in this block can alter it — any failure keeps
-        # exhibit_99_text NULL with the reason in notes + log. exists_tri is
-        # always False here (ingested+triaged hits `continue`d earlier), so
-        # pre-B3 / prior-week rows are never re-fetched (no historical backfill).
+        # Press releases, for surfaced filings only, to keep the number of requests
+        # down. The decision is already made, so nothing here can change it.
         exhibit_99_text: str | None = None
         if is_cand:
             log.info(f"[ex99] {ticker} {adsh}: locating EX-99 exhibits via filing-index Type column")
             try:
-                exhibit_99_text, ex_note = fetch_exhibit_99_text(cik, adsh, session, log)
+                exhibit_99_text, problem = fetch_exhibit_99_text(cik, adsh, session, log)
+            except EdgarSearchError:  # SEC refuses: stop now, the next run reads this filing again
+                raise
             except Exception as e:  # defensive: an exhibit bug must never kill the scan loop
-                exhibit_99_text, ex_note = None, f"EX-99 fetch raised {type(e).__name__}: {e}"
-            if exhibit_99_text is not None:
-                counters["exhibit99_fetched"] += 1
-                log.info(f"[ex99] {ticker} {adsh}: {ex_note} ({len(exhibit_99_text)} chars)")
-            elif ex_note == EX99_NONE_NOTE:
-                counters["exhibit99_none"] += 1
-                log.info(f"[ex99] {ticker} {adsh}: {ex_note} — exhibit_99_text stays NULL")
-            else:
+                problem = f"EX-99 fetch raised {type(e).__name__}: {e}"
+            if problem:
                 counters["exhibit99_failed"] += 1
-                exhibit99_failures.append(f"{ticker} {adsh}: {ex_note}")
-                log.warning(f"[ex99] {ticker} {adsh}: {ex_note} — exhibit_99_text stays NULL (triage unchanged)")
+                exhibit99_failures.append(f"{ticker} {adsh}: {problem}")
+                log.warning(f"[ex99] {ticker} {adsh}: {problem} (triage unchanged)")
+            elif exhibit_99_text is None:
+                counters["exhibit99_none"] += 1
+                log.info(f"[ex99] {ticker} {adsh}: no EX-99 exhibit in filing index")
+            else:
+                counters["exhibit99_fetched"] += 1
+                log.info(f"[ex99] {ticker} {adsh}: fetched ({len(exhibit_99_text)} chars)")
 
-        filing_type = src.get("file_type") or (src.get("root_forms") or ["8-K"])[0]
+        filing_type = src.get("form") or (src.get("root_forms") or ["8-K"])[0]
         sics = src.get("sics", [])
 
-        if not exists_raw:
-            conn.execute(
-                """
-                INSERT INTO raw_hits (
-                    scan_week, scan_date, accession_number, cik, ticker, company_name,
-                    filing_type, filed_date, items, sic_code, market_cap_millions,
-                    body_excerpt, exhibit_99_text, fetch_status, fetch_error
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    scan_week, scan_date, adsh, cik, ticker, company,
-                    filing_type, src.get("file_date", ""), json.dumps(src.get("items", [])),
-                    sics[0] if sics else None, cap_mm,
-                    excerpt,
-                    exhibit_99_text,  # TASKBOARD B3: EX-99 full text for candidates; NULL for rejects / no-EX-99 / fetch failure
-                    fetch_status, fetch_error,
-                ),
-            )
-            counters["inserted"] += 1
-        elif exhibit_99_text is not None:
-            # Recovered-triage crash completion (raw row from an interrupted run
-            # of THIS scan, exhibit column still empty): fill only if NULL —
-            # never overwrites, and prior-week rows can't reach here (their
-            # triage rows exist, so they were skipped above).
-            conn.execute(
-                "UPDATE raw_hits SET exhibit_99_text = ? "
-                "WHERE accession_number = ? AND exhibit_99_text IS NULL",
-                (exhibit_99_text, adsh),
-            )
-        if not exists_tri:
-            conn.execute(
-                """
-                INSERT INTO triage_decisions (
-                    accession_number, rejection_label, is_candidate, triage_method,
-                    triage_evidence, manual_override, override_reason, cap_resolved
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (adsh, rej_label, is_cand, TRIAGE_METHOD, evidence, 0, None, cap_resolved),
-            )
-            counters["triaged"] += 1
-            if is_cand:
-                counters["candidates"] += 1
-                candidate_tickers.append(ticker)
-                log.info(f"[CANDIDATE] {ticker} {adsh} cap_mm={cap_mm} — surfaced for human §0–§8 review")
-            else:
-                log.info(f"[reject] {ticker} {adsh}: {rej_label}")
+        for table in ("agreement_tags", "triage_decisions", "raw_hits"):  # replace what an unread filing left
+            conn.execute(f"DELETE FROM {table} WHERE accession_number = ?", (adsh,))
+        conn.execute(
+            """
+            INSERT INTO raw_hits (
+                scan_week, scan_date, accession_number, cik, ticker, company_name,
+                filing_type, filed_date, items, sic_code, market_cap_millions,
+                body_excerpt, body_text, exhibit_99_text, fetch_status, fetch_error
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                scan_week, scan_date, adsh, cik, ticker, company,
+                filing_type, src.get("file_date") or "", json.dumps(src.get("items") or []),
+                sics[0] if sics else None, cap_mm,
+                excerpt, body, exhibit_99_text,
+                fetch_status, fetch_error,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO triage_decisions (
+                accession_number, rejection_label, is_candidate, triage_method,
+                triage_evidence, manual_override, override_reason, cap_resolved
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (adsh, rej_label, is_cand, TRIAGE_METHOD, evidence, 0, None, cap_resolved),
+        )
+        conn.executemany(
+            "INSERT INTO agreement_tags (accession_number, tag, tag_group, phrase, start_char, end_char) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(adsh, t.tag, t.group, t.phrase, t.start, t.end) for t in tags],
+        )
+        counters["decided_again" if stored else "inserted"] += 1
+        if is_cand:
+            counters["candidates"] += 1
+            candidate_tickers.append(ticker)
+            log.info(f"[surfaced] {ticker} {adsh}: {evidence}")
+        else:
+            log.info(f"[held back] {ticker} {adsh}: {evidence}")
         conn.commit()  # per-hit transaction: crash-safe, rerun skips completed hits
 
-    _save_cache(cache_path, cap_cache)
+    if args.max_market_cap_mm is not None:
+        _save_cache(cache_path, cap_cache)
 
-    # ---- Phase 4: weekly_scans upsert (db-derived stages recomputed; raw accumulates) ----
-    agg = recompute_week(conn, scan_week)
-    scan_status = "success" if (
-        counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
-    ) else "partial"
-    duration = round(time.time() - t0, 1)
-    note_line = (
-        f"[{RUNNER_TAG} {scan_date} range {start_date}..{end_date} items={','.join(items)}] "
-        f"raw={raw_count_run} sic_match={agg['sic_match_count']} preparse_matched={len(matched_adsh)} "
-        f"inserted={counters['inserted']} skipped_existing={counters['skipped_existing']} "
+    complete = counters["fetch_failed"] == 0 and counters["meta_unparseable"] == 0 and not cap_hit_any
+    note = (
+        f"raw={raw_count_run} preparse_matched={len(matched)} no_sic={no_sic} "
+        f"inserted={counters['inserted']} decided_again={counters['decided_again']} "
+        f"skipped_existing={counters['skipped_existing']} "
         f"meta_unparseable={counters['meta_unparseable']}(new={counters['unparseable_new']}) "
-        f"fetch_failed={counters['fetch_failed']} recovered_triage={counters['recovered_triage']} "
+        f"fetch_failed={counters['fetch_failed']} "
         f"exhibit99_fetched={counters['exhibit99_fetched']} exhibit99_none={counters['exhibit99_none']} "
         f"exhibit99_failed={counters['exhibit99_failed']} "
         f"candidates_new={counters['candidates']}"
         + (f" candidates={candidate_tickers}" if candidate_tickers else "")
         + (f" exhibit99_failures={exhibit99_failures}" if exhibit99_failures else "")
         + (" PAGINATION-CAP-HIT(raw under-counts; chunk the range)" if cap_hit_any else "")
-        + "; sic_match=weekly_scans.sic_match_count (raw_hits rows persisted for the week; the commit-message "
-          "figure), preparse_matched=this run's SIC-matched accessions before metadata parse; meta_unparseable "
-          "persisted to meta_unparseable_hits (recoverable), reported separately and NOT in sic_match_count "
-          "(TASKBOARD B6); raw_count=pre-SIC unique accessions, accumulates across rescans (W21 baseline row was "
-          "SIC-filtered pass-through); cap_match_count = triaged - oversized_marker (cap-band ACTIVE); "
-          "exhibit_99_text populated for NEW candidates only since TASKBOARD B3 (filing-index Type=EX-99* match, "
-          "full cleaned text; no-EX-99/failure keeps NULL and never alters triage; no historical backfill)"
     )
-    if existing_week:
-        raw_total = existing_week[0] + raw_count_run
-        notes = (existing_week[1] + " | " if existing_week[1] else "") + note_line
-    else:
-        raw_total = raw_count_run
-        notes = note_line
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO weekly_scans (
-            scan_week, scan_date, raw_count, parsed_count, sic_match_count,
-            cap_match_count, triaged_count, candidate_count,
-            rejection_distribution, scan_status, scan_duration_seconds, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            scan_week, scan_date, raw_total, agg["parsed_count"], agg["sic_match_count"],
-            agg["cap_match_count"], agg["triaged_count"], agg["candidate_count"],
-            json.dumps(agg["rejection_distribution"], sort_keys=True),
-            scan_status, duration, notes,
-        ),
-    )
-    conn.commit()
-    conn.close()
+    return {
+        **counters, "status": "success" if complete else "partial", "note": note, "raw_count": raw_count_run,
+        "matched": len(matched), "no_sic": no_sic, "candidate_tickers": candidate_tickers,
+        "error": f"cut off: EDGAR lists more than {PAGINATION_MAX_HITS} hits" if cap_hit_any else None,
+    }
 
-    log.info("==== run_weekly_scan complete ====")
+
+def print_summary(scan_week: str, start_date: str, end_date: str, items: list[str], run: dict, week: dict) -> None:
     print()
-    print("Done.")
-    print(f"  scan_week:       {scan_week} ({start_date} .. {end_date})")
-    print(f"  raw (pre-SIC):   {raw_count_run} this run (weekly_scans.raw_count={raw_total})")
-    print(f"  SIC-matched:     {agg['sic_match_count']} persisted to raw_hits "
-          f"(= weekly_scans.sic_match_count, the commit-message figure)")
-    print(f"                   this run: {len(matched_adsh)} pre-parse matched -> {counters['inserted']} new "
-          f"raw_hits, {counters['skipped_existing']} already ingested")
-    print(f"  meta-unparseable:{counters['meta_unparseable']} this run "
-          f"({counters['unparseable_new']} newly persisted to meta_unparseable_hits, "
-          f"{counters['unparseable_existing']} already recorded) — recoverable, separate from sic_match_count (B6)")
-    print(f"  triaged:         {counters['triaged']} new decisions (method={TRIAGE_METHOD}; "
-          f"{counters['fetch_failed']} body-fetch failures surfaced as candidates)")
-    print(f"  candidates:      {agg['candidate_count']} for the week"
-          + (f" — this run: {candidate_tickers}" if candidate_tickers else ""))
-    print(f"  exhibit-99:      {counters['exhibit99_fetched']} fetched, {counters['exhibit99_none']} no-EX-99, "
-          f"{counters['exhibit99_failed']} failed (candidates only; failures keep NULL, triage unchanged; "
-          f"TASKBOARD B3)")
-    print(f"  rejection dist:  {json.dumps(agg['rejection_distribution'], sort_keys=True)}")
-    print(f"  weekly_scans:    upserted {scan_week} (status={scan_status}, {duration}s)")
-    # Copy-paste commit summary — sic_match is the db column (TASKBOARD B6 reconcile); meta_unparseable separate.
-    print(f"  commit summary:  weekly scan {scan_week}: raw={raw_total}, sic_match={agg['sic_match_count']}, "
-          f"triaged={agg['triaged_count']}, candidates={agg['candidate_count']}, "
-          f"meta_unparseable={counters['meta_unparseable']}")
-    print(f"  Log:             {_rel(log_path)}")
-    return 0
+    print(f"{scan_week} ({start_date} .. {end_date}): {week['scan_status']}")
+    for gap in week["gaps"]:
+        print(f"  missing:         {gap}")
+    print(f"  filings found:   {run['raw_count']} with Item {'/'.join(items)}, {run['matched']} in the watched industries")
+    print(f"  no SIC code:     {run['no_sic']} (EDGAR gave no industry code, so they are left out; the log names them)")
+    print(f"  stored this run: {run['inserted']} new, {run['decided_again']} decided again, "
+          f"{run['skipped_existing']} already stored, "
+          f"{run['meta_unparseable']} without a ticker or CIK (kept in meta_unparseable_hits)")
+    print(f"  not read:        {run['fetch_failed']} (text could not be fetched; surfaced anyway)")
+    print(f"  surfaced:        {week['candidate_count']} of {week['triaged_count']} for the week"
+          + (f"; this run: {', '.join(run['candidate_tickers'])}" if run["candidate_tickers"] else ""))
+    print(f"  held back:       {json.dumps(week['rejection_distribution'], sort_keys=True)}")
+    print(f"  press releases:  fetched for {run['exhibit99_fetched']} filings, {run['exhibit99_none']} filings had none, "
+          f"not complete for {run['exhibit99_failed']} filings (the log names them)")
 
 
 if __name__ == "__main__":

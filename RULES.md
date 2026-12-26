@@ -1,293 +1,423 @@
-# Triage Rule Engine — Predicate & Priority Reference (Phase 1A Tier 6.2)
+# The rules
 
-Authoritative documentation for `scripts/rule_engine.py`, the deterministic 8-K
-triage classifier. The engine replaced the hardcoded `ticker -> rejection_label`
-dict in `scripts/migrate_week1_baseline.py` (now retired to a golden fixture /
-reference). Regression contract: `tests/test_rule_engine_regression.py` (R1: the
-engine reproduces all 18 committed Week-1 golden labels; R5: cap-band is reachable
-on all three branches).
+How Harbinger reads a filing: which types of agreement it names (`src/harbinger/rule_engine.py`),
+who signed which contract (`signings.py`), and the pile that follows from both (`piles.py`).
+All of it is fixed word patterns on the full text of the filing's main document.
 
-## What the engine does (and does NOT do)
+A tag is a type of agreement, such as `supply` or `debt`, that the rules found in the text by its name.
+The tags of business contracts are called commercial, and those of loans, share sales, mergers and the
+like are called noise. [The tables](#the-tags) have all of them.
 
-- **Does:** reject hits that match a known non-partnership **content marker**
-  (financing / debt / M&A / SPAC / IP), then apply a **cap-band** filter to the
-  survivors. Output: `(is_candidate, rejection_label, cap_resolved)`.
-- **Does NOT:** positively detect partnerships. Survivors are surfaced for human
-  §0–§8 review — the human is the judgment layer. Per Phase 5 (permanently
-  vetoed), there is **no LLM judgment anywhere in the rejection path**.
+## The three piles
 
-## Determinism
+| The filing has | Pile | `reason` in the JSON output |
+|---|---|---|
+| a sentence under Item 1.01 that says [the company signed a contract or changed one](#who-signed), and its name has a commercial tag | worth reading | `commercial_tag` |
+| a commercial tag, but no such sentence, or only one that tells an old story | unsure | `commercial_tag` |
+| no tag at all, because the rules cannot say what kind of agreement it is | unsure | `no_tag` |
+| no text that could be read | unsure | `text_unavailable` |
+| only noise tags | noise | `noise_only` |
 
-The same `(body_text, market_cap_millions)` always yields the same output. No
-randomness, no wall-clock, no network inside the engine. Market cap is fetched
-separately (`scripts/fetch_market_cap.py`) and passed IN, keeping the engine pure.
+A noise tag never cancels a commercial tag. A supply agreement stays visible even if the filing also
+mentions a loan or sells some shares.
 
-## Canonical classifier input
+A letter of intent needs the tag in its own name too, as in "Strategic Partnership Memorandum of
+Understanding". "A letter of intent for a Supply Agreement" is unsure.
 
-The engine classifies from the **full cleaned 8-K body**, persisted as committed
-fixtures under `tests/fixtures/week1_bodies/{accession}.txt` (built by
-`scripts/build_week1_fixtures.py`). The 300-char digest `body_excerpt` (a
-Component 3 *display* truncation) is **too short** — it hid BNZI's debt substance
-(loan agreement + senior convertible note) past the cut and caused the Tier 2.6
-`ma_marker` misclassification (see `EDGAR_MONITOR_CALIBRATION.md` → "Week 1 BNZI
-reclassification"). Lesson: classify from the full body, not the display excerpt.
+If a filing has only noise tags, but a sentence says that the company also signed a contract whose
+name the rules do not know, it stays noise and the reason gives that name. Moving such filings to
+"unsure" was tried on 169 of the [older filings](README.md#how-it-was-checked): about 30 moved, and all
+but one of them had no business contract. With the rules of today it would move 40 of the 209 filings of
+the week of 14 December 2026, and none of these has a business contract. Of the 172 filings of the week
+of 7 December, it would move 33, and one of these has a business contract.
 
----
+The order inside "worth reading" is signed, changed or renewed, letter of intent. Inside "unsure", a
+commercial name comes first. Of the others, those where SEC's item codes also report the purchase or
+sale of a business, a debt, a share sale, a change of shareholders' rights or a new owner (2.01, 2.03,
+3.02, 3.03, 5.01) come last. The codes never choose the pile. Among equals, the newest filing comes
+first.
 
-## Stage 1 — content markers (ordered; first match wins)
+The weekly scan script does not use the piles. It holds back a filing with the reason `noise_only` and
+surfaces the others, unless you set a [market-cap limit](#market-cap-limit).
 
-Each marker matches when `any(p in body for p in any_of)` **and**
-(`and_any_of` empty **or** `any(p in body for p in and_any_of)`). All phrases are
-lowercase substrings; the engine lowercases the body once.
+## Who signed
 
-Evaluation order is **load-bearing** (see "Priority order" below).
+The rules read the text under Item 1.01, or all of it if there is no such heading. A signature is
+"entered into", "signed" or "executed", and also "amended", "renewed", "extended" or "adopted" in front
+of "its", "our" or "the" contract. It can also be a date within seven days of the report, as in
+"the Supply Agreement, dated June 1, 2026, between the Company and Sample Wafers, Inc."
 
-| # | Marker | Predicate (any_of) | Extra (and_any_of) | Rationale | Evidence accession(s) |
-|---|---|---|---|---|---|
-| 1 | `spac_marker` | `sponsor` | one of `earnout` / `business combination` / `forfeiture` / `de-spac` | SPAC sponsor share settlement / earnout / forfeiture | NVTS `0001104659-26-065731` |
-| 2 | `ip_acquisition_marker` | `intellectual property purchase agreement` | — | IP / asset purchase (not a commercial partnership) | RMXI `0001213900-26-058408` |
-| 3 | `ma_marker` | `sale and purchase agreement` / `agreement and plan of merger` / `asset purchase agreement` / `merger agreement` / `membership interest purchase` | — | M&A / divestiture | SKIL `0001437749-26-017991` |
-| 4 | `debt_marker` | `senior notes` / `exchangeable senior notes` / `convertible senior notes` / `note purchase agreement` / `notes offering` / `credit agreement` / `credit increase` / `loan agreement` / `indenture` / `delayed draw` | — | debt: notes / credit facility / loan / indenture | ATHR, BDX, BNZI, CRWV, RDNW, SABR, SITM |
-| 5 | `financing_marker` | `underwriting agreement` / `securities purchase agreement` / `private placement` / `at-the-market` / `at the market` / `sales agreement` / `stock purchase agreement` / `registered direct` / `placement agent` / `pre-funded warrant` | — | equity / dilutive financing | CODX, EXYN, ICHR, IPWR, MOBX, NXL, QTI, RPID |
+If the sentence says only "an agreement (the "Supply Agreement")", the contract gets the name in the
+bracket. This works only if the bracket follows directly, and if the rest of the sentence does not
+speak of shares, a sales agent, or a job as an officer or director.
 
-(Full evidence accession list for debt/financing is inline in `rule_engine.py`.)
+A name is shown only if one sentence gives three proofs:
 
-### Excluded phrases (deliberate — prevent Week-1 false positives)
+1. The company or its subsidiary signed, and not somebody else that the filing tells about.
+2. The other side signed this contract. "A Supply Agreement with X" and "the Company and X entered into
+   a Supply Agreement" prove it. "A Supply Agreement under its licence with X" does not.
+3. The name is a complete company name with its legal form, such as Inc. or LLC.
 
-Full-body matching means boilerplate/exhibit text can leak a broad phrase into a
-hit of a different class. These phrases are **deliberately NOT** in the predicate
-sets:
+At the first party that cannot be read, the rules stop. Then there is no name, or only the names in
+front of that place, because a wrong name is worse than a missing one. Every name is copied from the
+filing. These are left out, because they are often on the company's side:
 
-- **bare `term loan`** — ICHR (an ATM *financing*) mentions "term loan"
-  incidentally in capitalization boilerplate. Excluded so ICHR is not mis-rejected
-  as debt. CRWV (genuine debt) still matches via `credit agreement` / `delayed draw`.
-- **bare `convertible note` / `convertible promissory note` / `senior convertible
-  note`** — MOBX (a *financing*: "Securities Purchase Agreement and Convertible
-  Note") carries a convertible note. Excluded so MOBX is not mis-rejected as debt.
-  BNZI (genuine debt) still matches via `loan agreement`.
-- **bare `intellectual property`** — appears in generic reps/warranties of ATHR,
-  NXL, SKIL. The IP marker requires the specific `intellectual property purchase
-  agreement` (RMXI) instead.
+- A subsidiary or an affiliate of the company, if the words next to its name say so, as in "Opco LLC, a
+  subsidiary of the Company". If the filing says it only in other words, it is shown as the other side.
+- A name in "Opco and certain other subsidiaries of the Company". It is left out, but it is no proof that
+  the company signed, because the bank or the buyer can stand there too.
+- A name that starts like the company's. In a file that you give yourself, Harbinger does not know who
+  filed it, so there such a name is shown.
+- A party that the filing calls a borrower, a guarantor, a merger sub or an operating partnership.
 
-Dropping these broad phrases costs **zero** debt/IP-hit coverage (every debt hit
-still matches via a kept phrase) while removing the only Week-1 cross-class leaks.
+Each contract gets a status: `signed`; `changed` for an amendment, a renewal or an extension, and for a
+contract that the company "adopted"; `letter_of_intent` for that, a memorandum of understanding, a term
+sheet or a non-binding agreement; `earlier` for an old story.
 
----
+It is an old story if the date of the contract is more than 60 days before the report, or if the filing
+says "had entered into", "previously amended" or "as previously disclosed", without a date or with one
+more than seven days before the report. The date can stand in front of the contract, or right behind it
+as in "the Supply Agreement with Sample, Inc. in March 2021". A month without a day counts as its last
+day, and a year as its end. The date of the report is on the cover page. In a text without it, only the
+words show an old story. Other words behind the contract do not count, so an old contract can look new.
 
-## Priority order (data-constrained)
+For a contract with a commercial tag, the first money amounts are copied too, at most three. They come
+from the text behind the name of the contract, up to the next signed contract. An amount needs
+thousands or a word such as "million". So "$12 per wafer", "$500 per month" and most prices of a share
+are left out.
 
-Order: **spac → ip → ma → debt → financing**.
+[README.md](README.md#how-it-was-checked) says how the names and the piles were compared with a
+reading of the filings.
 
-With **full-body** matching, several Week-1 hits genuinely match more than one
-marker, so priority is **data-forced** (this corrects an earlier, 300-char-excerpt
-based assessment that found "zero multi-match"):
+## The tags
 
-- **`debt` before `financing`** — forced by BNZI / SABR / SITM, whose bodies carry
-  both a debt phrase and a financing phrase but are debt:
-  - BNZI: `loan agreement` (debt) + `securities purchase agreement` (the Sept-2024
-    debt-to-equity conversion).
-  - SABR: `exchangeable senior notes` (debt) + `private placement`.
-  - SITM: `convertible senior notes` (debt) + `underwriting agreement`.
-- **`ip` before `financing`** — forced by RMXI: `intellectual property purchase
-  agreement` (IP) + `private placement`.
-- **`spac` and `ma` placed first** — not strictly forced by a Week-1 multi-match,
-  but their phrases are distinctive and collide with no other Week-1 hit, so
-  front-loading them is safe and principled (most-specific first).
+Wording is matched in any letter case, with spaces, dashes or nothing between the words. The
+last word can be singular or plural. A noise name has to end at the end of a word, so
+"registered directly" and "noteholders" do not count. Characters that do not show on the
+page, such as soft hyphens, are ignored.
 
-§2-P2 status: **priority IS now data-constrained** by the multi-matches above. The
-remaining freedoms (spac/ma vs debt/ip) are unconstrained by Week-1 data; if a
-future hit multi-matches across those, revisit this order and record the new
-constraint here.
+A commercial name is also found if the only gap between two words is a zero-width space, or if
+a page number stands between two words on a line of its own, such as "2", "- 2 -", "(2)", "2."
+or "Page 2 of 5", also with "Table of Contents" behind it. Such a number can also belong to a
+list, and then the words on both sides are not one name. So a noise name counts only if it is
+found in both ways: with the number or the space, and without it.
 
----
+"Example" is a filing in `data/funnel_log.db`.
 
-## Stage 2 — cap-band filter (survivors only)
+The cover page of a form 8-K lists the company's securities, such as "8.50% Senior Notes due
+2028". So noise wording does not count in front of the first heading with an item number, such
+as "Item 1.01". "This Item 1.01" is not a heading, and neither is an item number after in, to,
+of, under or see. In a text without such a heading, all of it counts. Commercial wording counts
+everywhere.
 
-Only hits that pass **all** content markers (survivors) reach the cap-band.
+### Joined names
 
-- Constant: `CAP_BAND_MAX_MM = 5000` (sub-$5B, strictly less than). Adjustable in
-  `rule_engine.py`.
-- Source: **yfinance only** (`market_cap / 1e6`). **No moomoo / OpenD / broker
-  gateway dependency** at runtime (Tier 6.2 §4). Cached to
-  `data/market_cap_cache.json` (gitignored) with a fetch timestamp, written back
-  to `raw_hits.market_cap_millions`.
-- Branches:
-  | market cap | result |
-  |---|---|
-  | `>= 5000` | `is_candidate=0`, `rejection_label='oversized_marker'`, `cap_resolved=1` |
-  | `< 5000` | `is_candidate=1`, `rejection_label=NULL`, `cap_resolved=1` |
-  | unavailable (fetch failed) | `is_candidate=1`, `rejection_label=NULL`, `cap_resolved=0` + warning |
-- **Bias to human review on failure:** a cap-fetch failure never silently drops a
-  potential candidate — it surfaces (`cap_resolved=0`) with a warning.
+A contract can have a joined name. "Manufacturing and Supply Agreement" gets the tags
+`manufacturing` and `supply`, and "license and royalty agreement" gets `license`. This holds
+for the commercial wordings that end in "agreement". A comma, a slash, "and", "and/or" or "&"
+has to follow the wording (", and" and ", &" count too), and then one to seven more words and
+"agreement". The letter case does not matter. Noise names are found only as they stand in the
+table, so "Credit, Pledge and Security Agreement" gets no tag.
 
-`oversized_marker` is a **new** label introduced by Tier 6.2 (cap-band stage),
-distinct from the 5 content markers.
+If one of these comes before "agreement", it is not a joined name:
 
-**Precedence guarantee:** content markers run before cap-band, so for the 18 Week-1
-baseline hits (all content-rejected) the backfilled market cap does **not** change
-any label — backfill is pure observability and R1 is independent of it. (Several
-backfilled caps — BDX, CRWV, SITM, NVTS — exceed $5B, but they are rejected at the
-content stage, so cap-band never evaluates them; their `cap_resolved` stays NULL.)
+- small words and verbs, in small letters: a, an, the, this, that, these, those, it, its,
+  they, their, his, her, we, our, which, who, whose, such, certain, any, all, each, other,
+  both, no, not, or, but, as, at, by, for, from, in, into, on, per, to, under, upon, with,
+  between, among, through, pursuant, is, are, was, were, be, been, has, have, had, will,
+  would, shall, should, may, might, can, could, must, including, enter, enters, entered,
+  entering, sign, signs, signed, signing, execute, executes, executed, executing, amend,
+  amends, amended, amending, terminate, terminates, terminated, terminating. So "provides
+  services and entered into a Credit Agreement" is only a credit agreement. "Right to" and
+  "option to" can be part of a name, and so can all of these words with a capital letter:
+  "Supply and All Risk Agreement"
+- the first word of a noise name, in small letters: credit, loan, lease, merger, employment,
+  separation, severance, underwriting, security. So "license and loan agreements" is no
+  licence. But if the name ends in "agreement" (not "agreements"), such a word is part of it
+  straight after "and", "and/or", "&" or a slash, as in "a supply and loan facility
+  agreement". Straight after a comma it is part of the name if "and" or "&" follows later, as
+  in "a supply, lease and technical support agreement"
+- a company suffix. So "ABC Distribution, LLC Credit Agreement" is only a credit agreement.
+  The suffixes are: LLC, LLP, LP, PLC, Inc, Incorporated, Corp, Corporation, Ltd, GmbH, AG, SA,
+  NV, BV, SE, SRL, Pte, Pty. Of the words with full stops, only U.S., U.K. and E.U. can
+  be part of a name, so "S.p.A." ends it too. Straight after "and" these letters are not a
+  suffix, as in "Supply and PLC Integration Agreement"
+- "Limited", "Company", "Co", "Holding" or "Holdings" in front of credit, loan, lease, merger,
+  employment, or securities, stock, share, asset or note purchase, with up to three words
+  between them but no "and". Elsewhere they are ordinary words, so "Supply and Limited Warranty
+  Agreement" is a supply agreement
 
----
+- "construction", "infrastructure", "investment management" and the development agreements need one more
+  thing: the word in front of "agreement" must not be loan, credit, credit facility, loan facility,
+  financing, security, merger or trust. "Construction and Term Loan Agreement" is a loan that pays for a
+  building
 
-## Denylist-leakage note (expected behavior, not a bug)
+### Commercial
 
-The 5 content markers are a **rejection denylist** distilled from Week-1. Future
-weeks will surface 8-Ks that are **neither** these 5 classes **nor** a partnership
-— e.g., officer departures (Item 5.02), guidance updates, routine Item 8.01s. With
-no content marker matching, these become **survivors** and flow to human review.
-This is **expected**: the human is the judgment layer; the engine only filters the
-known-noise classes. Consequence: `weekly_scans.candidate_count` will rise over
-time. That is observable by design (the funnel log records per-week candidate
-counts) and is **not** fixed in this tier — it is the intended division of labor.
-If a recurring survivor class proves to be reliable noise, add a new content marker
-(with evidence) in a future calibration tier.
+| Tag | Wording | Example |
+|---|---|---|
+| `supply` | supply agreement, supplier agreement, supply contract, capacity reservation agreement, off-take agreement, power purchase agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas sale and purchase agreement, natural gas purchase and sale agreement | AXTI `0001437749-26-020978` |
+| `license` | license agreement, licence agreement, licensing agreement, patent license agreement, cross-license agreement, sublicense agreement, cross-license, media rights agreement, naming rights agreement, marketing rights agreement | VPRB `0001213900-26-080635` |
+| `distribution` | distribution agreement, distributor agreement, distributorship agreement, reseller agreement | WST `0000105770-26-000093` |
+| `collaboration` | collaboration agreement, partnership agreement, strategic agreement, joint venture agreement, development agreement, joint development agreement, master development agreement, co-development agreement, development and commercialization agreement, commercialization agreement, co-commercialization agreement, co-promotion agreement, sponsored research agreement, clinical trial agreement, strategic collaboration, strategic cooperation, strategic partnership, strategic alliance, strategic commercial relationship | VVOS `0001493152-26-028775` |
+| `customer_services` | service agreement, services agreement, master service agreement, customer agreement, commercial agreement, purchasing agreement, product sales agreement, equipment sales agreement, master subscription agreement, software subscription agreement, SaaS subscription agreement, hosting agreement, co-location agreement, infrastructure agreement, staking agreement, operation and maintenance agreement, operating and maintenance agreement, O&M agreement, EPC agreement, construction agreement, energy storage agreement, procurement agreement, gathering agreement, processing agreement, transportation agreement, terminaling agreement, throughput agreement, property management agreement, investment management agreement, investment advisory agreement, investment sub-advisory agreement, sub-advisory agreement, data center lease, data centre lease, statement of work, statements of work | OM `0001193125-26-274135` |
+| `manufacturing` | manufacturing agreement, manufacturing services agreement | KRMD `0001161697-26-000139` |
 
-## Known limitations
+### Noise
 
-- **Full-body matching boilerplate-leak risk.** Matching the whole body (rather
-  than a tightly-extracted Item 1.01 section) is robust for Week-1 with the
-  specific predicates + exclusions above, but a future filing could leak a kept
-  phrase from an exhibit/boilerplate into the wrong class. Section-windowed
-  matching was rejected for now because `edgar_monitor.extract_item_section`
-  terminates BNZI's Item 1.01 early (before its loan substance). Revisit windowing
-  if a future leak appears; add the offending phrase to the exclusion list with
-  evidence.
-- **8-K family variants.** BNZI is `8-K/A`; the engine is filing_type-agnostic
-  (classifies on body text), so variants do not break it. If a future hit needs
-  variant-specific handling, surface it as a warning rather than guessing.
-- **Market cap is current, not as-of-filing-date** (Tier 6.2 §4 explicitly accepts
-  current spot). A hit filed when small but now large could be mis-sized; revisit
-  only if it causes a real miss.
+| Tag | Wording | Example |
+|---|---|---|
+| `debt` | credit agreement, loan agreement, financing agreement, loan and security agreement, loan and guaranty agreement, loan and guarantee agreement, credit and security agreement, credit and guaranty agreement, credit and guarantee agreement, credit facility, credit line, credit increase, line of credit, lines of credit, senior note, senior secured note, senior unsecured note, convertible note, convertible promissory note, promissory note, bridge note, bridge loan, note purchase agreement, notes offering, indenture, debenture, delayed draw, securitization facility | CRWV `0001769628-26-000236` |
+| `equity_financing` | underwriting agreement, securities purchase agreement, common stock purchase agreement, preferred stock purchase agreement, common stock sales agreement, equity distribution agreement, any market purchase agreement, registration rights agreement, investor rights agreement, stockholder rights agreement, shareholder rights agreement, private placement, registered direct, placement agent, placement agency, pre-funded warrant, equity line, at market issuance, at-the-market offering, at-the-market sale, at-the-market equity, at-the-market issuance, at-the-market program, at-the-market facility, at-the-market transaction | QTI `0001628280-26-037242` |
+| `merger_acquisition` | merger agreement, plan of merger, plan of reorganization, reorganization agreement, business combination agreement, asset purchase agreement, share purchase agreement, stock purchase agreement, intellectual property purchase agreement, membership interest purchase, share exchange agreement, stock exchange agreement, share sale deed, put option agreement | SKIL `0001437749-26-017991` |
+| `spac` | sponsor earnout, sponsor letter agreement, sponsor support agreement, founder shares | NVTS `0001104659-26-065731` |
+| `lease` | lease agreement, office lease, sublease, lease amendment, amendment to lease | SIBN `0001459839-26-000059` |
+| `employment` | employment agreement, separation agreement, severance agreement | STSS `0001493152-26-026381` |
+| `warrant_exchange` | inducement letter, inducement agreement, inducement offer, warrant inducement, warrant exercise agreement | SMSI `0001437749-26-020391` |
 
----
+### Names that need a sign
 
-## Tier 6.3 runner integration (`scripts/run_weekly_scan.py`, TASKBOARD B1)
+Some names are used for share sales and company purchases, and for commercial contracts
+too. A "Subscription Agreement" can sell shares or software. Such a name is noise only if
+a sign follows within 400 characters. For an "Advisory Agreement" the sign shows the opposite, that it is
+a business contract: a fund or a real estate trust hires its manager. It has no joined names.
 
-The weekly-scan runner is the engine's production caller. Integration contract:
+| Name | Tag | Sign |
+|---|---|---|
+| subscription agreement, rights agreement | `equity_financing` | a word from the list below |
+| sale and purchase agreement, purchase and sale agreement, acquisition agreement, unit purchase agreement | `merger_acquisition` | a word from the list below |
+| exchange agreement | `warrant_exchange` | a word from the list below |
+| sales agreement | `equity_financing` | "registration statement" |
+| equity purchase agreement | `equity_financing` | "investor"; without it the tag is `merger_acquisition` |
+| offer letter | `employment` | "employment" or "salary" |
+| advisory agreement | `customer_services` | "operating partnership", "investment advisor" (or "adviser") or "net asset value"; never behind "financial", "strategic", "markets" or "and" |
 
-- **Input**: the FULL cleaned 8-K body (via edgar_monitor `fetch_filing_index` +
-  `fetch_document_body`, same path as `build_week1_fixtures.py`), per the
-  canonical-classifier-input doctrine above — never the 300-char display
-  excerpt. Triage evidence prose records the classified body's char count.
-- **Market cap** is passed IN from `fetch_market_cap.get_market_cap_mm`
-  (yfinance-only, cached) at classify time; the engine stays pure.
-- **Emission vocabulary**: the runner writes `triage_method='rule_engine_v1'`
-  rows and emits ONLY the 5 content markers + `oversized_marker` + NULL
-  (candidate). The 4 schema labels never emitted by any code path are
-  reconciled in `data/funnel_schema.sql` comments: `unparseable` /
-  `missing_market_cap` / `wrong_sic` DEPRECATED (superseded by
-  bias-to-human-review, `cap_resolved=0`, and pre-storage SIC filtering
-  respectively); `ambiguous_manual_review` reserved for the human
-  manual-override tier.
-- **Body-fetch failure path** extends bias-to-human-review: the hit is inserted
-  with `fetch_status='failed'` + `fetch_error`, and triaged as a candidate
-  (`is_candidate=1`, `cap_resolved=0`) WITHOUT content-marker or cap-band
-  evaluation — content markers precede cap-band, so an unread body must not be
-  cap-rejected either. Never a silent drop.
-- **Metadata-unparseable persistence (TASKBOARD B6)**: a SIC-matched hit whose
-  FTS metadata cannot be parsed into a (ticker, CIK) pair cannot enter
-  `raw_hits` (ticker/cik NOT NULL). Pre-B6 it was SILENTLY DROPPED — only a
-  `weekly_scans.notes` count survived and the accession was unrecoverable
-  (recurred 3x in the B2 backfill: W23/W24/W25 each dropped 1). It is now
-  persisted to the additive `meta_unparseable_hits` side table via
-  `run_weekly_scan.record_unparseable_hit` (accession + full FTS `_source`
-  recoverable; idempotent by accession, INSERT OR IGNORE). This does NOT revive
-  the DEPRECATED `unparseable` triage label — the side table is a **separate
-  mechanism**, so these rows never enter `raw_hits`/`triage_decisions` and never
-  touch `sic_match_count`/`triaged_count`/`candidate_count`, and never reach the
-  rule engine.
-- **Exhibit-99 capture (TASKBOARD B3)**: hits triaged as candidates — and only
-  those, to control request volume — get `raw_hits.exhibit_99_text` populated
-  with the FULL cleaned text of the filing's EX-99.* documents (concatenated
-  under `[EX-99.N filename]` headers, capped at `EXHIBIT_99_MAX_DOCS=3` with the
-  overflow logged + noted in the stored text). Located via the filing-index
-  **Type column** (`EX-99` prefix), NOT filename patterns: the ALAB-calibrated
-  filename matcher in `fetch_sec_public_data.py` pulled 0 exhibits for BLZE's
-  8-K because its EX-99.1 was named `ex991backblazecoreweavepre.htm` (R8
-  lesson). The fetch runs AFTER the triage decision, so a missing EX-99 or a
-  fetch failure can never alter a triage result (bias-to-human-review
-  unchanged) — the column stays NULL with the reason in `weekly_scans.notes` +
-  the run log. **Store-only**: the engine still classifies from the 8-K body
-  alone; the EX-99 text is NOT fed to the classifier (a future calibration
-  decision). No historical backfill: pre-B3 rows keep NULL — their triage rows
-  exist, so rescans skip them before the exhibit path runs.
-- **sic_match reconcile (TASKBOARD B6)**: the runner's headline `sic_match`
-  figure (hence the commit message) is now `weekly_scans.sic_match_count` = the
-  db row count persisted to `raw_hits`, NOT the per-run pre-parse matched-accession
-  count (`len(matched_adsh)`), which on a single-run scan exceeds the persisted
-  count by exactly that run's `meta_unparseable`. Pre-B6 the two diverged
-  silently: the W23/W24/W25 backfill commits each reported the pre-parse count,
-  one higher than the db column (W23 30 vs 29, W24 20 vs 19, W25 22 vs 21 — each
-  over by its `meta_unparseable=1`). `meta_unparseable=N` is always reported
-  separately.
-- **No marker/exclusion/priority changes** were made for the integration or for
-  B6; the engine file is untouched.
+Two commercial names lose their tag if a sign follows within 400 characters:
 
-### Regression-test interface change (2026-07-05, TASKBOARD B1 — evidence)
+| Name | Sign | What it is then |
+|---|---|---|
+| distribution agreement | sales agent, aggregate offering price, aggregate gross sales price, medium-term notes | a sale of shares or notes through a bank |
+| partnership agreement | general partner, limited partner, operating partnership; preferred, common, partnership, OP or LTIP units, or units of a series | the rules of a partnership with its own investors |
 
-`tests/test_rule_engine_regression.py::_load_golden` now scopes its golden
-query to `WHERE r.scan_week = '2026-W21'`. Rationale: the golden contract is
-the 18 committed Week-1 hand-triage labels; the Tier 6.3 runner appends later
-weeks to the same committed db (those rows are engine OUTPUT under
-`rule_engine_v1`, not golden), and the previously unscoped join would have
-broken the `len(golden) == 18` assertion on the first post-W21 ingest.
-Evidence: `python tests/test_rule_engine_regression.py` PASS (exit 0, R1 18/18
-+ R5 3/3) immediately BEFORE and AFTER the first live runner ingest
-(2026-W22: 173 raw → 12 SIC-matched → 12 triaged, 3 candidates
-[ODYY/ITOX/STSS], 1 `oversized_marker` — first real cap-band rejection:
-SNPS, ~$83.7B, a survivor whose body matches no content marker).
+An underwriting agreement works the other way round. It is `equity_financing` unless
+"insurance" stands directly in front, or a word such as insurance, insure or reinsurer follows
+within 400 characters.
 
-### Runner hardening (2026-07-12, TASKBOARD B6 — evidence)
+A filing that names a data center (or centre) anywhere gets no `lease` tag. The company that
+runs the data center often signs a lease with its customer. A "Data Center Lease" or a "Data
+Center Lease Agreement" is tagged `customer_services`.
 
-Added the additive `meta_unparseable_hits` side table (in
-`data/funnel_schema.sql` + `scripts/migrate_b6_meta_unparseable.py`, which is
-`CREATE TABLE IF NOT EXISTS` + index and idempotent) and wired
-`run_weekly_scan.record_unparseable_hit` into the metadata-unparseable branch,
-plus the `sic_match` reconcile above. The rule engine
-(`scripts/rule_engine.py`) markers/exclusions/priority are untouched.
-Verification:
+The list for the first three rows of the table:
 
-- `python tests/test_rule_engine_regression.py` PASS (exit 0, R1 18/18 + R5
-  3/3) after the migration — the engine is untouched and the W21 golden is
-  unaffected (the new table is not in the golden join).
-- `python tests/test_runner_unparseable.py` PASS (exit 0) — proves the new path
-  on a throwaway db built from `funnel_schema.sql` (no network): U1 accession +
-  full FTS `_source` recoverable, U2 idempotent by accession, U3 partial parse
-  (CIK-only) preserved, U4 the side table is isolated (raw_hits /
-  triage_decisions stay empty, so the funnel stage counts are never inflated).
-- Committed `data/funnel_log.db`: after running the migration, `raw_hits` (163),
-  `triage_decisions` (163), `weekly_scans` (8) and `sqlite_sequence` are all
-  sha256-identical to the pre-migration snapshot; only the new empty
-  `meta_unparseable_hits` table was added. W28 (written by the Monday scan) was
-  not touched; no existing week was re-run with `--execute` (dry-run + code
-  walkthrough only — a `--start-date/--end-date` dry-run on W23 confirms the
-  runner refuses to clobber the existing row without `--allow-rescan`).
-- The 3 already-lost W23/W24/W25 accessions are NOT recoverable (they predate
-  the fix — only `meta_unparseable=1` counts survive in those weeks' notes); B6
-  makes all FUTURE metadata-unparseable hits recoverable.
+- shares after a number or after million, all, any, the, its, such, of, outstanding, issued,
+  ordinary, common, preferred, sell, sold, buy, purchase or issue; "shares of"; "Shares" with a
+  capital letter. In "each party shares its data" the word is a verb and does not count
+- share capital; common, preferred or capital stock
+- equity, membership, partnership or limited liability company interests; common,
+  preferred, membership or partnership units
+- promissory, convertible, senior or secured notes; warrants to purchase; "Notes",
+  "Warrant" or "Warrants" with a capital letter
+- investors, registration rights, rights agent. Not "Investor" in front of Relations,
+  Presentation, Conference, Call, Day or Website, not a "call for investors" or "call with
+  investors", and not "investors are" or "investors should"
+- an investment firm, such as "Example Capital, LLC" or "Example Fund, L.P."
+- "certain" or "all" of the assets
+- to acquire, buy, purchase or sell the (or its) business or subsidiary, or the sale of it.
+  "To purchase the gas for its business" does not count
+- real property, oil and gas properties, acres
 
-### Exhibit-99 capture (2026-07-12, TASKBOARD B3 — evidence)
+For the first three rows, a word directly in front of the name is a sign too, as in "Securities
+Exchange Agreement": share, stock, equity, securities, asset, note, debt or warrant.
 
-Added candidate-only EX-99 (press release) capture to `run_weekly_scan.py`
-(`extract_exhibit99_entries` pure index parser + `fetch_exhibit_99_text`
-network wrapper reusing `edgar_monitor` retry/cleaning), realizing the
-`raw_hits.exhibit_99_text` TODO that stood since the schema was created. The
-rule engine (`scripts/rule_engine.py`) markers/exclusions/priority are
-untouched — B3 stores the text only. Verification:
+Without a sign the name gets no tag. If the filing has no other tag, it is unsure, with the
+reason `no_tag`. That is right for "a Railcar Purchase and Sale Agreement". It also happens to a
+share sale or a company purchase if the sign stands further in front ("sold 5,000 shares
+under a Subscription Agreement"), or if the text uses other words ("an Acquisition Agreement
+to acquire 100% of Target GmbH").
 
-- `python tests/test_rule_engine_regression.py` PASS (exit 0, R1 18/18 + R5
-  3/3) and `python tests/test_runner_unparseable.py` PASS (exit 0) after the
-  change.
-- New `python tests/test_runner_exhibit99.py` PASS (exit 0; synthetic
-  filing-index HTML, no network): E1 the exact BLZE-style filename
-  (`ex991backblazecoreweavepre.htm`) that the filename-based matcher missed IS
-  located via the Type column; E2 trailing `iXBRL` suffix stripped; E3 EX-99
-  prefix match returns EX-99.1 + EX-99.2 in order while 8-K / EX-10.1 / GRAPHIC
-  rows are excluded; E4 a no-EX-99 filing yields an empty list.
-- Committed `data/funnel_log.db` byte-identical (no `--execute` run; no
-  historical backfill by design). Dry-run on fresh week 2026-W29 exits 0 with
-  zero HTTP (the dry-run path returns before `requests.Session()` is even
-  constructed); dry-run on existing 2026-W23 still refuses without
-  `--allow-rescan`.
+### Wordings that were not seen in a filing
+
+These do not appear word for word in the log or in the 18 full texts that are stored
+here, so they were tried on made-up sentences:
+supply contract, capacity reservation agreement, off-take agreement, power purchase
+agreement, LNG sale and purchase agreement, LNG purchase and sale agreement, natural gas
+sale and purchase agreement, natural gas purchase and sale agreement, licence agreement,
+licensing agreement, sublicense agreement, media rights agreement, naming rights
+agreement, marketing rights agreement, distributor agreement, reseller agreement,
+partnership agreement, joint venture agreement, development agreement, joint development
+agreement, master development agreement, co-development agreement, development and
+commercialization agreement, commercialization agreement, co-commercialization
+agreement, co-promotion agreement, sponsored research agreement, clinical trial
+agreement, strategic collaboration, strategic cooperation, strategic partnership,
+strategic alliance, strategic commercial relationship, master service agreement,
+customer agreement, commercial agreement, product sales agreement, equipment sales
+agreement, master subscription agreement, software subscription agreement, SaaS
+subscription agreement, hosting agreement, co-location agreement, infrastructure
+agreement, staking agreement, operation and maintenance agreement, operating and
+maintenance agreement, O&M agreement, EPC agreement, construction agreement, energy
+storage agreement, procurement agreement, gathering agreement, processing agreement,
+transportation agreement, terminaling agreement, throughput agreement, property
+management agreement, investment management agreement, investment advisory agreement,
+investment sub-advisory agreement, sub-advisory agreement, data center lease, data
+centre lease, statements of work, manufacturing agreement, manufacturing services
+agreement, loan and guaranty agreement, loan and guarantee agreement, credit and
+security agreement, credit and guarantee agreement, lines of credit, senior secured
+note, senior unsecured note, stockholder rights agreement, shareholder rights agreement,
+at-the-market equity, at-the-market issuance, at-the-market program, at-the-market
+facility, at-the-market transaction, stock exchange agreement, sponsor support
+agreement, founder shares, sublease, separation agreement, severance agreement, warrant
+exercise agreement.
+
+Some of them were seen later, in the filings of [two weeks](README.md#how-it-was-checked) of December
+2026, such as "Power Purchase Agreement".
+
+KRMD has a "Manufacturing and Supply Agreement", which counts as a manufacturing agreement.
+
+### Names that look alike
+
+| Text | What it is | How it is handled |
+|---|---|---|
+| Equity Distribution Agreement | a share sale program | `equity_financing`, not `distribution` |
+| Separation and Distribution Agreement | the split of a company | no tag, not `distribution` |
+| Transition or Transitional Service(s) Agreement | a side agreement of a merger | no tag, not `customer_services` |
+| Employment, Executive or Director's Service Agreement | the contract of a manager | no tag, not `customer_services` |
+| Limited Partnership Agreement | the contract that sets up a partnership | no tag, not `collaboration` |
+| Share or Stock Exchange Agreement | an acquisition | `merger_acquisition`, not `warrant_exchange` |
+| Distribution and Termination Agreement, Termination and Distribution Agreement | the end of a trust that held car loans | no tag, not `distribution` |
+| Assignment or Subordination of a Property Management, Construction, EPC or Investment Advisory Agreement | a paper for the lender | no tag, not `customer_services` |
+| Economic, Community, Business or Tax Increment Development Agreement | support of a city or a state, or a consultant | no tag, not `collaboration` |
+| Release Agreement | a settlement | not `lease` |
+| Stock Purchase Agreement | in the log, usually the purchase of a company | `merger_acquisition`; `equity_financing` if it says common or preferred stock |
+| at the market price | a price for goods | no tag |
+| Equity Line of Credit | a share sale program | `equity_financing`, not `debt` |
+| Renewable Energy or Carbon Credit Agreement | the sale of certificates | no tag, not `debt` |
+| Inducement Offer Letter | an offer to warrant holders | `warrant_exchange`, not `employment` |
+| Customer contracts | a general mention, as in the CoreWeave loan filing | no tag |
+
+Filings often shorten the first six names: 'an Equity Distribution Agreement (the
+"Distribution Agreement")'. The name in quotes belongs to the look-alike, and does not
+count, if the look-alike ends in the same words. So a "Services Agreement" does not belong to
+an "Executive Service Agreement". The name in quotes also counts if one of these stands between
+the two:
+
+- the word agreement, contract, arrangement, deal or distributorship, but not as the last
+  word of another name in quotes
+- "entered into", "signed" or "executed", unless on, as of, by, with, between, among or in
+  follows, as in "originally entered into on May 1"
+- the start of a new sentence. A period after an initial or "& Co", as in "J.P. Morgan" or
+  "Example & Co. LLC", does not end one
+
+If the name in quotes belongs to the look-alike, "the Distribution Agreement" after it (or
+this, such, said, each) does not count either, if it has a capital letter. Every other
+mention counts as a contract of its own: "an exclusive Distribution Agreement", "the
+distribution agreement with Acme", "Master Services Agreement". So does "the Services
+Agreement" if the name in quotes is "Service Agreement". Three limits:
+
+- A heading that only says "Distribution Agreement" counts too. So a share sale filing
+  with such a heading is unsure, not noise.
+- If a filing writes "the Distribution Agreement" for the share sale and also for a second
+  contract, the second one is only found where it is named in another way.
+- A real contract is missed if one sentence names it right after the look-alike in other
+  words: 'an Equity Distribution Agreement with a bank and appointed Acme as its distributor
+  (the "Distribution Agreement")'.
+
+## Market-cap limit
+
+Only the weekly scan has one, and it is off by default. `--max-market-cap-mm 5000`
+holds back companies worth $5 billion or more, with the reason `over_market_cap`. If
+the market cap is unknown, the filing is still surfaced. The old version always
+applied this limit. It dropped the distribution and cross-licence agreements of West
+Pharmaceutical (WST) and a capacity agreement between AXT and Lumentum (AXTI
+`0001437749-26-024883`).
+
+## What changed from the old version
+
+The old version (`rule_engine_v1`) gave each filing one label and stopped at the
+first match. One mention of a loan or a share sale was enough to reject a filing.
+That dropped real deals:
+
+- **Netlist and Samsung** (`0001104659-26-090641`): a patent cross-licence and a
+  supply agreement, rejected as "financing" because the filing also has a share
+  purchase. The stored excerpt is now tagged `license`, and the filing is worth reading. The
+  excerpt names only the licence. Netlist's
+  [press release](https://www.prnewswire.com/news-releases/netlist-announces-strategic-alliance-with-samsung-for-advanced-memory-technology-302843325.html)
+  names the supply agreement too. The full text of the filing is not in this repository.
+  The test for all three tags uses a synthetic text with the same shape.
+- **Nexalin** (`0001829126-26-005453`): see the next table.
+
+### The 18 filings of the first week
+
+The log marks their labels as manual, and all 18 were rejected.
+`tests/test_rule_engine_regression.py` runs their full texts through the current rules.
+
+| Old label | Filings | Now |
+|---|---|---|
+| `debt_marker` | ATHR, BDX, BNZI, CRWV, RDNW, SABR, SITM | `debt`, noise |
+| `financing_marker` | CODX, EXYN, ICHR, IPWR, MOBX, QTI, RPID | `equity_financing`, noise |
+| `financing_marker` | **NXL** | **changed: worth reading**, with `collaboration`, `license` and `merger_acquisition` |
+| `ma_marker` | SKIL | `merger_acquisition`, noise |
+| `ip_acquisition_marker` | RMXI | `merger_acquisition`, noise; this tag now includes the purchase of intellectual property |
+| `spac_marker` | NVTS | `spac`, noise |
+
+NXL changed because the filing announces a new Collaboration Agreement next to a
+Stock Purchase Agreement. The purchase buys another company, so it is tagged as an
+acquisition and no longer as a financing. Some of the others now carry a second
+noise tag. For example, BNZI has `debt` and `equity_financing`.
+
+### The other 242 filings in the log
+
+Only their opening lines are stored, up to about 300 characters, and two have no
+text at all. So this shows where the tags differ, and not which ones are right.
+
+| In the old version | Commercial tag | Noise tags only | No tag, or no text |
+|---|---|---|---|
+| surfaced (68) | 9 | 28 | 31 |
+| rejected (174) | 3 (Netlist, West, Data443) | 132 | 39 |
+
+## Known limits
+
+- **A tag is only a mention.** A loan filing that names an old licence agreement gets the tag
+  `license`. Without a sentence that says the company signed it, the filing is unsure, not noise.
+- **Not every signature is found.** The rules miss "Sample, Inc. entered into a Supply Agreement with
+  the Company", "a Supply Agreement was signed" and "the Board approved the renewal of the Supply
+  Agreement with Sample, Inc." A filing with only such a sentence is unsure.
+- **Not every name is found.** A person, a short name such as "GLV", a name without a legal form and a
+  name in another sentence are left out.
+- **An amount can belong to something else** that stands in the text behind the contract.
+- **A commercial contract under a name the rules do not know can be noise** if the filing also has
+  noise wording: "an agreement to supply wafers", "a manufacturing contract" or "a Master Purchase
+  Agreement" next to a loan. Without noise wording the filing is unsure.
+- **Some joined names are not found**, and then the same happens: a part in brackets or
+  quotes ("License (Non-Exclusive) Agreement"), a word with a full stop other than U.S., U.K.
+  and E.U. ("License and Version 2.0 Support Agreement"), a dash with spaces around it
+  ("License – Technology Transfer Agreement"), more than seven more words, a name without a
+  joining word ("Supply Framework Agreement"), a name that ends in a look-alike ("Joint Venture
+  and Limited Partnership Agreement"), and in small letters a loan or similar with a
+  word in front of it. "A supply and equipment lease agreement" is noise, also without other
+  noise wording.
+- **Running text can look like a joined name.** A loan filing that says "cash management
+  services and swap agreements" is tagged `customer_services` and is unsure, not noise. So is one in
+  all capitals: "PROVIDES SERVICES AND ENTERED INTO A CREDIT AGREEMENT".
+- **A sign can belong to something else.** "A Technology Exchange Agreement", followed by
+  a sentence about newly issued shares, is tagged `warrant_exchange`.
+- **A noise name can be part of a commercial name.** The rules know Renewable Energy and
+  Carbon Credit Agreements. An "Emission Credit Agreement" is still tagged `debt`.
+- **A company name can look like a contract.** "Example Supply and Logistics Loan
+  Agreement" is tagged `supply`, because the name has no suffix such as LLC or Inc. If the company
+  signed it, the filing is in worth reading.
+- **A share sale can use a commercial name.** "A Distribution Agreement" with a bank that
+  sells shares for the company is tagged `distribution` and is in worth reading. An "Agreement of
+  Limited Partnership (the "Partnership Agreement")" is tagged `collaboration`.
+- **The filer can be the landlord or the lessor.** "An Equipment Lease Agreement" is tagged
+  `lease` and is noise, also if the company rents out its trucks to a customer. A filing that
+  names a data center gets no `lease` tag, but next to a loan or a share sale it is still noise,
+  unless it says "data center lease" or has another commercial name.
+- **Tags follow contract names, not substance.** Backblaze's Master Strategic
+  Agreement with CoreWeave is tagged `collaboration`, although it may be closer to
+  a customer contract.
+- **Only the filing's main document is read.** The contract itself (Exhibit 10) and the press release
+  (Exhibit 99) are not. The weekly scan stores press releases for the reader.
+- Most of the wording was written from Item 1.01 filings in a few technology and medical-device
+  industries (`config/sic_filters.yaml`), some of it from one week of all industries, and some names of
+  drug, pipeline and power contracts from general knowledge. Contracts of other industries can have names
+  that the rules do not know.

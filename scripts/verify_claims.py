@@ -1,24 +1,50 @@
 #!/usr/bin/env python3
 """
-verify_claims.py - case-generic literal-grep claim verification engine.
+verify_claims.py - look up claims and numbers of a write-up in its sources.
 
-Tier 1.2 successor to scripts/verify_extract.py (deprecated). Reads a
-per-case YAML registry at cases/{case-slug}/verify_registry.yaml that
-declares:
+It checks two things:
+  1. Every claim that you list in the registry, for example a quote.
+  2. These numbers in the write-up: amounts with a $ sign (the units it knows are billion,
+     million, thousand, bn, mn, MM, B, M and K), percentages with a % sign, percentage points
+     ("5 pp"), basis points ("25 bps"), and numbers of a million or more that are written with
+     commas.
+
+Other numbers are not checked, such as "90,000 wafers", "400 MW", "5 percent" or a year.
+A quote in the write-up is checked only if you list it as a claim.
+
+The write-up and its sources go into a folder that you make. This repository has
+no such folder. The smallest one that works:
+
+    cases/my-case/inputs/sec_filings/filing.htm    the source
+    cases/my-case/inputs/extracts/summary.md       the write-up
+    cases/my-case/verify_registry.yaml             the claims to look up:
+
+        claims:
+          - id: C1
+            type: regex_grep
+            description: The agreement runs for five years
+            match_type: literal
+            text: ["five years"]
+            sources: ["inputs/sec_filings/*.htm"]
+
+Known limits: a number that is part of a longer one in the source is accepted
+($5 million passes when the source says $15 million). A right number is reported if the
+source writes it in another way ("$15bn" and "$15 billion"). Of an amount with another unit,
+such as "$15 trillion", only the number is looked up. Check the results by hand.
+
+The registry can declare:
   - source_corpus globs (files swept for UNATTRIBUTED tokens)
   - claims registry (per-claim grep / Form 4 lookup specifications)
   - allowed_derived list (user-curated tokens excluded from UNATTRIBUTED)
   - report customization (title, disclaimer, manual-review hints,
     expected_unattributed_range)
+An empty key counts as not given.
 
-Engine features beyond verify_extract.py:
-  - YAML-driven; no hardcoded case-specific constants.
+Engine features:
   - Form 4 derived auto-allowlist: after build_form4_index, products of
     (shares x pricePerShare) are computed for every transaction and added
     to an engine-internal allowlist (4 representations per product to
-    cover extract-author rounding variants). This was the dominant
-    source of UNATTRIBUTED false-positives in the 2026-05-ALAB case.
-    Disable via --no-form4-auto-allowlist.
+    cover extract-author rounding variants). Disable via --no-form4-auto-allowlist.
   - INDETERMINATE status: when a claim's sources glob matches zero files,
     the claim is marked INDETERMINATE (distinct from NOT_FOUND), so
     "case not yet fetched" is distinguishable from "claim genuinely
@@ -30,16 +56,18 @@ Engine features beyond verify_extract.py:
 Exit codes:
     0 = all VERIFIED, no UNATTRIBUTED, no NOT_FOUND (INDETERMINATE allowed)
     1 = any NOT_FOUND OR any UNATTRIBUTED
-    2 = unrecoverable error (YAML missing/malformed, case dir missing)
+    2 = nothing was checked: the case folder or the YAML file is missing, the YAML file is
+        malformed, a key in it has the wrong type, a pattern is not a regular expression, or
+        there is no write-up or no source file
 
 Output:
     cases/{slug}/verify_report.md  (full report, overwrite each run)
     Summary printed to stdout.
 
 Usage:
-    python scripts/verify_claims.py --case 2026-05-ALAB
-    python scripts/verify_claims.py --case 2026-05-ALAB --registry /alt/path.yaml
-    python scripts/verify_claims.py --case 2026-05-ALAB --no-form4-auto-allowlist
+    python scripts/verify_claims.py --case my-case
+    python scripts/verify_claims.py --case my-case --registry /alt/path.yaml
+    python scripts/verify_claims.py --case my-case --no-form4-auto-allowlist
 
 Dependencies: pyyaml, beautifulsoup4, lxml.
 """
@@ -63,8 +91,8 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 
 # ---------------------------------------------------------------------------
-# Token normalization (PRESERVED VERBATIM from verify_extract.py L136-139,
-# including the .replace("$", "") strip that handles $192M vs 192M tokens)
+# Token normalization, including the .replace("$", "") strip that handles
+# $192M vs 192M tokens
 # ---------------------------------------------------------------------------
 
 def _normalize_token(t: str) -> str:
@@ -72,25 +100,24 @@ def _normalize_token(t: str) -> str:
 
     Note: This intentionally strips ALL `$` characters (not just leading/
     trailing) so tokens like `$192M`, `192M`, and `$ 192 M` all normalize
-    to the same form. The Tier 1.2 deep-dive (2026-05-22) confirmed this
-    behavior is correct; 311 UNATTRIBUTED in the original ALAB run were
-    dominated by Form 4 derived dollar values (shares x price products
-    computed by extract author, not present in source XML), not by
-    $-stripping omissions. See cases/2026-05-ALAB/analysis.md Source
-    Hygiene section for the full diagnosis.
+    to the same form.
+
+    The text of a source has a line break between two HTML elements, as in
+    "8.50", "%". It stays in front of a digit: the table cells "1" and "5%"
+    are not "15%".
     """
-    return t.lower().replace(" ", "").replace(",", "").replace("$", "")
+    return re.sub(r"[ ,$]|\s(?!\s*\d)", "", t.lower())
 
 
 # ---------------------------------------------------------------------------
-# Token sweep patterns (PRESERVED VERBATIM from verify_extract.py L431-442)
+# Token sweep patterns
 # ---------------------------------------------------------------------------
 
 TOKEN_PATTERNS = [
-    # Currency with optional units
-    re.compile(r"\$[\d,]+(?:\.\d+)?\s*(?:billion|million|thousand|B|M|K)?\b", re.I),
+    # Currency with optional units. Letters straight behind the number belong to it: "$90bn", "$90mln"
+    re.compile(r"\$\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:billion|million|thousand|bn|mn|MM|B|M|K)\b|\w*)", re.I),
     # Percentages
-    re.compile(r"\b\d+(?:\.\d+)?\s*%\b"),
+    re.compile(r"\b\d+(?:\.\d+)?\s*%"),
     re.compile(r"\b\d+(?:-\d+)?\s*pp\b"),  # percentage points
     re.compile(r"\b\d+\s*bps\b", re.I),
     # Large bare numbers with commas (e.g. 3,262,299)
@@ -108,109 +135,101 @@ VALID_CLAIM_TYPES = {"regex_grep", "cooccurrence_grep", "form4_lookup", "form4_f
 VALID_MATCH_TYPES = {"regex", "literal", "substring"}
 
 
-def load_registry(registry_path: Path) -> dict:
-    """Load + validate the per-case verify_registry.yaml. Exits with code 1
-    on any unrecoverable validation error, printing a clear pointer."""
-    if not registry_path.exists():
-        print(
-            f"ERROR: registry file not found: {registry_path}\n"
-            f"       Expected at cases/<slug>/verify_registry.yaml.\n"
-            f"       Pass --registry <path> to override.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+# The keys that hold one type of value. Every other key can hold any value.
+KEY_TYPES = {
+    "source_corpus": list, "form4_glob": str, "claims": list, "allowed_derived": list, "token": str, "report": dict,
+    "disclaimer_addendum": str, "form4_review_hints": dict, "bullets": list, "type": str, "match_type": str,
+    "text": list, "sources": list, "context_radius": int, "min_total_matches": int, "min_files_with_both": int,
+    "lookup_by": dict, "name_contains": str, "file_contains": str,
+}
+LISTS_OF_TEXT = {"source_corpus", "text", "sources"}
 
+
+def _require(ok: object, message: str) -> None:
+    """Exit with code 2 if the registry is not usable."""
+    if not ok:
+        print(f"ERROR: {message}", file=sys.stderr)
+        sys.exit(2)
+
+
+def _checked(value, key: str = ""):
+    """The value without its empty keys. Exits with code 2 if a key holds the wrong type."""
+    expected = KEY_TYPES.get(key, object)
+    _require(isinstance(value, expected), f"`{key}:` must be a {expected.__name__}, got {value!r}")
+    if key in LISTS_OF_TEXT:
+        _require(all(v and isinstance(v, str) for v in value), f"`{key}:` must be a list of texts, got {value!r}")
+    if isinstance(value, dict):
+        return {k: _checked(v, k) for k, v in value.items() if v is not None}
+    return [_checked(v) for v in value] if isinstance(value, list) else value
+
+
+def load_registry(registry_path: Path) -> dict:
+    """Load + validate the per-case verify_registry.yaml. Exits with code 2
+    on any unrecoverable validation error, printing a clear pointer."""
+    _require(
+        registry_path.exists(),
+        f"registry file not found: {registry_path}\n"
+        f"       Expected at cases/<slug>/verify_registry.yaml.\n"
+        f"       Pass --registry <path> to override.",
+    )
     try:
-        with open(registry_path, encoding="utf-8") as f:
+        with open(registry_path, "rb") as f:
             data = yaml.safe_load(f)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         loc = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-        print(
-            f"ERROR: YAML parse failed{loc}: {registry_path}\n"
-            f"       {getattr(e, 'problem', str(e))}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        _require(False, f"YAML parse failed{loc}: {registry_path}\n       {getattr(e, 'problem', str(e))}")
 
-    if not isinstance(data, dict):
-        print(f"ERROR: registry root must be a mapping (dict), got {type(data).__name__}", file=sys.stderr)
-        sys.exit(1)
-
-    # Required top-level keys
-    if "claims" not in data or not isinstance(data["claims"], list):
-        print("ERROR: registry missing required `claims:` list", file=sys.stderr)
-        sys.exit(1)
+    _require(isinstance(data, dict), f"registry root must be a mapping (dict), got {type(data).__name__}")
+    data = _checked(data)
+    _require("claims" in data, "registry missing required `claims:` list")
 
     # Default source_corpus if omitted (covers minimal-registry case)
     data.setdefault("source_corpus", ["inputs/sec_filings/*.htm", "inputs/sec_filings/*.html", "inputs/sec_filings/*.xml"])
     data.setdefault("form4_glob", "inputs/sec_filings/*_4_*.xml")
     data.setdefault("allowed_derived", [])
     data.setdefault("report", {})
-    data.setdefault("case", {})
 
     # Per-claim validation
     for idx, claim in enumerate(data["claims"]):
-        if not isinstance(claim, dict):
-            print(f"ERROR: claim at index {idx} is not a mapping", file=sys.stderr)
-            sys.exit(1)
+        _require(isinstance(claim, dict), f"claim at index {idx} is not a mapping")
         for field in ("id", "type", "description"):
-            if field not in claim:
-                print(
-                    f"ERROR: claim at index {idx} (id={claim.get('id', '<none>')}) "
-                    f"missing required field `{field}`",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
-        if claim["type"] not in VALID_CLAIM_TYPES:
-            print(
-                f"ERROR: claim {claim['id']} has unknown type `{claim['type']}`; "
-                f"expected one of {sorted(VALID_CLAIM_TYPES)}",
-                file=sys.stderr,
-            )
-            sys.exit(1)
+            _require(field in claim, f"claim at index {idx} (id={claim.get('id', '<none>')}) missing required field `{field}`")
+        ctype, name = claim["type"], f"claim {claim['id']} ({claim['type']})"
+        _require(ctype in VALID_CLAIM_TYPES, f"{name} has an unknown type; expected one of {sorted(VALID_CLAIM_TYPES)}")
 
-        ctype = claim["type"]
         if ctype in {"regex_grep", "cooccurrence_grep", "form4_footnote"}:
-            if "text" not in claim or not isinstance(claim["text"], list) or not claim["text"]:
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing non-empty `text:` list", file=sys.stderr)
-                sys.exit(1)
-            if claim.get("match_type") not in VALID_MATCH_TYPES:
-                print(
-                    f"ERROR: claim {claim['id']} ({ctype}) has invalid match_type "
-                    f"`{claim.get('match_type')}`; expected one of {sorted(VALID_MATCH_TYPES)}",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
-        if ctype in {"regex_grep", "cooccurrence_grep"}:
-            if "sources" not in claim or not isinstance(claim["sources"], list) or not claim["sources"]:
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing non-empty `sources:` list", file=sys.stderr)
-                sys.exit(1)
-        if ctype == "cooccurrence_grep" and len(claim["text"]) != 2:
-            print(
-                f"ERROR: claim {claim['id']} (cooccurrence_grep) requires exactly 2 entries in `text:` "
-                f"(pattern_a, pattern_b); got {len(claim['text'])}",
-                file=sys.stderr,
+            _require(claim.get("text"), f"{name} missing non-empty `text:` list")
+            _require(
+                claim.get("match_type") in VALID_MATCH_TYPES,
+                f"{name} has invalid match_type `{claim.get('match_type')}`; expected one of {sorted(VALID_MATCH_TYPES)}",
             )
-            sys.exit(1)
+            for pattern in claim["text"]:
+                try:
+                    _compile_pattern(pattern, claim["match_type"])
+                except re.error as e:
+                    _require(False, f"{name}: `{pattern}` is not a regular expression: {e}")
+        if ctype in {"regex_grep", "cooccurrence_grep"}:
+            _require(claim.get("sources"), f"{name} missing non-empty `sources:` list")
+        if ctype == "cooccurrence_grep":
+            _require(
+                len(claim["text"]) == 2,
+                f"{name} requires exactly 2 entries in `text:` (pattern_a, pattern_b); got {len(claim['text'])}",
+            )
         if ctype in {"form4_lookup", "form4_footnote"}:
-            if "lookup_by" not in claim or not isinstance(claim["lookup_by"], dict):
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing `lookup_by:` mapping", file=sys.stderr)
-                sys.exit(1)
-            if "name_contains" not in claim["lookup_by"]:
-                print(f"ERROR: claim {claim['id']} ({ctype}) missing `lookup_by.name_contains`", file=sys.stderr)
-                sys.exit(1)
+            _require("lookup_by" in claim, f"{name} missing `lookup_by:` mapping")
+            _require("name_contains" in claim["lookup_by"], f"{name} missing `lookup_by.name_contains`")
 
     # Normalize allowed_derived entries to (token, reason) dicts
     normalized = []
     for idx, entry in enumerate(data["allowed_derived"]):
         if isinstance(entry, str):
-            normalized.append({"token": entry, "reason": ""})
-        elif isinstance(entry, dict) and "token" in entry:
-            normalized.append({"token": entry["token"], "reason": entry.get("reason", "")})
-        else:
-            print(f"ERROR: allowed_derived[{idx}] must be a string or {{token, reason}} dict", file=sys.stderr)
-            sys.exit(1)
+            entry = {"token": entry}
+        _require(
+            isinstance(entry, dict) and "token" in entry,
+            f"allowed_derived[{idx}] must be a string or {{token, reason}} dict",
+        )
+        normalized.append({"token": entry["token"], "reason": entry.get("reason", "")})
     data["allowed_derived"] = normalized
 
     return data
@@ -263,12 +282,12 @@ def load_source_corpus(case_dir: Path, source_corpus_globs: list[str]) -> dict[s
 
 
 # ---------------------------------------------------------------------------
-# Form 4 index (preserved verbatim semantics from verify_extract.py L482-571)
+# Form 4 index
 # ---------------------------------------------------------------------------
 
 def build_form4_index(case_dir: Path, form4_glob: str) -> list[dict]:
     """Parse all Form 4 XMLs matching form4_glob (case-relative) into a
-    structured per-filing index. Schema preserved from verify_extract.py."""
+    structured per-filing index."""
     index: list[dict] = []
     matched = sorted(case_dir.glob(form4_glob))
     if not matched:
@@ -354,7 +373,7 @@ def build_form4_index(case_dir: Path, form4_glob: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Form 4 derived auto-allowlist (Tier 1.2 mechanism)
+# Form 4 derived auto-allowlist
 # ---------------------------------------------------------------------------
 
 def compute_form4_derived_allowlist(form4_index: list[dict]) -> set[str]:
@@ -401,8 +420,7 @@ def compute_form4_derived_allowlist(form4_index: list[dict]) -> set[str]:
 # ---------------------------------------------------------------------------
 
 def _compile_pattern(text: str, match_type: str) -> re.Pattern:
-    """Compile per match_type. regex uses IGNORECASE | DOTALL (preserves
-    verify_extract.py L596 flags); literal escapes for case-sensitive
+    """Compile per match_type. regex uses IGNORECASE | DOTALL; literal escapes for case-sensitive
     substring; substring escapes for case-insensitive substring."""
     if match_type == "regex":
         return re.compile(text, re.IGNORECASE | re.DOTALL)
@@ -439,13 +457,7 @@ def run_regex_grep(claim: dict, corpus: dict[str, dict]) -> dict:
     for path in matched_paths:
         text = corpus[path]["plain_text"]
         for pat_text in claim["text"]:
-            try:
-                pat = _compile_pattern(pat_text, match_type)
-            except re.error as e:
-                hits.append({"file": path, "pattern": pat_text, "compile_error": str(e),
-                             "match_text": "", "char_offset": 0, "plain_text_line": 0, "context": ""})
-                continue
-            for m in pat.finditer(text):
+            for m in _compile_pattern(pat_text, match_type).finditer(text):
                 start = max(0, m.start() - radius // 2)
                 end = min(len(text), m.end() + radius // 2)
                 line_no = text.count("\n", 0, m.start()) + 1
@@ -481,16 +493,9 @@ def run_cooccurrence_grep(claim: dict, corpus: dict[str, dict]) -> dict:
     match_type = claim["match_type"]
     radius = claim.get("context_radius", 200)
     hits: list[dict] = []
-    try:
-        pat_a = _compile_pattern(pat_a_text, match_type)
-        pat_b = _compile_pattern(pat_b_text, match_type)
-    except re.error as e:
-        return {"status": "NOT_FOUND", "reason": f"pattern compile error: {e}",
-                "hits": [], "files_searched": matched_paths, "files_searched_count": len(matched_paths)}
+    pat_a = _compile_pattern(pat_a_text, match_type)
+    pat_b = _compile_pattern(pat_b_text, match_type)
 
-    # Cooccurrence semantic uses IGNORECASE only (preserves verify_extract.py
-    # L685-686 flags); _compile_pattern adds DOTALL for regex match_type which
-    # is a strict superset, harmless here.
     for path in matched_paths:
         text = corpus[path]["plain_text"]
         a_matches = list(pat_a.finditer(text))
@@ -595,14 +600,7 @@ def run_form4_footnote(claim: dict, form4_index: list[dict]) -> dict:
         if require_plan and not filing["has_10b5_1"]:
             continue
         for pat_text in claim["text"]:
-            try:
-                # Footnote scan preserves verify_extract.py L741 flags
-                # (IGNORECASE only, no DOTALL); _compile_pattern's regex
-                # flags include DOTALL which is harmless for footnote text.
-                pat = _compile_pattern(pat_text, match_type)
-            except re.error as e:
-                continue
-            for m in pat.finditer(filing["footnotes_text"]):
+            for m in _compile_pattern(pat_text, match_type).finditer(filing["footnotes_text"]):
                 ft = filing["footnotes_text"]
                 hits.append({
                     "filing": filing["file"],
@@ -629,6 +627,11 @@ def run_form4_footnote(claim: dict, form4_index: list[dict]) -> dict:
 # Bidirectional token sweep
 # ---------------------------------------------------------------------------
 
+def write_ups(case_dir: Path) -> list[Path]:
+    """The .md files in inputs/extracts, without those that have _archive_ in their path."""
+    return [f for f in sorted((case_dir / "inputs" / "extracts").rglob("*.md")) if "_archive_" not in str(f)]
+
+
 def sweep_tokens_in_extracts(
     case_dir: Path,
     corpus: dict[str, dict],
@@ -636,16 +639,10 @@ def sweep_tokens_in_extracts(
     user_allowlist_lookup: dict[str, str],
     form4_auto_allowlist: set[str],
 ) -> list[dict]:
-    extracts_dir = case_dir / "inputs" / "extracts"
-    if not extracts_dir.exists():
-        return []
-
     findings: list[dict] = []
     source_normalized_blobs = {fname: _normalize_token(c["plain_text"]) for fname, c in corpus.items()}
 
-    for md_file in sorted(extracts_dir.rglob("*.md")):
-        if "_archive_" in str(md_file):
-            continue
+    for md_file in write_ups(case_dir):
         try:
             text = md_file.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
@@ -694,7 +691,7 @@ def sweep_tokens_in_extracts(
 
 
 # ---------------------------------------------------------------------------
-# Form 4 manual review dump (preserved from verify_extract.py L831-866)
+# Form 4 manual review dump
 # ---------------------------------------------------------------------------
 
 def form4_dump(form4_index: list[dict]) -> str:
@@ -744,7 +741,7 @@ def render_health_check(
 ) -> list[str]:
     """Emit UNATTRIBUTED health-check block.
 
-    Precedence (per Tier 1.2 spec):
+    Precedence:
       - If `expected_reduction_pct` configured: ratio drives status (recommended
         for cases with Form 4 auto-allowlist; robust to data growth).
       - If `expected_unattributed_range` ALSO configured: shown as secondary
@@ -865,7 +862,7 @@ def render_report(
     lines: list[str] = []
     lines.append(f"# {title}")
     lines.append(f"_Generated:_ `{now}`")
-    lines.append("_Tool:_ `scripts/verify_claims.py` (Tier 1.2 case-generic engine)")
+    lines.append("_Tool:_ `scripts/verify_claims.py`")
     lines.append(f"_Registry:_ `cases/{case_slug}/verify_registry.yaml`")
     lines.append("")
 
@@ -1160,11 +1157,11 @@ def main() -> int:
         pass
 
     parser = argparse.ArgumentParser(
-        description="Case-generic literal-grep claim verification engine (Tier 1.2)."
+        description="Look up claims and numbers of a write-up in its source files. The top of this file says what is checked."
     )
     parser.add_argument(
         "--case", required=True,
-        help="Case slug (e.g., 2026-05-ALAB). Resolves to cases/<slug>/.",
+        help="Name of a folder in cases/. You make it; the top of this file shows what goes in it.",
     )
     parser.add_argument(
         "--registry", default=None,
@@ -1182,7 +1179,8 @@ def main() -> int:
     case_slug = args.case.strip()
     case_dir = repo_root / "cases" / case_slug
     if not case_dir.exists():
-        print(f"ERROR: case directory not found: {case_dir}", file=sys.stderr)
+        print(f"ERROR: there is no folder {case_dir}. You have to make it; the top of "
+              "scripts/verify_claims.py shows what goes in it.", file=sys.stderr)
         return 2
 
     registry_path = Path(args.registry).resolve() if args.registry else (case_dir / "verify_registry.yaml")
@@ -1202,6 +1200,13 @@ def main() -> int:
     print(f"[verify_claims] Building Form 4 index from `{form4_glob}`...")
     form4_index = build_form4_index(case_dir, form4_glob)
     print(f"[verify_claims]   parsed {len(form4_index)} Form 4 filings")
+
+    if not write_ups(case_dir):
+        print(f"ERROR: there is no write-up (.md) in {case_dir / 'inputs' / 'extracts'}", file=sys.stderr)
+        return 2
+    if not corpus and not form4_index:
+        print(f"ERROR: there is no source file in {case_dir} for {source_globs}", file=sys.stderr)
+        return 2
 
     if args.no_form4_auto_allowlist:
         form4_auto_allowlist: set[str] = set()

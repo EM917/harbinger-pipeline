@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-test_edgar_monitor_parsers.py - TASKBOARD B5 — fixture regression contract for
-edgar_monitor.py's two load-bearing parsing heuristics.
+test_edgar_monitor_parsers.py - fixture regression contract for the two parsing
+heuristics of edgar_monitor.py.
 
 Purpose is REGRESSION PROTECTION of current behavior, NOT bug-fixing. Both
 documented Known limitations are pinned AS-IS and marked expected:
@@ -9,39 +9,35 @@ documented Known limitations are pinned AS-IS and marked expected:
     are not parsed (ticker=None, parenthetical retained in company).
   - extract_item_section: a cross-reference to the target item code appearing
     BEFORE the real Item header is extracted as if it were the section
-    ("cross-ref-before-header", fix-on-observation per TASKBOARD pool).
+    ("cross-ref-before-header").
 Fixing either limitation SHOULD fail this test — update the pinned expectation
-together with the fix and its RULES.md/CALIBRATION.md evidence.
+together with the fix.
 
 P-series — parse_display_name (pure function, representative EDGAR
 display_names strings from the function's own docstring + observed formats):
-  P1 single ticker; P2 comma pairing "(SKIL, SKILW)" -> first (primary) ticker
-  (Component 1.1 fix); P3 no-ticker filer; P4 semicolon pairing = pinned known
-  limitation; P5 unparseable input passthrough; P6 lowercase parenthetical is
-  not a ticker.
+  P1 single ticker; P2 comma pairing "(SKIL, SKILW)" -> first (primary) ticker;
+  P3 no-ticker filer; P4 semicolon pairing = pinned known limitation;
+  P5 unparseable input passthrough; P6 lowercase parenthetical is not a ticker;
+  P7, P8 capitals in brackets that belong to the name.
 
 E-series — extract_item_section against the committed real 8-K bodies under
 tests/fixtures/week1_bodies/ (read-only; NO network):
   E1 BNZI (0001193125-26-227353) Item 1.01 early truncation: at max_chars=300
      the sentence-boundary heuristic cuts at 184 chars ("...Demio, Inc....")
      — the loan / convertible-note substance sits ~33 chars past the cut.
-     This is the exact display-truncation that fed the Tier 2.6 ma_marker
-     misclassification (Tier 6.2 P1 finding, EDGAR_MONITOR_CALIBRATION.md).
-     Pinned as expected: the excerpt is a DISPLAY artifact; the classification
-     fix is run_weekly_scan.py's full-body rule, not a truncation change.
+     This truncation once led to a wrong label. Pinned as expected: the excerpt
+     is a DISPLAY artifact, and run_weekly_scan.py tags the full body instead.
   E2 RMXI / E3 SITM: cross-ref-before-header known limitation, live in the
      committed corpus (front-matter "under Item 1.01, Item 3.02, and Item
      9.01" / "Item 8.01 below" match before the real headers).
   E4 happy-path extraction sanity (NVTS 1.01, BNZI 9.01).
   E5 header-not-found placeholder on a real body (BNZI has no Item 8.01).
   E6 GSIT-type cross-reference EMPTY section. GSIT's own accession
-     (0001104659-26-065370, items 2.02+8.01 — CALIBRATION.md "Known Component
-     3 issue") is NOT in the committed corpus (week1_bodies = the 18 Item 1.01
-     hits) and B5 forbids fetching new fixtures. Exhaustive probe of all 18
+     (0001104659-26-065370, items 2.02+8.01) is NOT in the committed corpus
+     (week1_bodies = the 18 Item 1.01 hits). Exhaustive probe of all 18
      committed bodies x every item code present found NO naturally occurring
      "[empty section]" return, so the GSIT shape (Item 8.01 = short cross-ref
-     to Item 2.02's content) is reproduced synthetically — same precedent as
-     test_rule_engine_regression.py R5's synthetic survivor.
+     to Item 2.02's content) is reproduced synthetically.
   E7 degenerate inputs (empty body / no Item headers).
 
 Run standalone:  python tests/test_edgar_monitor_parsers.py   (exit 0 = pass)
@@ -50,17 +46,21 @@ Run via pytest:  pytest tests/test_edgar_monitor_parsers.py
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from edgar_monitor import parse_display_name, extract_item_section  # noqa: E402
+from conftest import Response  # noqa: E402
+from edgar_monitor import extract_item_section, fetch_document_body, filer, parse_display_name  # noqa: E402
 
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "week1_bodies"
 
-BNZI = "0001193125-26-227353"  # Banzai International — Tier 6.2 P1 case
+BNZI = "0001193125-26-227353"  # Banzai International — early truncation
 RMXI = "0001213900-26-058408"  # RMX Industries — cross-ref-before-header (9.01)
 SITM = "0001193125-26-237180"  # SiTime — cross-ref-before-header (8.01)
 NVTS = "0001104659-26-065731"  # Navitas — clean single-1.01 happy path
@@ -95,7 +95,7 @@ def run_display_name() -> list[str]:
             "P2 comma-pair",
             "Skillsoft Corp.  (SKIL, SKILW)  (CIK 0001774675)",
             ("SKIL", "Skillsoft Corp.", "0001774675"),
-            "Component 1.1: FIRST (primary common-share) ticker wins",
+            "FIRST (primary common-share) ticker wins",
         ),
         (
             "P3 no-ticker",
@@ -109,8 +109,7 @@ def run_display_name() -> list[str]:
             # specific than the source comment ("not handled"): ticker comes
             # back None AND the unconsumed parenthetical stays inside the
             # company string. Not observed in the EDGAR sample as of
-            # 2026-05-23; on first live observation, fix goes to the
-            # fix-on-observation pool and this pin gets updated with it.
+            # 2026-05-23; when it is fixed, this pin gets updated with it.
             "P4 semicolon-pair KNOWN-LIMITATION",
             "Some Trust Co.  (TICK1; TICK2)  (CIK 0001234567)",
             (None, "Some Trust Co.  (TICK1; TICK2)", "0001234567"),
@@ -128,6 +127,18 @@ def run_display_name() -> list[str]:
             (None, "Lowercase ticker (abc)", "0000000001"),
             "ticker regex is uppercase-anchored",
         ),
+        (
+            "P7 capitals-in-the-name",
+            "Example Devices (DE)  (CIK 0000000001)",
+            (None, "Example Devices (DE)", "0000000001"),
+            "one space: a part of the name, not a ticker",
+        ),
+        (
+            "P8 capitals-in-the-name-and-a-ticker",
+            "Example Devices (DE)  (EXDV)  (CIK 0000000001)",
+            ("EXDV", "Example Devices (DE)", "0000000001"),
+            "two spaces in front of the ticker",
+        ),
     ]
     for case_id, raw, expected, note in cases:
         got = parse_display_name(raw)
@@ -143,9 +154,8 @@ def run_display_name() -> list[str]:
 # E1 pin — the exact 300-char-budget excerpt for BNZI Item 1.01. The sentence-
 # boundary heuristic in truncate_excerpt cuts at the "Inc." after "Demio,"
 # (184 chars), well short of max_chars. Everything after the cut — the loan
-# agreement with CP BF Lending and the First Senior Convertible Note — is what
-# Tier 2.6 never saw when it mislabeled BNZI ma_marker (corrected to
-# debt_marker in Tier 6.2 P1). Expected/pinned display behavior.
+# agreement with CP BF Lending and the First Senior Convertible Note — is
+# not in the excerpt. Expected/pinned display behavior.
 BNZI_101_EXCERPT_300 = (
     "Entry into a Material Definitive Agreement.Banzai International, Inc. "
     "(the “Company”) previously reported that on February 19, 2021, "
@@ -174,7 +184,7 @@ GSIT_SHAPED_BODY = (
 def run_extract() -> list[str]:
     failures: list[str] = []
 
-    # --- E1: BNZI early truncation (Tier 6.2 P1 mechanism) ---
+    # --- E1: BNZI early truncation ---
     bnzi = _body(BNZI)
     excerpt = extract_item_section(bnzi, "1.01", 300)
     _check(failures, "E1a BNZI-1.01-exact-excerpt",
@@ -183,7 +193,7 @@ def run_extract() -> list[str]:
            f"{ascii(excerpt[:80])}...")
     _check(failures, "E1b BNZI-excerpt-hides-debt",
            "loan" not in excerpt.lower() and "note" not in excerpt.lower(),
-           "loan/note substance must sit PAST the truncation cut (P1 lesson)")
+           "loan/note substance must sit PAST the truncation cut")
     full = extract_item_section(bnzi, "1.01", 100_000)
     _check(failures, "E1c BNZI-full-section-has-debt",
            len(full) == 4313
@@ -260,6 +270,18 @@ def run_extract() -> list[str]:
 
 
 # ---- pytest entrypoints ----
+@pytest.mark.parametrize("names, ciks, expected", [
+    (["Test Filer Inc.  (TEST)  (CIK 0000000001)"], ["0000000001"], ("TEST", "Test Filer Inc.", "0000000001")),
+    (["Test Filer Inc.  (TEST)"], ["0000000001"], ("TEST", "Test Filer Inc.", "0000000001")),
+    (["Sub LLC  (CIK 0000000777)", "Test Filer Inc.  (TEST)"], ["0000000777", "0000000001"], ("TEST", "Test Filer Inc.", "0000000001")),
+    (["Sub LLC  (CIK 0000000777)", "Other LLC  (CIK 0000000778)"], ["0000000777", "0000000778"], (None, "Sub LLC", "0000000777")),
+    (["Test Filer Inc.  (TEST)  (CIK 0000000001)", None], None, ("TEST", "Test Filer Inc.", "0000000001")),
+    ([None], ["0000000001"], (None, "", "0000000001")), ([], ["0000000001"], (None, "", "0000000001")), (None, None, (None, "", None)),
+])
+def test_the_company_of_a_search_result(names, ciks, expected):
+    assert filer({"display_names": names, "ciks": ciks}) == expected
+
+
 def test_parse_display_name_pinned():
     failures = run_display_name()
     assert not failures, "parse_display_name regressions:\n" + "\n".join(failures)
@@ -270,6 +292,32 @@ def test_extract_item_section_pinned():
     assert not failures, "extract_item_section regressions:\n" + "\n".join(failures)
 
 
+def read(edgar, html: bytes):
+    response = Response()
+    response.content = html
+    edgar.documents = lambda url: response
+    return fetch_document_body("1", "0000000001-26-000001", "body.htm", edgar, logging.getLogger("t"))
+
+
+def test_a_document_in_an_older_encoding_is_read(edgar):
+    assert read(edgar, "<p>a “Supply</p><p>Agreement”</p>".encode("cp1252")) == ("a “Supply\nAgreement”", None)
+
+
+@pytest.mark.parametrize("html, error", [
+    (b"<p> </p><img src='page1.jpg'>", "the document has no text"),
+    (b"<p>its Credit Agreement</p><script>var x = 1; <p>a Supply Agreement</p>", "only in part"),
+])
+def test_a_document_that_cannot_be_read_completely_counts_as_unread(edgar, html, error):
+    text, reason = read(edgar, html)
+    assert text is None and error in reason
+
+
+def test_the_excerpt_is_one_line():
+    text = "Item 1.01\nEntry into a Material Definitive Agreement.\nThe Company entered into a Supply Agreement.\nItem 9.01"
+    assert extract_item_section(text, "1.01", 300) == (
+        "Entry into a Material Definitive Agreement. The Company entered into a Supply Agreement.")
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -277,7 +325,7 @@ def main() -> int:
         pass
     print("P — parse_display_name pinned behaviors:")
     fp = run_display_name()
-    print(f"\nP: {6 - len(fp)}/6 pinned" + (" — PASS" if not fp else " — FAIL"))
+    print(f"\nP: {8 - len(fp)}/8 pinned" + (" — PASS" if not fp else " — FAIL"))
     print("\nE — extract_item_section fixture regressions:")
     fe = run_extract()
     print(f"E: {12 - len(fe)}/12 pinned" + (" — PASS" if not fe else " — FAIL"))

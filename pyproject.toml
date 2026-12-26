@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "harbinger-pipeline"
+version = "0.1.0"
+description = "Find new supply, licensing, customer and partnership contracts in SEC 8-K filings, and who signed them."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "edgartools>=6.7,<7",
+    "mcp>=2.4,<3",
+]
+
+[project.optional-dependencies]
+scripts = ["beautifulsoup4", "lxml", "pyyaml", "requests", "yfinance"]
+test = ["harbinger-pipeline[scripts]", "pytest"]
+
+[project.scripts]
+harbinger = "harbinger.cli:command"
+
+[project.urls]
+Repository = "https://github.com/EM917/harbinger-pipeline"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/harbinger"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

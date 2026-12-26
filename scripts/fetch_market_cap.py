@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """
-fetch_market_cap.py - Phase 1A Tier 6.2 — market-cap fetch for the cap-band filter.
+fetch_market_cap.py - market-cap lookup for run_weekly_scan.py --max-market-cap-mm.
 
-Source: yfinance ONLY. ALAB / the monitor must NOT take any runtime dependency on
-moomoo / OpenD or any broker gateway (Tier 6.2 §4). Results are cached to
-`data/market_cap_cache.json` (gitignored) with a fetch timestamp, and written back
-to `raw_hits.market_cap_millions` so the funnel log is self-describing.
+A scan uses it when a limit is set. Caps come from Yahoo Finance through yfinance and
+are cached in `data/market_cap_cache.json` (not tracked by git) with the time of the
+lookup. It does not ask SEC, so it needs no EDGAR_USER_AGENT.
 
-Cap-band precedence note: content markers run BEFORE cap-band, so for the 18 Week-1
-baseline hits (all content-rejected) the backfilled market cap does NOT change any
-label — it is purely observability. The regression (R1) is therefore independent of
-market-cap backfill.
+--from-db fills in raw_hits.market_cap_millions for filings already stored. It does
+not change any decision. It refuses a database that run_weekly_scan.py did not make,
+such as data/funnel_log.db, the committed log.
 
 CLI:
     python scripts/fetch_market_cap.py --from-db            # backfill all raw_hits tickers
@@ -32,7 +30,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DB = REPO_ROOT / "data" / "funnel_log.db"
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+from init_funnel_log import DEFAULT_DB_PATH, is_scan_database  # noqa: E402
+
 DEFAULT_CACHE = REPO_ROOT / "data" / "market_cap_cache.json"
 
 
@@ -103,8 +104,8 @@ def main() -> int:
     except (AttributeError, OSError):
         pass
 
-    ap = argparse.ArgumentParser(description="Fetch market caps via yfinance (cap-band filter).")
-    ap.add_argument("--db-path", default=str(DEFAULT_DB))
+    ap = argparse.ArgumentParser(description="Look up market caps with yfinance.")
+    ap.add_argument("--db-path", default=str(DEFAULT_DB_PATH))
     ap.add_argument("--cache-path", default=str(DEFAULT_CACHE))
     ap.add_argument("--from-db", action="store_true",
                     help="Fetch caps for every distinct ticker in raw_hits and write them back.")
@@ -127,6 +128,13 @@ def main() -> int:
     if args.from_db:
         if not db_path.exists():
             print(f"ERROR: db not found: {db_path}", file=sys.stderr)
+            return 1
+        try:
+            problem = None if is_scan_database(db_path) else "was not made by this version of run_weekly_scan.py"
+        except sqlite3.Error as e:
+            problem = f"cannot be read: {e}"
+        if problem:
+            print(f"ERROR: {db_path} {problem}; nothing was changed", file=sys.stderr)
             return 1
         conn = sqlite3.connect(str(db_path))
         rows = conn.execute("SELECT DISTINCT ticker FROM raw_hits ORDER BY ticker").fetchall()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-edgar_monitor.py - Tier 4 Lite Component 1.
+edgar_monitor.py - EDGAR search and download, and a markdown digest of the results.
 
 Pulls recent 8-K filings from the EDGAR full-text search API, filters
 hits client-side by SIC code (from `_source.sics` in the response;
@@ -10,8 +10,7 @@ digest of candidate signals to `signals/edgar_{YYYY-MM-DD}.md`.
 API: https://efts.sec.gov/LATEST/search-index
 
 QUERY STRATEGY: `q="Item N.NN"` phrase query + client-side post-filter
-on `_source.items`. This is the spec's "fallback strategy 2", chosen
-over the cleaner `items=N.NN` URL param after discovering an EDGAR-side
+on `_source.items`. Chosen over the cleaner `items=N.NN` URL param after discovering an EDGAR-side
 caching bug:
 
   Bug (verified 2026-05-22 plan-phase, reproducible via system `curl`):
@@ -29,9 +28,13 @@ caching bug:
   Slight false-positive risk (8-K body text mentioning "Item N.NN" when
   referring to prior filings); mitigated by client-side post-filter
   requiring the requested item to be present in `_source.items` (which
-  is the filing's authoritative item list).
+  is the filing's authoritative item list). A hit without a usable list
+  is kept, because its items are unknown.
 
-Timezone: all date math in US/Eastern (EDGAR canonical timezone). If
+  An answer with a hit from other days is refused. If EDGAR gives the answer for
+  another item and the same days, this script cannot notice it.
+
+Timezone: all date math in US/Eastern (EDGAR's timezone). If
 script runs at 23:00 PT, "today" is the next ET date.
 
 CLI:
@@ -42,7 +45,7 @@ CLI:
     python scripts/edgar_monitor.py --start-date 2026-05-15 --end-date 2026-05-22 --execute
     python scripts/edgar_monitor.py --items 1.01,5.02 --sic 3674 --execute
 
-Body excerpt fetching (Component 3, added 2026-05-23): for each matched hit,
+Body excerpt fetching: for each matched hit,
 fetch filing index + primary 8-K body, extract per-Item section text (first-
 match + content-length heuristic for cross-reference disambiguation), truncate
 to config.excerpt_max_chars (default 300; or first sentence boundary in
@@ -55,15 +58,13 @@ Output:
     signals/edgar_{YYYY-MM-DD}.md  (ET date; per-Item markdown digest)
     signals/cache/edgar_monitor_{UTC-timestamp}.log  (run log; gitignored)
 
-Engineering preservations from scripts/fetch_sec_public_data.py (canonical):
-- EDGAR_USER_AGENT verbatim
+Requests to SEC:
+- a User-Agent with a contact, read from the EDGAR_USER_AGENT environment
+  variable (SEC asks automated clients to say who they are)
 - SEC_RATE_LIMIT_SLEEP = 0.15 between paginated calls
 - Accept-Encoding: gzip, deflate
 - sys.stdout.reconfigure(encoding="utf-8", errors="replace") in main()
 - ZoneInfo("America/New_York") for date math (US/Eastern alias)
-- Vanilla `requests` for SEC EDGAR endpoints (no curl_cffi needed for
-  efts.sec.gov; curl_cffi is only used in fetch_sec_public_data.py for
-  IR-page Cloudflare bypass)
 
 Dependencies: requests, pyyaml. On Windows: tzdata (for zoneinfo).
 """
@@ -71,33 +72,27 @@ Dependencies: requests, pyyaml. On Windows: tzdata (for zoneinfo).
 from __future__ import annotations
 
 import argparse
-import html
 import logging
 import re
 import sys
 import time
-import warnings
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import NoReturn
 from zoneinfo import ZoneInfo
 
 import requests
 import yaml
-from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+from bs4 import BeautifulSoup
 
-# Modern 8-K filings embed inline XBRL (iXBRL); bs4 emits XMLParsedAsHTMLWarning
-# when parsing them with the lxml HTML parser, which is what we want for text
-# extraction. Suppress the noise.
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+from harbinger.filing_text import decode, html_text
+from harbinger.sec import REFUSAL, EdgarSearchError, MissingContactError, edgar_user_agent, filing_url, item_codes
 
 # ---------------------------------------------------------------------------
-# Constants (preserved from fetch_sec_public_data.py where applicable)
+# Constants
 # ---------------------------------------------------------------------------
 
 EDGAR_FTS_URL = "https://efts.sec.gov/LATEST/search-index"
-
-# SEC fair-access policy: User-Agent must include contact info.
-EDGAR_USER_AGENT = "event-driven-research-lab/0.1 (william.mei0917@gmail.com)"
 
 # Politeness sleep between paginated calls (SEC publishes 10 req/sec ceiling).
 SEC_RATE_LIMIT_SLEEP = 0.15
@@ -106,6 +101,10 @@ SEC_RATE_LIMIT_SLEEP = 0.15
 # Item query to prevent runaway scans on wide date ranges.
 PAGINATION_PAGE_SIZE = 100
 PAGINATION_MAX_HITS = 1000
+
+# The order of the results can shift between two pages, so one pass can miss a hit
+# and return another one twice. Read all pages again at most this often in total.
+MAX_SEARCH_SWEEPS = 3
 
 NY_TZ = ZoneInfo("America/New_York")
 
@@ -145,34 +144,75 @@ def load_config(path: Path) -> dict:
 # Effective-parameter resolution (CLI overrides + config defaults)
 # ---------------------------------------------------------------------------
 
+def _refuse(message: str) -> NoReturn:
+    """The request has to change. Say why and exit 2, before any request and any write."""
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def _parse_codes(text: str, pattern: str, source: str, example: str) -> list[str]:
+    """Split a comma-separated list. An empty or malformed code is refused: a search
+    for it finds nothing, and that would look like days without filings."""
+    codes = [c.strip() for c in text.split(",")]
+    for code in codes:
+        if not re.fullmatch(pattern, code):
+            _refuse(f"{source}: {code!r} is not a code like {example}")
+    return codes
+
+
+def parse_item_codes(text: str, source: str = "--items") -> list[str]:
+    return _parse_codes(text, r"[1-9]\.0[1-9]", source, "1.01")
+
+
+def parse_sic_codes(text: str | None, config: dict) -> set[str]:
+    """The SIC codes of --sic, or of the config if --sic was not given."""
+    source = "--sic"
+    if text is None:
+        codes, source = config["default_sic_codes"] or [], "default_sic_codes in the config"
+        if any(isinstance(code, int) and code < 1000 for code in codes):  # YAML reads 0700 as the number 448
+            _refuse(f"{source}: write a code that starts with 0 in quotes, like \"0700\"")
+        text = ",".join(str(code) for code in codes)
+    return {code.zfill(4) for code in _parse_codes(text, r"[0-9]{3,4}", source, "3674")}
+
+
+def parse_date_range(start: str, end: str) -> tuple[date, date]:
+    """The days of --start-date and --end-date. A range that has no day is refused."""
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError as e:
+        _refuse(f"--start-date and --end-date have to look like 2026-09-28: {e}")
+    if first > last:
+        _refuse("--start-date is after --end-date")
+    return first, last
+
+
 def resolve_effective_params(args, config: dict) -> dict:
     """Merge CLI args over config; resolve date range in US/Eastern."""
     now_et = datetime.now(NY_TZ)
     today_et = now_et.date()
 
     # Items
-    if args.items:
-        items = [i.strip() for i in args.items.split(",") if i.strip()]
+    if args.items is not None:
+        items = parse_item_codes(args.items)
     else:
-        items = [str(i) for i in config["items_to_monitor"]]
+        items = parse_item_codes(",".join(str(i) for i in config["items_to_monitor"] or []),
+                                 "items_to_monitor in the config")
 
     # SIC set (strings; EDGAR returns strings in _source.sics)
-    if args.sic:
-        sic_set = {s.strip() for s in args.sic.split(",") if s.strip()}
-    else:
-        sic_set = {str(s) for s in config["default_sic_codes"]}
+    sic_set = parse_sic_codes(args.sic, config)
 
     # Date range
-    if args.start_date and args.end_date:
-        start_date = args.start_date
-        end_date = args.end_date
-    elif args.start_date or args.end_date:
-        print("ERROR: --start-date and --end-date must be provided together", file=sys.stderr)
-        sys.exit(1)
+    if args.start_date is None and args.end_date is None:
+        lookback = args.lookback_days if args.lookback_days is not None else config["default_lookback_days"]
+        if not isinstance(lookback, int) or lookback < 0:
+            _refuse(f"the number of days to look back must be 0 or more, not {lookback!r}")
+        first, last = today_et - timedelta(days=lookback), today_et
+    elif args.start_date is None or args.end_date is None:
+        _refuse("--start-date and --end-date must be given together")
     else:
-        lookback = args.lookback_days if args.lookback_days is not None else config.get("default_lookback_days", 7)
-        end_date = today_et.isoformat()
-        start_date = (today_et - timedelta(days=lookback)).isoformat()
+        first, last = parse_date_range(args.start_date, args.end_date)
+        if first > today_et:
+            _refuse(f"--start-date {first} is in the future (today is {today_et}, US/Eastern)")
 
     # Output path (defaults to signals/edgar_{today_ET}.md)
     if args.output:
@@ -182,7 +222,7 @@ def resolve_effective_params(args, config: dict) -> dict:
     else:
         output_path = REPO_ROOT / "signals" / f"edgar_{today_et.isoformat()}.md"
 
-    # Excerpt config (Component 3)
+    # Excerpt config
     if args.with_excerpts is None:
         with_excerpts = bool(config.get("excerpt_fetch_enabled_default", True))
     else:
@@ -192,8 +232,8 @@ def resolve_effective_params(args, config: dict) -> dict:
     return {
         "items": items,
         "sic_set": sic_set,
-        "start_date": start_date,
-        "end_date": end_date,
+        "start_date": first.isoformat(),
+        "end_date": last.isoformat(),
         "output_path": output_path,
         "today_et": today_et.isoformat(),
         "run_ts_utc": datetime.now(timezone.utc).isoformat(),
@@ -203,7 +243,7 @@ def resolve_effective_params(args, config: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Logging (mirrors fetch_sec_public_data.py L106-130 pattern)
+# Logging
 # ---------------------------------------------------------------------------
 
 def setup_logging(log_dir: Path, run_ts_utc_compact: str) -> tuple[logging.Logger, Path]:
@@ -231,18 +271,20 @@ def setup_logging(log_dir: Path, run_ts_utc_compact: str) -> tuple[logging.Logge
 # ---------------------------------------------------------------------------
 
 _CIK_TAIL_RE = re.compile(r"\(CIK\s+(\d+)\)\s*$")
-# Multi-ticker pairing support (Component 1.1 fix): EDGAR display_names
+# Multi-ticker pairing support: EDGAR display_names
 # frequently group common-share + warrant tickers as "(SKIL, SKILW)" or
 # common + multiple warrant tranches. Capture the FIRST (primary common-
 # share) ticker; ignore subsequent comma-separated entries. Single-ticker
 # format remains supported because the trailing group is zero-or-more.
 # Known limitation (not handled here): semicolon-separated pairings
 # "(TICK1; TICK2)" -- not observed in EDGAR sample as of 2026-05-23.
-_TICKER_TAIL_RE = re.compile(r"\(([A-Z][A-Z0-9.\-]*)(?:,\s*[A-Z][A-Z0-9.\-]*)*\)\s*$")
+# EDGAR puts two spaces in front of the tickers. With one space, the brackets are a part
+# of the company's name, like "Example Holdings (DE)".
+_TICKER_TAIL_RE = re.compile(r"\s{2,}\(([A-Z][A-Z0-9.\-]*)(?:,\s*[A-Z][A-Z0-9.\-]*)*\)\s*$")
 
 
 def parse_display_name(s: str) -> tuple[str | None, str, str | None]:
-    """Parse an EDGAR FTS `display_names[0]` string into (ticker, company, cik).
+    """Parse one of the EDGAR FTS `display_names` into (ticker, company, cik).
 
     Examples:
       "REALLOYS INC.  (ALOY)  (CIK 0001567900)" -> ("ALOY", "REALLOYS INC.", "0001567900")
@@ -270,30 +312,18 @@ def parse_display_name(s: str) -> tuple[str | None, str, str | None]:
     return ticker, company, cik
 
 
-# ---------------------------------------------------------------------------
-# Filing URL construction (per spec section "EDGAR filing URL")
-# ---------------------------------------------------------------------------
-
-def build_filing_url(cik: str, accession_with_dashes: str) -> str:
-    """Construct the canonical filing index URL.
-
-    Args:
-      cik: CIK in any form (zero-padded or not); converted to integer for URL.
-      accession_with_dashes: e.g., '0001045810-26-000123'
-
-    Returns:
-      https://www.sec.gov/Archives/edgar/data/{cik_int}/{accession_no_dashes}/{accession_with_dashes}-index.htm
-    """
-    cik_int = str(int(cik))  # strip leading zeros
-    accession_no_dashes = accession_with_dashes.replace("-", "")
-    return (
-        f"https://www.sec.gov/Archives/edgar/data/{cik_int}/"
-        f"{accession_no_dashes}/{accession_with_dashes}-index.htm"
-    )
+def filer(source: dict) -> tuple[str | None, str, str | None]:
+    """The (ticker, company, CIK) of a search result. If several companies filed together,
+    this is the first one with a ticker."""
+    names = [parse_display_name(name or "") for name in source.get("display_names") or [""]]
+    ciks = source.get("ciks") or []  # in the same order as the names
+    i = next((i for i, name in enumerate(names) if name[0]), 0)
+    ticker, company, cik = names[i]
+    return ticker, company, cik or (ciks[i] if i < len(ciks) else None)
 
 
 # ---------------------------------------------------------------------------
-# HTTP with retries (handles 429/403 + transient {message: ...} responses)
+# HTTP with retries (handles 429/403/5xx + transient {message: ...} responses)
 # ---------------------------------------------------------------------------
 
 def _http_get_with_retries(
@@ -304,13 +334,17 @@ def _http_get_with_retries(
     max_attempts: int = 4,
     extra_headers: dict | None = None,
 ) -> requests.Response | None:
-    """Generic GET with exponential-backoff retry on network errors and 429/403.
+    """Generic GET with exponential-backoff retry on network errors and 429/403/5xx.
 
     Returns Response on success (200), None on permanent failure (logged).
     Caller parses body (JSON or HTML) and handles content-type validation.
+
+    Raises EdgarSearchError if SEC still refuses (403, 429 or the page that says so)
+    after the last attempt. That is about the client and not about this one page, so the
+    caller has to stop and not ask for the next page.
     """
     headers = {
-        "User-Agent": EDGAR_USER_AGENT,
+        "User-Agent": edgar_user_agent(),
         "Accept-Encoding": "gzip, deflate",
     }
     if extra_headers:
@@ -328,15 +362,19 @@ def _http_get_with_retries(
             backoff *= 2
             continue
 
-        if r.status_code in (429, 403):
+        refused = r.status_code in (429, 403) or REFUSAL in r.content
+        if refused or r.status_code >= 500:
             retry_after = r.headers.get("Retry-After")
             if retry_after and retry_after.isdigit():
                 wait = int(retry_after)
             else:
                 wait = backoff
-            log.warning(f"  HTTP {r.status_code} (attempt {attempt}/{max_attempts}); waiting {wait}s")
+            log.warning(f"  HTTP {r.status_code}{', SEC refuses' if refused else ''} "
+                        f"(attempt {attempt}/{max_attempts}); waiting {wait}s")
             if attempt == max_attempts:
-                log.error(f"  rate-limited; giving up after {max_attempts} attempts")
+                log.error(f"  HTTP {r.status_code}; giving up after {max_attempts} attempt(s)")
+                if refused:
+                    raise EdgarSearchError(f"SEC refused the request (HTTP {r.status_code}): {url}")
                 return None
             time.sleep(wait)
             backoff *= 2
@@ -351,43 +389,61 @@ def _http_get_with_retries(
     return None  # safety net
 
 
+def _search_answer_problem(data, start_date: str, end_date: str) -> str | None:
+    """Why a search answer cannot be used. None: it is a complete page of hits from these days."""
+    try:
+        hits, total = data["hits"]["hits"], data["hits"]["total"]["value"]
+        if not isinstance(hits, list):
+            return "it has no list of hits"
+        if type(total) is not int or total < len(hits):
+            return f"it has {len(hits)} hits but gives the total as {total!r}"
+        if data.get("timed_out") or (data.get("_shards") or {}).get("failed"):
+            return "EDGAR says that it searched only a part of its index"
+        if not all(hit["_source"].get("adsh") for hit in hits):
+            return "a hit has no accession number, so it cannot be stored"
+        for hit in hits:
+            filed = hit["_source"].get("file_date")
+            if not start_date <= str(filed) <= end_date:  # the answer to another question
+                return f"a hit has the date {filed!r}, but the search was for {start_date}..{end_date}"
+    except (KeyError, TypeError, AttributeError):
+        return "it is not a hit list with a total"
+    return None
+
+
 def _http_get_json_with_retries(
     session: requests.Session,
     url: str,
     params: dict,
     log: logging.Logger,
     max_attempts: int = 4,
-) -> dict | None:
-    """GET JSON via _http_get_with_retries + handle the EDGAR transient
-    {"message": "..."} edge case (HTTP 200 but no hits key)."""
+) -> dict:
+    """GET a search answer. Raises EdgarSearchError when no usable answer arrived.
+
+    EDGAR sometimes answers HTTP 200 with {"message": "..."} or something that is
+    not a hit list at all. Those are retried, never read as "no hits". So is an answer
+    with hits from other days, because it belongs to another search.
+    """
     backoff = 1
     for attempt in range(1, max_attempts + 1):
-        r = _http_get_with_retries(session, url, params, log, max_attempts=1)
-        if r is None:
-            if attempt == max_attempts:
-                return None
-            time.sleep(backoff)
-            backoff *= 2
-            continue
         try:
-            data = r.json()
-        except Exception as e:
-            log.error(f"  JSON parse failed: {e}; body={r.text[:200]!r}")
-            return None
-
-        # EDGAR sometimes returns {"message": "..."} on transient errors with HTTP 200.
-        if "hits" not in data and "message" in data:
-            log.warning(f"  transient API message (attempt {attempt}/{max_attempts}): {data.get('message')!r}")
-            if attempt == max_attempts:
-                log.error("  exhausted retries on transient API message")
-                return None
+            r = _http_get_with_retries(session, url, params, log, max_attempts=1)
+            problem = "the request failed"
+        except EdgarSearchError as e:
+            r, problem = None, str(e)
+        if r is not None:
+            try:
+                data = r.json()
+                problem = _search_answer_problem(data, params["startdt"], params["enddt"])
+            except ValueError:
+                problem = "it is not JSON"
+            if problem is None:
+                return data
+            log.warning(f"  unusable answer (attempt {attempt}/{max_attempts}): {problem}: {r.text[:200]!r}")
+        if attempt < max_attempts:
             time.sleep(backoff)
             backoff *= 2
-            continue
 
-        return data
-
-    return None  # safety net
+    raise EdgarSearchError(f"EDGAR search gave no usable answer for {params}: {problem}")
 
 
 # ---------------------------------------------------------------------------
@@ -401,54 +457,72 @@ def fetch_paginated_hits(
 ) -> tuple[list[dict], bool]:
     """Fetch all hits via `from=` offset pagination. Returns (hits, cap_hit).
 
-    cap_hit = True iff total reported > PAGINATION_MAX_HITS (i.e., result set
-    was genuinely truncated, not just exactly at the cap by coincidence).
+    cap_hit = True iff there are more than PAGINATION_MAX_HITS hits (i.e., the result
+    set was genuinely truncated, not just exactly at the cap by coincidence).
+
+    Raises EdgarSearchError if a page could not be read, or if EDGAR gave fewer
+    different hits than it reported. A partial list is not returned, because the
+    caller could not tell it from a complete one. Only a list that was read up to the
+    cap may contain repeated hits: cap_hit already says that it is not complete.
     """
-    all_hits: list[dict] = []
-    offset = 0
-    total_known: int | None = None
-    pages_fetched = 0
+    found: dict[str, dict] = {}  # _id -> hit
+    total = 0                    # the largest total that any page reported
+    at_least = False             # EDGAR only gave a lower bound for the total
 
-    while offset < PAGINATION_MAX_HITS:
-        params = {**base_params, "from": offset}
-        log.info(f"GET {EDGAR_FTS_URL} {params}")
-        data = _http_get_json_with_retries(session, EDGAR_FTS_URL, params, log)
-        if data is None:
-            log.error("  pagination aborted due to upstream failure")
-            return all_hits, False
-
-        hits_block = data.get("hits", {})
-        hits = hits_block.get("hits", [])
-        if total_known is None:
-            total_known = hits_block.get("total", {}).get("value", 0)
-            log.info(f"  total hits available for this query: {total_known}")
-
-        log.info(f"  page returned {len(hits)} hits (offset={offset}, page={pages_fetched + 1})")
-        all_hits.extend(hits)
-        pages_fetched += 1
-
-        if len(hits) < PAGINATION_PAGE_SIZE:
-            log.info(f"  pagination complete (last page); pages={pages_fetched}, total_retrieved={len(all_hits)}")
-            return all_hits, False
-
-        offset += PAGINATION_PAGE_SIZE
-        if offset < PAGINATION_MAX_HITS:
+    for sweep in range(1, MAX_SEARCH_SWEEPS + 1):
+        offset = 0
+        while True:
+            params = {**base_params, "from": offset}
+            log.info(f"GET {EDGAR_FTS_URL} {params}")
+            block = _http_get_json_with_retries(session, EDGAR_FTS_URL, params, log)["hits"]
+            total = max(total, block["total"]["value"])
+            at_least = at_least or block["total"].get("relation", "eq") != "eq"
+            for hit in block["hits"]:
+                # EDGAR lists a filing once for each of its documents; _id names the document.
+                found.setdefault(hit.get("_id") or hit["_source"]["adsh"], hit)
+            log.info(f"  page returned {len(block['hits'])} hits (offset={offset}); {len(found)} different ones "
+                     f"so far, {total}{' or more' if at_least else ''} reported")
+            offset += len(block["hits"])
+            if not block["hits"] or offset >= PAGINATION_MAX_HITS or (offset >= total and not at_least):
+                break
             time.sleep(SEC_RATE_LIMIT_SLEEP)
 
-    cap_hit = (total_known or 0) > PAGINATION_MAX_HITS
-    if cap_hit:
-        log.warning(
-            f"Pagination safety cap hit ({PAGINATION_MAX_HITS}); "
-            f"total={total_known}, retrieved={len(all_hits)} -- consider narrower date range or SIC filter"
-        )
-    else:
-        log.info(f"  pagination complete at cap boundary; pages={pages_fetched}, total_retrieved={len(all_hits)}")
-    return all_hits, cap_hit
+        cap_hit = at_least or total > PAGINATION_MAX_HITS
+        if len(found) >= min(total, PAGINATION_MAX_HITS) or (cap_hit and offset >= PAGINATION_MAX_HITS):
+            if cap_hit:
+                log.warning(
+                    f"Pagination safety cap hit ({PAGINATION_MAX_HITS}); "
+                    f"total={total}, retrieved={len(found)} -- consider narrower date range or SIC filter"
+                )
+            return list(found.values()), cap_hit
+        log.warning(f"  pass {sweep}/{MAX_SEARCH_SWEEPS} over the pages gave {len(found)} different hits of {total}")
+        time.sleep(SEC_RATE_LIMIT_SLEEP)
+
+    raise EdgarSearchError(
+        f"EDGAR search reported {total} hits but gave only {len(found)} different ones for {base_params}"
+    )
 
 
 # ---------------------------------------------------------------------------
 # Per-Item query
 # ---------------------------------------------------------------------------
+
+def sic_codes(source: dict) -> list[str]:
+    """The industry codes of a search result, as strings of four digits. Empty if EDGAR gave none."""
+    sics = source.get("sics") or []
+    return [str(s).strip().zfill(4) for s in (sics if isinstance(sics, list) else [sics]) if s]
+
+
+def one_hit_per_filing(hits: list[dict]) -> list[dict]:
+    """EDGAR lists a filing once for each document that matches. Keep the first of these
+    hits, with the industry codes of all of them, because one can lack the codes."""
+    filings: dict[str, dict] = {}
+    for hit in hits:
+        source = hit["_source"]
+        kept = filings.setdefault(source["adsh"], {**hit, "_source": {**source, "sics": []}})["_source"]["sics"]
+        kept += [code for code in sic_codes(source) if code not in kept]
+    return list(filings.values())
+
 
 def fetch_item_hits(
     item: str,
@@ -463,7 +537,9 @@ def fetch_item_hits(
     EDGAR-side caching bug; see module docstring. Post-filters response
     to keep only hits where the requested item is present in
     `_source.items` (eliminates phrase-match false positives where 8-K
-    body text mentions "Item N.NN" referring to prior filings).
+    body text mentions "Item N.NN" referring to prior filings). A hit
+    without a usable list is kept: its items are unknown, so a person has
+    to see the filing.
     """
     params = {
         "q": f'"Item {item}"',
@@ -473,37 +549,24 @@ def fetch_item_hits(
         "enddt": end_date,
     }
     raw_hits, cap_hit = fetch_paginated_hits(params, session, log)
-    # Post-filter: keep hits where item ∈ _source.items
+    # Post-filter: keep hits where item ∈ _source.items, or where the list is missing
     items_filtered: list[dict] = []
     false_positives = 0
+    unknown_items = 0
     for hit in raw_hits:
-        hit_items = hit.get("_source", {}).get("items", [])
-        if item in hit_items:
+        hit_items = item_codes(hit["_source"])
+        if not hit_items:
+            unknown_items += 1
+        if not hit_items or item in hit_items:
             items_filtered.append(hit)
         else:
             false_positives += 1
-    # Dedupe by accession (Component 1.1 fix): EDGAR FTS indexes the same
-    # accession multiple times when a filing has multiple documents (8-K
-    # body + exhibits each get their own `_id` like `{adsh}:{filename}`).
-    # All same-adsh entries carry identical _source metadata (items,
-    # display_names, file_date, sics) for our purposes, so safely keep
-    # first occurrence and discard the rest.
-    deduped: list[dict] = []
-    seen_adsh: set[str] = set()
-    dup_count = 0
-    for hit in items_filtered:
-        adsh = hit.get("_source", {}).get("adsh")
-        if adsh and adsh in seen_adsh:
-            dup_count += 1
-            continue
-        if adsh:
-            seen_adsh.add(adsh)
-        deduped.append(hit)
+    deduped = one_hit_per_filing(items_filtered)
     log.info(
         f"  post-filter on _source.items: kept {len(items_filtered)} / {len(raw_hits)} "
-        f"({false_positives} phrase-match false positives discarded); "
+        f"({false_positives} phrase-match false positives discarded, {unknown_items} kept without a usable item list); "
         f"dedup by adsh: kept {len(deduped)} / {len(items_filtered)} "
-        f"({dup_count} duplicate-accession entries discarded)"
+        f"({len(items_filtered) - len(deduped)} duplicate-accession entries discarded)"
     )
     return deduped, cap_hit
 
@@ -512,24 +575,18 @@ def fetch_item_hits(
 # SIC filter (client-side from _source.sics; no HTTP)
 # ---------------------------------------------------------------------------
 
-def filter_by_sic(hits: list[dict], sic_set: set[str]) -> tuple[list[dict], int]:
-    """Split hits into (matched, unmatched_count) based on _source.sics ∩ sic_set."""
-    matched: list[dict] = []
-    unmatched = 0
-    for hit in hits:
-        hit_sics = hit.get("_source", {}).get("sics", [])
-        if not hit_sics:
-            unmatched += 1
-            continue
-        if any(s in sic_set for s in hit_sics):
-            matched.append(hit)
-        else:
-            unmatched += 1
-    return matched, unmatched
+def filter_by_sic(hits: list[dict], sic_set: set[str], log: logging.Logger) -> tuple[list[dict], int]:
+    """The hits from the watched industries, and how many have no industry code at all.
+
+    Those are in no watched industry, so they are left out. The log names them."""
+    unknown = [hit["_source"]["adsh"] for hit in hits if not sic_codes(hit["_source"])]
+    if unknown:
+        log.warning(f"EDGAR gave no industry code (SIC) for {len(unknown)} filings. They are left out: {', '.join(unknown)}")
+    return [hit for hit in hits if sic_set.intersection(sic_codes(hit["_source"]))], len(unknown)
 
 
 # ---------------------------------------------------------------------------
-# Body excerpt fetching (Tier 4 Lite Component 3)
+# Body excerpt fetching
 # ---------------------------------------------------------------------------
 
 # Regex for Item N.NN headers. Intentionally LOOSE (no word-boundary `\b`)
@@ -538,6 +595,10 @@ def filter_by_sic(hits: list[dict], sic_set: set[str]) -> tuple[list[dict], int]
 # "oItem 1.01" after whitespace collapse. Verified across 3 filer agents
 # (Toppan Merrill, ticker-date self-file) during plan-phase verification.
 _ITEM_HEADER_RE = re.compile(r"Item\s+(\d+\.\d+)\.?\s*", re.IGNORECASE)
+
+# Every 8-K has at least one item number. Looser than the header, because this only has to
+# tell a filing from an error page: "ITEM1.01", "Items: 1.01", "Item No. 1.01".
+_ANY_ITEM_RE = re.compile(r"item\D{0,9}\d\.\d\d", re.IGNORECASE)
 
 # Min content length to accept a candidate as the real Item section (not a
 # cross-reference). 50 chars chosen empirically: cross-refs like "see Item
@@ -568,7 +629,7 @@ def fetch_filing_index(
         return None, f"index parse failed: {e}"
 
     # Find Document Format Files table: row with Type cell in the 8-K family.
-    # Two-pass strategy per Component 3.1 fix (Week 1 BNZI 8-K/A failure case):
+    # Two passes (the first version missed BNZI's 8-K/A):
     #   Pass 1 (primary): exact "8-K" match. Covers original 8-K filings — verified
     #     across NVTS / ICHR / CRWV plan-phase samples and 16 of 17 working Week 1 cases.
     #   Pass 2 (fallback): any Type starting with "8-K" — covers amendments (8-K/A)
@@ -612,9 +673,10 @@ def fetch_filing_index(
 def fetch_document_body(
     cik: str, accession: str, filename: str, session: requests.Session, log: logging.Logger,
 ) -> tuple[str | None, str | None]:
-    """Fetch the primary 8-K document, return (cleaned_text, error).
-    Cleaning pipeline: bs4 no-separator + whitespace collapse (handles
-    `<b>I</b>tem` split issue verified on CRWV sample plan-phase)."""
+    """Fetch one HTML document of a filing, return (text, error).
+
+    The text is made by the same function as in the harbinger command, so both read a
+    filing in the same way. A document that can be read only in part counts as unread."""
     try:
         cik_int = str(int(cik))
     except (ValueError, TypeError):
@@ -632,15 +694,30 @@ def fetch_document_body(
         return None, f"non-HTML content-type {ctype!r}"
 
     try:
-        soup = BeautifulSoup(r.content, "lxml")
+        text = html_text(decode(r.content))
     except Exception as e:
         return None, f"doc parse failed: {e}"
-    for tag in soup(["script", "style"]):
-        tag.decompose()
-    raw_text = soup.get_text("", strip=False)
-    raw_text = html.unescape(raw_text)
-    cleaned = re.sub(r"\s+", " ", raw_text).strip()
-    return cleaned, None
+    if not text:
+        return None, "the document has no text"
+    return text, None
+
+
+def fetch_main_document(
+    cik: str, accession: str, session: requests.Session, log: logging.Logger,
+) -> tuple[str | None, str | None]:
+    """Find and fetch the 8-K itself, return (text, error). A page without any item
+    number, such as a maintenance page, is not the filing and counts as unread."""
+    filename, error = fetch_filing_index(cik, accession, session, log)
+    time.sleep(SEC_RATE_LIMIT_SLEEP)
+    if filename is None:
+        return None, f"index: {error}"
+    text, error = fetch_document_body(cik, accession, filename, session, log)
+    time.sleep(SEC_RATE_LIMIT_SLEEP)
+    if text is None:
+        return None, f"doc: {error}"
+    if not _ANY_ITEM_RE.search(text.replace("\u200b", "")):  # a zero-width space can stand in a number
+        return None, f"doc: {filename} has no item number, so it is not the filing"
+    return text, None
 
 
 def truncate_excerpt(text: str, max_chars: int = 300) -> str:
@@ -659,7 +736,7 @@ def truncate_excerpt(text: str, max_chars: int = 300) -> str:
 
 
 def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str:
-    """Extract the Item {item_code} section from the cleaned 8-K body text.
+    """Extract the Item {item_code} section from the text of an 8-K, as one line.
     Returns truncated excerpt or a `[bracketed error reason]` placeholder.
 
     Strategy: find all Item N.NN matches. For target code, take the FIRST
@@ -669,12 +746,12 @@ def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str
 
     Known limitation: if a cross-reference to {item_code} appears BEFORE
     the real Item {item_code} header in the document (rare but possible),
-    first-match heuristic may extract cross-ref context. Detected via
-    spot-check failure in EDGAR_MONITOR_CALIBRATION.md sample comparison;
-    fix on observation.
+    first-match heuristic may extract cross-ref context.
+    tests/test_edgar_monitor_parsers.py shows two real cases.
     """
     if not clean_text:
         return "[empty document body]"
+    clean_text = clean_text.replace("\u200b", "")  # a zero-width space can stand inside "1.01"
     all_matches = list(_ITEM_HEADER_RE.finditer(clean_text))
     if not all_matches:
         return f"[no Item N.NN headers found in body]"
@@ -683,9 +760,7 @@ def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str
         return f"[item {item_code} header not found in body]"
     # Known limitation: if a cross-reference to {item_code} appears
     # BEFORE the real Item {item_code} header in the document (rare
-    # but possible), first-match heuristic may extract cross-ref
-    # context. Detected via spot-check failure in EDGAR_MONITOR_
-    # CALIBRATION.md sample comparison; fix on observation.
+    # but possible), first-match heuristic may extract cross-ref context.
     for candidate in same_code_matches:
         # Section spans from candidate.end() to start of next DIFFERENT-code Item
         section_end = len(clean_text)
@@ -695,7 +770,7 @@ def extract_item_section(clean_text: str, item_code: str, max_chars: int) -> str
             if m.group(1) != item_code:
                 section_end = m.start()
                 break
-        body = clean_text[candidate.end():section_end].strip()
+        body = " ".join(clean_text[candidate.end():section_end].split())
         if len(body) >= _MIN_SECTION_CONTENT:
             return truncate_excerpt(body, max_chars)
     return "[empty section -- all matches were cross-references or trivial]"
@@ -730,8 +805,7 @@ def fetch_excerpts_for_hits(
         for hit in hits:
             src = hit.get("_source", {})
             adsh = src.get("adsh")
-            ciks = src.get("ciks", [])
-            cik = ciks[0] if ciks else ""
+            _, _, cik = filer(src)
             if not adsh or not cik:
                 continue
             pair = (adsh, item)
@@ -748,23 +822,12 @@ def fetch_excerpts_for_hits(
         else:
             n_accessions += 1
             log.info(f"[excerpt] fetching {adsh} (cik={cik})")
-            filename, idx_err = fetch_filing_index(cik, adsh, session, log)
-            time.sleep(SEC_RATE_LIMIT_SLEEP)
-            if filename is None:
-                log.warning(f"[excerpt] {adsh}: index fetch failed ({idx_err})")
-                body_cache[adsh] = (None, f"index: {idx_err}")
-                clean_text, body_err = None, f"index: {idx_err}"
+            clean_text, body_err = body_cache[adsh] = fetch_main_document(cik, adsh, session, log)
+            if clean_text is None:
+                log.warning(f"[excerpt] {adsh}: body fetch failed ({body_err})")
                 n_fetch_failed += 1
             else:
-                log.info(f"[excerpt] {adsh}: primary doc = {filename}")
-                clean_text, body_err = fetch_document_body(cik, adsh, filename, session, log)
-                time.sleep(SEC_RATE_LIMIT_SLEEP)
-                body_cache[adsh] = (clean_text, body_err)
-                if clean_text is None:
-                    log.warning(f"[excerpt] {adsh}: body fetch failed ({body_err})")
-                    n_fetch_failed += 1
-                else:
-                    log.info(f"[excerpt] {adsh}: body OK ({len(clean_text)} chars)")
+                log.info(f"[excerpt] {adsh}: body OK ({len(clean_text)} chars)")
 
         # Per-item extraction
         if clean_text is None:
@@ -781,8 +844,7 @@ def fetch_excerpts_for_hits(
 
         excerpt_map.setdefault(adsh, {})[item_code] = excerpt
         # Log first 50 chars for spot-check visibility
-        log_excerpt = excerpt[:50].replace("\n", " ")
-        log.info(f"[excerpt] extract Item {item_code} from {adsh}: {log_excerpt}{'...' if len(excerpt) > 50 else ''}")
+        log.info(f"[excerpt] extract Item {item_code} from {adsh}: {excerpt[:50]}{'...' if len(excerpt) > 50 else ''}")
 
     elapsed = time.time() - start_ts
     log.info(
@@ -822,7 +884,7 @@ def render_digest(
     total_unique = len(unique_accessions)
 
     # Total unmatched across queries (may double-count multi-item 8-Ks that
-    # are unmatched against SIC; we surface the count as-is per spec).
+    # are unmatched against SIC; we surface the count as-is).
     total_unmatched = sum(per_item_unmatched.values())
 
     lines: list[str] = []
@@ -869,27 +931,20 @@ def render_digest(
             src = hit["_source"]
             adsh = src.get("adsh", "")
             file_date = src.get("file_date", "")
-            ciks = src.get("ciks", [])
-            cik = ciks[0] if ciks else ""
             sics = src.get("sics", [])
             sic = sics[0] if sics else "?"
-            display_names = src.get("display_names", [])
-            display_name = display_names[0] if display_names else ""
             all_items = src.get("items", [])
 
-            ticker, company, _ = parse_display_name(display_name)
+            ticker, company, cik = filer(src)
             ticker_display = ticker if ticker else "[no ticker]"
-            url = build_filing_url(cik, adsh) if cik and adsh else "(URL unavailable)"
+            url = filing_url(cik, adsh) if cik and adsh else "(URL unavailable)"
             items_str = ", ".join(all_items) if all_items else "(none)"
 
             lines.append(f"### {ticker_display} ({company}, SIC {sic}) - {file_date}")
             lines.append(f"- **Accession:** {adsh}")
             lines.append(f"- **All items in 8-K:** {items_str}")
             if excerpt_map is not None and adsh in excerpt_map:
-                excerpt = excerpt_map[adsh].get(item, "[no excerpt available]")
-                # Squash any leftover newlines/control whitespace so the line stays single-line
-                excerpt_oneline = re.sub(r"\s+", " ", excerpt).strip()
-                lines.append(f"- **Item {item} excerpt:** {excerpt_oneline}")
+                lines.append(f"- **Item {item} excerpt:** {excerpt_map[adsh].get(item, '[no excerpt available]')}")
             lines.append(f"- **EDGAR:** {url}")
             lines.append("")
 
@@ -974,7 +1029,6 @@ def main() -> int:
     print(f"SIC codes:    {sorted(params['sic_set'])}")
     print(f"Output path:  {_rel(params['output_path'])}")
     print(f"Pagination:   page_size={PAGINATION_PAGE_SIZE}, safety_cap={PAGINATION_MAX_HITS}")
-    print(f"HTTP client:  vanilla requests (no curl_cffi for efts.sec.gov; matches fetch_sec_public_data.py canonical)")
     print(f"Query:        q=\"Item N.NN\" phrase + post-filter on _source.items (avoids items= URL param caching bug; see docstring)")
     print(f"SIC filter:   client-side from _source.sics (no separate CIK->SIC lookup)")
     print(f"Excerpts:     {'ON' if params['with_excerpts'] else 'OFF'} (max_chars={params['excerpt_max_chars']}; 2 HTTP calls per accession when ON)")
@@ -990,6 +1044,12 @@ def main() -> int:
     if not args.execute:
         print("\n[dry run] No HTTP calls made. Re-run with --execute to fetch.")
         return 0
+
+    try:
+        edgar_user_agent()
+    except MissingContactError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
 
     print("\n[execute] Starting fetch...\n")
 
@@ -1009,8 +1069,13 @@ def main() -> int:
 
     for item in params["items"]:
         main_log.info(f"---- Querying items={item} ----")
-        hits, cap_hit = fetch_item_hits(item, params["start_date"], params["end_date"], session, main_log)
-        matched, unmatched = filter_by_sic(hits, params["sic_set"])
+        try:
+            hits, cap_hit = fetch_item_hits(item, params["start_date"], params["end_date"], session, main_log)
+        except EdgarSearchError as e:
+            main_log.error(f"{e}. No digest written.")
+            return 1
+        matched, _ = filter_by_sic(hits, params["sic_set"], main_log)
+        unmatched = len(hits) - len(matched)
         per_item_matched[item] = matched
         per_item_unmatched[item] = unmatched
         per_item_cap_hit[item] = cap_hit
@@ -1021,16 +1086,20 @@ def main() -> int:
         # Politeness sleep between Item queries
         time.sleep(SEC_RATE_LIMIT_SLEEP)
 
-    # Excerpt phase (Component 3) — fetch bodies + extract per-Item sections
+    # Excerpt phase — fetch bodies + extract per-Item sections
     excerpt_map: dict[str, dict[str, str]] = {}
     if params["with_excerpts"]:
         main_log.info("---- Body excerpt phase ----")
-        excerpt_map = fetch_excerpts_for_hits(
-            per_item_matched=per_item_matched,
-            session=session,
-            log=main_log,
-            max_chars=params["excerpt_max_chars"],
-        )
+        try:
+            excerpt_map = fetch_excerpts_for_hits(
+                per_item_matched=per_item_matched,
+                session=session,
+                log=main_log,
+                max_chars=params["excerpt_max_chars"],
+            )
+        except EdgarSearchError as e:
+            main_log.error(f"{e}. No digest written.")
+            return 1
     else:
         main_log.info("Excerpt phase SKIPPED (--no-excerpts / config default disabled)")
 

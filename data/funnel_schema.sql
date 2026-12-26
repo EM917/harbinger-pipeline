@@ -1,35 +1,28 @@
--- Phase 1A Tier 6.1 funnel log schema
--- SQLite, single-host (DigitalOcean droplet), low concurrency
+-- Database written by scripts/run_weekly_scan.py. SQLite, one writer at a time.
+--
+-- data/funnel_log.db, the committed log of the first twelve scans, has an older
+-- schema and older decisions (triage_method 'rule_engine_v1'). It is only read.
 
 CREATE TABLE raw_hits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    scan_week TEXT NOT NULL,           -- ISO 8601 'YYYY-WNN' (e.g., '2026-W21')
+    scan_week TEXT NOT NULL,           -- ISO 8601 'YYYY-WNN' (e.g., '2026-W21'): the week of filed_date
     scan_date TEXT NOT NULL,           -- ISO date scan ran
     accession_number TEXT NOT NULL UNIQUE,
     cik TEXT NOT NULL,
-    ticker TEXT NOT NULL,              -- All Week 1 hits resolved; not nullable
+    ticker TEXT NOT NULL,
     company_name TEXT NOT NULL,
     filing_type TEXT NOT NULL,         -- '8-K' / '8-K/A'
     filed_date TEXT NOT NULL,
-    items TEXT NOT NULL,               -- JSON array of item codes
-    sic_code TEXT,
-    market_cap_millions REAL,          -- nullable if not preserved in digest
-    body_excerpt TEXT,                 -- 8-K body relevant Item section
-    exhibit_99_text TEXT,              -- EX-99.* (press release) FULL cleaned text — Exhibit 99 often
-                                       -- carries the partnership substance the 8-K body omits (BLZE:
-                                       -- the CoreWeave MSA press release was EX-99.1). Populated since
-                                       -- TASKBOARD B3 (2026-07-12) by run_weekly_scan.py for hits
-                                       -- triaged as CANDIDATES only (request-volume control), located
-                                       -- via the filing-index TYPE column (EX-99 prefix) — NOT filename
-                                       -- patterns, which missed BLZE's 'ex991backblazecoreweavepre.htm'
-                                       -- (R8 lesson). NULL means: rejected hit / row predates B3 (NO
-                                       -- historical backfill — the column fills for future scans only)
-                                       -- / filing has no EX-99 / fetch failed (reason recorded in
-                                       -- weekly_scans.notes + run log). A missing/failed exhibit NEVER
-                                       -- alters the triage result (fetch runs AFTER the triage
-                                       -- decision). Store-only: the rule engine still classifies from
-                                       -- the 8-K body alone; feeding EX-99 text to the classifier is a
-                                       -- future calibration decision, out of B3 scope.
+    items TEXT NOT NULL,               -- JSON, as EDGAR gave it: a list of item codes. '[]' if it gave none
+    sic_code TEXT,                     -- the first one EDGAR gave. If companies filed together, it can be another one's
+    market_cap_millions REAL,          -- NULL unless the scan used --max-market-cap-mm
+    body_excerpt TEXT,                 -- opening of the item section, for display only
+    body_text TEXT,                    -- full text of the filing's main document: what the tagger read, and what
+                                       -- agreement_tags positions point into. NULL if the fetch failed
+    exhibit_99_text TEXT,              -- press releases (Exhibit 99), surfaced filings only. Stored for the
+                                       -- reader; they never change the decision. NULL if the filing was held
+                                       -- back, has none, or none could be fetched. If only some could, the text
+                                       -- names the others. The reasons are in weekly_scans.notes
     fetch_status TEXT NOT NULL,        -- 'success' / 'partial' / 'failed'
     fetch_error TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -38,48 +31,50 @@ CREATE TABLE raw_hits (
 CREATE TABLE triage_decisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     accession_number TEXT NOT NULL REFERENCES raw_hits(accession_number),
-    rejection_label TEXT,              -- NULL if is_candidate=TRUE; else one of:
-                                       --   'financing_marker', 'debt_marker', 'ma_marker',
-                                       --   'spac_marker', 'ip_acquisition_marker'   (Stage-1 content markers)
-                                       --   'oversized_marker'                       (Tier 6.2 cap-band, >= $5B survivor)
-                                       -- Reserved for the human manual-override tier, never runner-emitted:
-                                       --   'ambiguous_manual_review'
-                                       -- DEPRECATED — no code path emits these (Tier 6.3 reconcile, TASKBOARD B1):
-                                       --   'unparseable'        STILL never emitted as a triage label — TASKBOARD B6
-                                       --                        did NOT revive it. Two distinct failure modes exist,
-                                       --                        neither of which is labeled here:
-                                       --                        (a) body-fetch failure -> a raw_hits row IS written
-                                       --                            (fetch_status='failed' + fetch_error) and triaged
-                                       --                            as a candidate (is_candidate=1, cap_resolved=0);
-                                       --                            a fetch failure must never silently reject a
-                                       --                            potential candidate.
-                                       --                        (b) FTS metadata-unparseable (no parseable ticker/CIK)
-                                       --                            -> the hit cannot enter raw_hits at all
-                                       --                            (ticker/cik NOT NULL). Since TASKBOARD B6 it is
-                                       --                            persisted to the meta_unparseable_hits side table
-                                       --                            (accession + full raw _source recoverable)
-                                       --                            instead of being silently dropped, and counted
-                                       --                            separately in weekly_scans.notes as
-                                       --                            meta_unparseable=N (NOT folded into
-                                       --                            sic_match_count). See that table's comment below.
-                                       --   'missing_market_cap' superseded by cap_resolved=0 + candidate
-                                       --                        (Tier 6.2 three-branch cap-band)
-                                       --   'wrong_sic'          SIC filter runs client-side BEFORE storage
-                                       --                        (run_weekly_scan.py); non-matching hits show up in
-                                       --                        the weekly_scans raw_count->sic_match_count delta
-                                       --                        but are never inserted, so no row can carry it
-    is_candidate BOOLEAN NOT NULL,     -- TRUE only if surfaced for §0-§8 deep review
-    triage_method TEXT NOT NULL,       -- 'manual_week1_baseline' / 'rule_engine_v1' / ...
-    triage_evidence TEXT,              -- JSON or prose; for baseline: prose citing
-                                       -- "EDGAR_MONITOR_CALIBRATION.md Tier 2.6 L#-L#"
-    manual_override BOOLEAN DEFAULT 0, -- TRUE only when human flips rule_engine decision
+    rejection_label TEXT,              -- NULL if surfaced; else 'noise_only' or 'over_market_cap'
+    is_candidate BOOLEAN NOT NULL,     -- 1 if surfaced for a person to read
+    triage_method TEXT NOT NULL,       -- version of the rules that decided, e.g. 'agreement_tags_v2', or
+                                       -- 'manual' if a person did (the command is in README.md)
+    triage_evidence TEXT,              -- the reason and the tags, in words
+    manual_override BOOLEAN DEFAULT 0, -- 1 only when a person made the decision. A scan never replaces it, and
+                                       -- the filing counts as read even if its text could not be fetched
     override_reason TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    cap_resolved INTEGER               -- Tier 6.2 cap-band: 1/0 if cap-band evaluated; NULL if
-                                       -- content-rejected (cap-band never reached). Added to live
-                                       -- dbs by migrate_tier62_cap_resolved.py (which appends it
-                                       -- after created_at); included here so fresh inits match
-                                       -- the committed db shape.
+    cap_resolved INTEGER               -- NULL: no market-cap limit was applied. 1 / 0: limit applied,
+                                       -- market cap known / unknown
+);
+
+-- The agreement types found in a filing: one row per filing and tag. RULES.md
+-- explains the tags. start_char and end_char point into raw_hits.body_text.
+CREATE TABLE agreement_tags (
+    accession_number TEXT NOT NULL REFERENCES raw_hits(accession_number),
+    tag TEXT NOT NULL,
+    tag_group TEXT NOT NULL,           -- 'commercial' / 'noise'
+    phrase TEXT NOT NULL,              -- the exact words in the filing
+    start_char INTEGER NOT NULL,
+    end_char INTEGER NOT NULL,
+    PRIMARY KEY (accession_number, tag)
+);
+
+-- One row per run of run_weekly_scan.py, written before its first request. A week can
+-- take several runs (a retry, or a week split by date), so the week's status is worked
+-- out from these rows and from the stored filings.
+CREATE TABLE scan_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_week TEXT NOT NULL,
+    scan_date TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    items TEXT NOT NULL,               -- JSON array
+    sic_codes TEXT NOT NULL,           -- JSON array
+    run_status TEXT NOT NULL,          -- 'failed'  did not finish. Every run starts like this
+                                       -- 'partial' finished with gaps: cut off at 1000 hits, a text that
+                                       --           could not be fetched, or a hit without ticker or CIK
+                                       -- 'success' finished without gaps
+    raw_count INTEGER,                 -- NULL for a failed run: the count is unknown, not zero
+    error TEXT,                        -- why this run is not a complete scan of its days: it failed, or it was
+                                       -- cut off at 1000 hits. NULL if every filing was listed and asked for
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE weekly_scans (
@@ -91,29 +86,20 @@ CREATE TABLE weekly_scans (
     cap_match_count INTEGER NOT NULL,
     triaged_count INTEGER NOT NULL,
     candidate_count INTEGER NOT NULL,
-    rejection_distribution TEXT,       -- JSON, e.g., {"financing_marker":8,"debt_marker":6,...}
-    scan_status TEXT NOT NULL,         -- 'success' / 'partial' / 'failed'
+    rejection_distribution TEXT,       -- JSON, e.g. {"noise_only": 14}
+    scan_status TEXT NOT NULL,         -- 'failed'  a run did not finish and later complete runs do not
+                                       --           cover its days, or a run is going on right now
+                                       -- 'partial' a day from Monday to Friday has no complete run, a search
+                                       --           was cut off, a text is missing in raw_hits and no person
+                                       --           has decided, or a hit is only in meta_unparseable_hits
+                                       -- 'success' none of these
     scan_duration_seconds REAL,
     notes TEXT
 );
 
--- ---------------------------------------------------------------------------
--- meta_unparseable_hits (TASKBOARD B6) — SIC-matched 8-Ks whose FTS metadata
--- could not be parsed into a (ticker, CIK) pair, so they cannot enter raw_hits
--- (ticker/cik NOT NULL). Added by scripts/migrate_b6_meta_unparseable.py after
--- the silent-drop failure mode recurred 3x in the B2 backfill (W23/W24/W25 each
--- dropped 1 such hit — only a weekly_scans.notes count survived; the accession
--- was UNRECOVERABLE). This side table makes the accession + all available raw
--- metadata recoverable.
---
--- It is a SEPARATE mechanism from the DEPRECATED 'unparseable' triage label
--- (which B6 did NOT revive): these rows never enter raw_hits / triage_decisions,
--- so they never touch sic_match_count / triaged_count / candidate_count and
--- never reach the rule engine. The runner (run_weekly_scan.py) writes rows here
--- via record_unparseable_hit() and counts them separately in weekly_scans.notes
--- as meta_unparseable=N. Purely additive: creating this table alters no existing
--- row in raw_hits / triage_decisions / weekly_scans.
--- ---------------------------------------------------------------------------
+-- Hits whose search result has no ticker or no CIK, so they cannot go into raw_hits.
+-- They are not tagged and not counted in weekly_scans; the full search result is
+-- kept so that they can be looked up by hand.
 CREATE TABLE meta_unparseable_hits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     scan_week TEXT NOT NULL,           -- ISO 'YYYY-WNN' of the scan that surfaced it
@@ -124,7 +110,7 @@ CREATE TABLE meta_unparseable_hits (
     cik TEXT,                          -- partial parse; may be NULL
     display_name TEXT,                 -- raw FTS display_names[0]
     sic_code TEXT,                     -- _source.sics[0] if present
-    filing_type TEXT,                  -- _source.file_type / root_forms[0]
+    filing_type TEXT,                  -- _source.form / root_forms[0]
     filed_date TEXT,                   -- _source.file_date
     items TEXT,                        -- JSON array of _source.items
     raw_source_json TEXT,              -- full FTS _source dict as JSON (maximal recoverability)
@@ -137,3 +123,9 @@ CREATE INDEX idx_raw_hits_ticker ON raw_hits(ticker);
 CREATE INDEX idx_triage_accession ON triage_decisions(accession_number);
 CREATE INDEX idx_triage_label ON triage_decisions(rejection_label);
 CREATE INDEX idx_meta_unparseable_scan_week ON meta_unparseable_hits(scan_week);
+
+-- The version of this schema, also in scripts/init_funnel_log.py. Files of the earlier
+-- versions have the same tables, but the scripts refuse them. Version 1 has no number, and a
+-- run that was cut off at 1000 hits has no error in it. In version 2, a run could cover
+-- several weeks and was stored under one of them.
+PRAGMA user_version = 3;
