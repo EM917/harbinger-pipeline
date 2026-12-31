@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -11,10 +12,12 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx2
 import pytest
 
+from harbinger import cli
 from harbinger.cli import main
 from harbinger.signings import Amount, Name, Signing
 from init_funnel_log import create_database
@@ -421,3 +424,22 @@ def test_a_reader_may_stop_early():
         process.stdout.close()
         assert process.stderr.read() == ""
     assert process.returncode == 0
+
+
+@pytest.mark.parametrize("platform, to_a_pipe, number, expected", [
+    ("win32", True, errno.EINVAL, BrokenPipeError),
+    ("win32", False, errno.EINVAL, OSError),  # a network share or a USB stick that is gone
+    ("win32", True, errno.ENOSPC, OSError),
+    ("linux", True, errno.EINVAL, OSError),
+])
+def test_only_a_closed_pipe_is_a_reader_that_stopped(tmp_path, monkeypatch, platform, to_a_pipe, number, expected):
+    def write():
+        raise OSError(number, "the write failed")
+
+    reader, writer = os.pipe()
+    os.close(reader)
+    with open(writer, "w") as pipe, open(tmp_path / "out.jsonl", "w") as file:
+        monkeypatch.setattr(cli, "sys", SimpleNamespace(platform=platform, stdout=pipe if to_a_pipe else file))
+        with pytest.raises(OSError) as failure:
+            cli._to_stdout(write)
+    assert type(failure.value) is expected

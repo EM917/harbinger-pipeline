@@ -8,10 +8,12 @@ Exit status: 0 done, 1 EDGAR did not give a complete answer, 2 the request has t
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import logging
 import os
 import signal
+import stat
 import sys
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
@@ -29,13 +31,34 @@ def _note(message: str) -> None:
     print(message, file=sys.stderr)
 
 
+def _stdout_is_pipe() -> bool:
+    try:
+        return stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _to_stdout(write, *args) -> None:
+    """Write or flush stdout. On Windows, a closed pipe raises OSError(EINVAL) instead of BrokenPipeError."""
+    try:
+        write(*args)
+    except OSError as e:
+        if sys.platform == "win32" and e.errno == errno.EINVAL and _stdout_is_pipe():
+            raise BrokenPipeError from e
+        raise
+
+
+def _out(*args: object) -> None:
+    _to_stdout(print, *args)
+
+
 def _print_json(record) -> None:
-    print(json.dumps(asdict(record)))
+    _out(json.dumps(asdict(record)))
 
 
 def _say(line: str) -> None:
     """Print one line. Filing text can hold characters that control the terminal, so they are left out."""
-    print("".join(c if c.isprintable() else " " for c in line))
+    _out("".join(c if c.isprintable() else " " for c in line))
 
 
 def _print_signing(signing: Signing, several: bool) -> None:
@@ -60,7 +83,7 @@ def _print_text(record: Classification) -> None:
         _say(f"  {'Names found' if record.pile == NOISE else 'Also in this filing'}: {others}")
     if isinstance(record, Agreement):
         _say(f"  {record.url}")
-        print()
+        _out()
 
 
 def _note_counts(result: SearchResult) -> None:
@@ -127,7 +150,7 @@ def _week(args: argparse.Namespace) -> None:
     if end >= today:
         _note(NOT_OVER)
     _note_counts(result)
-    print(path.absolute())
+    _out(str(path.absolute()))
 
 
 def _classify(args: argparse.Namespace) -> None:
@@ -232,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("harbinger").setLevel(logging.INFO)
     try:
         args.run(args)
-        sys.stdout.flush()
+        _to_stdout(sys.stdout.flush)
     except UsageError as e:
         _note(f"harbinger: {e}")
         return 2
